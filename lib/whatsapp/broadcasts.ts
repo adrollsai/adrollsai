@@ -45,6 +45,14 @@ export interface BroadcastResult {
   broadcastId?: string;
   recipients: number;
   unreachable: { id: string; name: string | null; reason: string }[];
+  /**
+   * Lead rows that share a phone number with a row already being messaged.
+   *
+   * Optional so existing callers and stored results keep working, and non-zero so an
+   * owner can see "34 rows were the same people" instead of quietly receiving 34
+   * fewer messages than the campaign promised.
+   */
+  duplicates?: number;
   audience: string;
   scheduledFor: string | null;
   template: string;
@@ -208,6 +216,15 @@ export async function createAudienceBroadcast(
     broadcastId,
     recipients: recipients.length,
     unreachable: selection.unreachable.slice(0, 20),
+    /**
+     * THE SAME PERSON, STORED TWICE, IS MESSAGED ONCE.
+     *
+     * Reported rather than dropped in silence: "34 of your rows share a phone with
+     * another row, so 34 messages were not sent" is something an owner can act on
+     * (merge the leads). A quiet subtraction would look like the campaign silently
+     * under-delivered.
+     */
+    duplicates: selection.duplicates.length,
     audience,
     scheduledFor: input.scheduledAt ?? null,
     template: templateName,

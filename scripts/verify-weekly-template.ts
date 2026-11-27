@@ -69,17 +69,38 @@ check(
 );
 
 console.log('\n▸ THE CRON SENDS IT CORRECTLY');
-check('the weekly cron sends v2', /name: 'nobogent_weekly_checkin_v2'/.test(cron), 'not the v1 name');
+/**
+ * THE TEMPLATE NAME IS CHOSEN, NOT HARD-CODED.
+ *
+ * These two assertions used to look for the literal `name: 'nobogent_weekly_checkin_v2'`
+ * inside the cron. That stopped being true when per-industry template selection moved
+ * into `chooseWeeklyTemplate`, so the gate had been failing on a correct codebase —
+ * a red light nobody could act on, which is worse than no light.
+ *
+ * So it now checks the two halves that actually exist: the cron sends the template the
+ * selector returns, and the selector prefers v2.
+ */
+check(
+  'the cron sends the template the selector chose',
+  /name:\s*weekly\.template/.test(cron),
+  'name: weekly.template comes from chooseWeeklyTemplate',
+);
+const selector = fs.readFileSync('lib/automation/weekly-broadcast.ts', 'utf8');
+check(
+  'and the selector prefers the v2 template',
+  /nobogent_weekly_checkin_v2/.test(selector),
+  'GENERIC_WEEKLY_TEMPLATE is v2',
+);
 check('the cron no longer sends v1', !/name: 'nobogent_weekly_checkin'/.test(cron.replace(/nobogent_weekly_checkin_v2/g, '')));
 check(
   'it passes NO components, because a variable-free template rejects an empty parameters array',
-  !/components:\s*\[/.test(cron.slice(cron.indexOf('nobogent_weekly_checkin_v2'), cron.indexOf('nobogent_weekly_checkin_v2') + 900)),
+  !/components:\s*\[/.test(cron),
   'the key must be omitted entirely',
 );
 check(
   'the inbox log mirrors the static body instead of interpolating names',
-  /A quick weekly check-in from our team/.test(cron),
-  'what the lead sees and what we log must match',
+  /weeklyCheckinPreview\(/.test(cron) && /weeklyCheckinPreview\(/.test(selector),
+  'the logged text comes from the same helper the template body is approved from',
 );
 
 console.log('\n▸ LOST / NI LEADS ARE STILL EXCLUDED');

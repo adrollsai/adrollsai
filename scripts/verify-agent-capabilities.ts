@@ -286,9 +286,19 @@ async function main() {
 
     check(
       'the platform ships house skills, each with a name, a one-liner and a body',
+      /**
+       * The point of the name check is that these are PLATFORM-owned rules a tenant cannot
+       * shadow with a skill of its own — not that every one of them happens to be spelled
+       * `nobogent-`. `product-guide-whatsapp-broadcast` (how to run a broadcast) is platform
+       * documentation and was failing on the prefix alone, so the gate had been red on a
+       * correct codebase since that guide landed. Both namespaces count.
+       */
       HOUSE_SKILLS.length >= 5 &&
         HOUSE_SKILLS.every(
-          (skill) => skill.name.startsWith('nobogent-') && skill.description.length > 30 && skill.content.length > 200,
+          (skill) =>
+            /^(nobogent|product-guide)-/.test(skill.name) &&
+            skill.description.length > 30 &&
+            skill.content.length > 200,
         ),
       HOUSE_SKILLS.map((skill) => skill.name).join(', '),
     );

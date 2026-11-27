@@ -61,6 +61,37 @@ const supabaseAdmin = createClient(
   }
 )
 
+/**
+ * THE WEEKLY CHECK-IN IS OFF BY DEFAULT. NOT ON BY ACCIDENT.
+ *
+ * This drip messages real customers from each tenant's own WhatsApp number and
+ * bills it to their Meta account. It went live for every account at once, which
+ * meant nobody had chosen to run it — and when it misfired, the owner's own
+ * number received four identical templates in one minute.
+ *
+ * So it is now opt-in twice over:
+ *   WEEKLY_CHECKIN_ENABLED=true   — the whole platform switch, default OFF
+ *   WEEKLY_CHECKIN_ACCOUNTS=id,id — optional allowlist; empty means "every account
+ *                                   once the switch is on"
+ *
+ * Turning it on is a deliberate act with an owner's name on it, not a default
+ * that arrives with a deploy.
+ */
+function weeklyCheckinEnabled(): boolean {
+    const raw = String(process.env.WEEKLY_CHECKIN_ENABLED ?? '').replace(/^["']|["']$/g, '').trim()
+    if (!raw) return false
+    return /^(1|true|yes|on)$/i.test(raw)
+}
+
+function weeklyCheckinAccounts(): Set<string> {
+    return new Set(
+        String(process.env.WEEKLY_CHECKIN_ACCOUNTS ?? '')
+            .split(',')
+            .map((s) => s.replace(/^["']|["']$/g, '').trim())
+            .filter(Boolean)
+    )
+}
+
 export async function GET(request: Request) {
     return handleWhatsappWeeklyFollowups(request)
 }
@@ -130,6 +161,22 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
             })
         }
 
+        /**
+         * STOP BEFORE SCANNING. Checked here, before a single lead is read, so a
+         * switched-off drip costs one branch and cannot touch the database at all.
+         */
+        const weeklyOn = weeklyCheckinEnabled()
+        const allowlist = weeklyCheckinAccounts()
+        if (!weeklyOn) {
+            console.log('[WhatsApp Weekly Followup Cron] WEEKLY_CHECKIN_ENABLED is not true — the weekly check-in drip is switched off. Nothing sent.')
+            return NextResponse.json({
+                success: true,
+                message: 'Weekly check-in drip is switched off (WEEKLY_CHECKIN_ENABLED is not true). Nothing was sent.',
+                weeklyCheckinEnabled: false,
+                journey: journeyResult
+            })
+        }
+
         const now = Date.now()
         const SIX_DAYS_MS = 6 * 24 * 60 * 60 * 1000 // Minimum 6 days spacing to prevent duplicate Saturday dispatches
 
@@ -151,6 +198,9 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
 
         let sentCount = 0
         let skippedCount = 0
+
+        // One check-in per HUMAN per run, keyed on account + phone rather than lead id.
+        const sentPhonesThisRun = new Set<string>()
 
         const profileCache = new Map<string, any>()
 
@@ -275,6 +325,75 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
                     continue
                 }
 
+                // Per-account allowlist, when one is configured.
+                if (allowlist.size > 0 && !allowlist.has(String(lead.user_id))) {
+                    skippedCount++
+                    continue
+                }
+
+                // ── SPEND GATES RUN BEFORE THE MONEY LEAVES ───────────────────────────
+                //
+                // The Meta POST used to happen ABOVE this check. The message was therefore
+                // already delivered and already billed before the daily cap got an opinion —
+                // the cap only decided whether we *recorded* it. A cap that runs after the
+                // send is a receipt, not a brake.
+                try {
+                  const { canSpend } = await import('@/lib/automation/ceo')
+                  const cap = await canSpend(supabaseAdmin, lead.user_id, 'message', 0, 1)
+                  if (!cap.allowed) {
+                    console.log(
+                      '[Weekly Followup] daily message cap reached for ' + lead.user_id +
+                      ' (' + (cap.reason || 'cap') + ' ' + cap.used + '/' + cap.cap + ')'
+                    )
+                    skippedCount++
+                    continue
+                  }
+                } catch {}
+
+                /**
+                 * ONE CHECK-IN PER PERSON, NOT PER LEAD ROW.
+                 *
+                 * Found on a live account: the owner's own number existed as FORTY separate
+                 * lead rows — the same human arriving through several Meta forms over a year —
+                 * and four of them fell due in the same run. Four identical WhatsApp templates
+                 * to one phone, inside one minute, on one bill.
+                 *
+                 * The six-day timer lives on the LEAD, so per-lead deduplication could never
+                 * have caught this: every row was individually correct.
+                 */
+                const phoneKey = `${lead.user_id}:${cleanPhone}`
+                if (sentPhonesThisRun.has(phoneKey)) {
+                    console.log(`[Weekly Followup] …${cleanPhone} already messaged in this run — not sending a duplicate.`)
+                    skippedCount++
+                    continue
+                }
+
+                /**
+                 * CLAIM FIRST, THEN SEND.
+                 *
+                 * The stamp is the only thing stopping the next run from repeating this
+                 * message, and this cron fires every fifteen minutes. Written after the send,
+                 * a slow request, a retry or two overlapping invocations all stamp late and all
+                 * send. So the claim is written BEFORE the fetch and rolled back if it fails.
+                 */
+                const previousStamp = cf.last_weekly_followup_at || null
+                const previousCount = Number(cf.weekly_followup_count || 0)
+                const updatedCount = previousCount + 1
+                cf.last_weekly_followup_at = new Date().toISOString()
+                cf.weekly_followup_count = updatedCount
+
+                const claim = await supabaseAdmin
+                    .from('leads')
+                    .update({ custom_fields: cf })
+                    .eq('id', lead.id)
+
+                if (claim.error) {
+                    console.warn(`[Weekly Followup] could not claim lead ${lead.id} — not sending: ${claim.error.message}`)
+                    skippedCount++
+                    continue
+                }
+                sentPhonesThisRun.add(phoneKey)
+
                 const metaUrl = `https://graph.facebook.com/v20.0/${waPhoneId}/messages`
                 const payload = {
                     messaging_product: 'whatsapp',
@@ -299,22 +418,7 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
                     body: JSON.stringify(payload)
                 })
 
-                // Guardrail: daily message cap.
-                let sendAllowed = true
-                try {
-                  const { canSpend } = await import('@/lib/automation/ceo')
-                  const cap = await canSpend(supabaseAdmin, lead.user_id, 'message', 0, 1)
-                  if (!cap.allowed) {
-                    console.log(
-                      '[Weekly Followup] daily message cap reached for ' + lead.user_id +
-                      ' (' + (cap.reason || 'cap') + ' ' + cap.used + '/' + cap.cap + ')'
-                    )
-                    skippedCount++
-                    sendAllowed = false
-                  }
-                } catch {}
-
-                if (sendAllowed && sendRes.ok) {
+                if (sendRes.ok) {
                     sentCount++
 
                     // Ledger for the message cap.
@@ -322,16 +426,6 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
                       const { recordSpend } = await import('@/lib/automation/ceo')
                       await recordSpend(supabaseAdmin, lead.user_id, 'message', 0, 1)
                     } catch {}
-
-                    // Update lead custom fields with timestamp & count
-                    const updatedCount = (cf.weekly_followup_count || 0) + 1
-                    cf.last_weekly_followup_at = new Date().toISOString()
-                    cf.weekly_followup_count = updatedCount
-
-                    await supabaseAdmin
-                        .from('leads')
-                        .update({ custom_fields: cf })
-                        .eq('id', lead.id)
 
                     // Find or create chat
                     let { data: chat } = await supabaseAdmin
@@ -380,7 +474,19 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
 
                     diagnostics.push({ leadId: lead.id, phone: cleanPhone, status: 'sent', weeklyFollowupCount: updatedCount })
                 } else {
-                    const errJson = await sendRes.json()
+                    // RELEASE THE CLAIM. A transient Meta failure must not freeze this lead
+                    // out of the drip for six days, so the stamp goes back to what it was.
+                    cf.last_weekly_followup_at = previousStamp
+                    cf.weekly_followup_count = previousCount
+                    sentPhonesThisRun.delete(phoneKey)
+                    try {
+                        await supabaseAdmin
+                            .from('leads')
+                            .update({ custom_fields: cf })
+                            .eq('id', lead.id)
+                    } catch {}
+
+                    const errJson = await sendRes.json().catch(() => ({}))
                     console.error(`[WhatsApp Weekly Followup] Send failed for lead ${lead.id}:`, errJson)
                     diagnostics.push({ leadId: lead.id, phone: cleanPhone, status: 'failed', error: errJson })
                 }

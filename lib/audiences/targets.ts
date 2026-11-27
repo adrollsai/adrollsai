@@ -90,6 +90,25 @@ export interface SelectionSummary {
   selected: AudienceLead[];
   /** Matched the audience but cannot be messaged — said out loud rather than dropped in silence. */
   unreachable: { id: string; name: string | null; reason: string }[];
+  /**
+   * The same human, stored as more than one lead row.
+   *
+   * Reported as a count rather than silently collapsed, because the count is the
+   * evidence that the CRM has duplicate leads and someone should merge them.
+   */
+  duplicates: { id: string; name: string | null; phone: string; sameAs: string }[];
+}
+
+/**
+ * The identity of a PERSON, as opposed to the identity of a row.
+ *
+ * Last ten digits: country code and formatting vary between the Meta forms that
+ * create these rows, so "+91 82888 35235", "918288835235" and "8288835235" are
+ * one person. Ten is India's national length and also what a local number carries
+ * when stored without a country code.
+ */
+function phoneKey(phone: unknown): string {
+  return String(phone ?? '').replace(/\D/g, '').slice(-10);
 }
 
 /** Select the recipients for a WhatsApp campaign, and say who could not be reached and why. */
@@ -101,6 +120,21 @@ export function selectCampaignRecipients(
   const channel = opts.channel ?? 'whatsapp';
   const selected: AudienceLead[] = [];
   const unreachable: SelectionSummary['unreachable'] = [];
+  const duplicates: SelectionSummary['duplicates'] = [];
+
+  /**
+   * ONE MESSAGE PER PERSON, NOT PER ROW.
+   *
+   * Found on a live account: an owner's own number existed as FORTY lead rows — one
+   * human arriving through several Meta forms — and a weekly send messaged four of
+   * them in the same minute. Every layer below was individually correct; the only
+   * thing wrong was that "who to message" was answered per lead row.
+   *
+   * So the audience is keyed on the phone, not the id, for both channels: a
+   * broadcast to a duplicated number and a dialer run over duplicated rows are the
+   * same defect with different hardware.
+   */
+  const seen = new Map<string, AudienceLead>();
 
   for (const lead of leads) {
     if (!matchesAudienceTarget(lead, criteria)) continue;
@@ -108,15 +142,31 @@ export function selectCampaignRecipients(
       unreachable.push({ id: String(lead.id), name: lead.name ?? null, reason: 'WhatsApp is turned off for this lead' });
       continue;
     }
-    if (!normalisePhone(lead.phone)) {
+    const phone = normalisePhone(lead.phone);
+    if (!phone) {
       unreachable.push({ id: String(lead.id), name: lead.name ?? null, reason: 'no usable phone number' });
       continue;
     }
+
+    const key = phoneKey(phone);
+    const first = key ? seen.get(key) : undefined;
+    if (first) {
+      duplicates.push({
+        id: String(lead.id),
+        name: lead.name ?? null,
+        phone: String(phone),
+        sameAs: String(first.id),
+      });
+      continue;
+    }
+    if (key) seen.set(key, lead);
+
     selected.push(lead);
+    // The limit counts reachable PEOPLE, which is what it always meant.
     if (opts.limit && selected.length >= opts.limit) break;
   }
 
-  return { selected, unreachable };
+  return { selected, unreachable, duplicates };
 }
 
 /** A sentence naming the audience, for a tool result or an approval card. */
