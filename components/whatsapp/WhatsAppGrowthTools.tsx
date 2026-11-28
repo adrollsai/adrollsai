@@ -179,6 +179,21 @@ export default function WhatsAppGrowthTools({ impersonateId, agentHref = '/dashb
 
   // ── broadcast ───────────────────────────────────────────────────────────
   const [stage, setStage] = useState('All');
+  /**
+   * THE REAL CATEGORIES, NOT A HARDCODED STAGE LIST.
+   *
+   * The audience picker used to offer "New Lead / Contacted / Qualified / Site Visit / Booked / Lost" no
+   * matter what the account actually held, so a business with two real stages and a webinar audience saw
+   * six options and five of them selected nobody. `audiences` is read from the account itself, and each
+   * value carries the count it will actually reach.
+   */
+  const [audiences, setAudiences] = useState<{
+    total: number;
+    reachableTotal: number;
+    categories: { name: string; count: number; reachable: number }[];
+    forms: { slug: string; title: string; isRegistrationForm: boolean; count: number; reachable: number }[];
+  } | null>(null);
+  const [audienceKey, setAudienceKey] = useState('all');
   const [preview, setPreview] = useState<{
     totalMatching: number;
     validPhoneCount: number;
@@ -188,6 +203,33 @@ export default function WhatsAppGrowthTools({ impersonateId, agentHref = '/dashb
   const [previewing, setPreviewing] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [variables, setVariables] = useState<string[]>(['', '', '']);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const res = await fetch(`/api/whatsapp/audiences${impersonateId ? `?impersonate=${encodeURIComponent(impersonateId)}` : ''}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (live && res.ok) setAudiences(data);
+      } catch { /* the composer still works with "every lead" */ }
+    })();
+    return () => { live = false; };
+  }, [impersonateId]);
+
+  /** The two audience shapes this composer can send: a pipeline category, or a saved audience/form slug. */
+  const audiencePayload = (): Record<string, unknown> => {
+    if (audienceKey.startsWith('stage:')) return { recipientStage: audienceKey.slice(6) };
+    if (audienceKey.startsWith('audience:')) return { recipientCsvAudience: audienceKey.slice(9) };
+    return { recipientStage: 'All' };
+  };
+
+  const audienceLabel = (): string => {
+    if (audienceKey === 'all') return 'every lead in this account';
+    if (audienceKey.startsWith('stage:')) return `leads in the "${audienceKey.slice(6)}" category`;
+    const slug = audienceKey.slice(9);
+    const form = audiences?.forms.find((f) => f.slug === slug);
+    return form?.isRegistrationForm ? `everyone registered for "${form.title}"` : `the "${form?.title || slug}" list`;
+  };
 
   const approvedTemplates = useMemo(
     () => templates.filter((t) => String(t.status ?? '').toUpperCase() === 'APPROVED'),
@@ -210,7 +252,7 @@ export default function WhatsAppGrowthTools({ impersonateId, agentHref = '/dashb
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          recipientStage: stage,
+          ...audiencePayload(),
           ...(impersonateId ? { impersonateId } : {}),
         }),
       });
@@ -252,7 +294,7 @@ export default function WhatsAppGrowthTools({ impersonateId, agentHref = '/dashb
     const instruction = [
       `Prepare a WhatsApp broadcast for approval. Do not send it until I approve the card.`,
       `Template: ${chosen.name}${chosen.language ? ` (${chosen.language})` : ''}`,
-      `Audience: ${stage === 'All' ? 'every lead in this account' : `leads at stage "${stage}"`} — ${preview.validPhoneCount} reachable of ${preview.totalMatching} matching (${preview.missingPhoneCount} have no usable number).`,
+      `Audience: ${audienceLabel()} — ${preview.validPhoneCount} reachable of ${preview.totalMatching} matching (${preview.missingPhoneCount} have no usable number).`,
       placeholderCount
         ? `Template variables: ${Array.from({ length: placeholderCount }, (_, i) => `{{${i + 1}}}=${variables[i]?.trim() || '(ask me)'}`).join(', ')}`
         : 'The template has no variables.',
@@ -400,20 +442,35 @@ export default function WhatsAppGrowthTools({ impersonateId, agentHref = '/dashb
             <label className="text-[11px] font-bold text-slate-600">
               Audience
               <select
-                value={stage}
+                value={audienceKey}
                 onChange={(e) => {
-                  setStage(e.target.value);
+                  setAudienceKey(e.target.value);
+                  setStage(e.target.value.startsWith('stage:') ? e.target.value.slice(6) : 'All');
                   setPreview(null);
                 }}
                 className="mt-1 w-full text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 font-semibold"
               >
-                <option value="All">Every lead in this account</option>
-                <option value="New Lead">Stage: New Lead</option>
-                <option value="Contacted">Stage: Contacted</option>
-                <option value="Qualified">Stage: Qualified</option>
-                <option value="Site Visit">Stage: Site Visit</option>
-                <option value="Booked">Stage: Booked</option>
-                <option value="Lost">Stage: Lost</option>
+                <option value="all">
+                  Every lead in this account{audiences ? ` (${audiences.reachableTotal} reachable)` : ''}
+                </option>
+                {audiences?.categories.length ? (
+                  <optgroup label="Lead categories">
+                    {audiences.categories.map((c) => (
+                      <option key={`stage:${c.name}`} value={`stage:${c.name}`}>
+                        {c.name} — {c.reachable} reachable of {c.count}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {audiences?.forms.length ? (
+                  <optgroup label="Saved audiences & registration forms">
+                    {audiences.forms.map((f) => (
+                      <option key={`audience:${f.slug}`} value={`audience:${f.slug}`}>
+                        {f.isRegistrationForm ? `🎟 ${f.title}` : f.title} — {f.reachable} reachable
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
               </select>
             </label>
             <label className="text-[11px] font-bold text-slate-600">

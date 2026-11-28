@@ -95,8 +95,10 @@ export function buildRoutineCreativeBrief(input: {
    */
   const cleanDescription = (raw: unknown): string => {
     const text = String(raw || '')
+      // Emoji and pictographs: they carry no meaning to an image model and read as noise in a brief.
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2190}-\u{21FF}]/gu, ' ')
       .replace(/^#{1,6}\s*/gm, '')      // markdown headings
-      .replace(/[*_`>]/g, '')            // emphasis markers
+      .replace(/[*_`>|]/g, '')          // emphasis and table markers
       .replace(/\s+/g, ' ')
       .trim();
     if (!text) return '';
@@ -210,6 +212,34 @@ export async function executeRoutineWithPipeline(
       if (typeof url === 'string' && /^https?:\/\//i.test(url) && !photoUrls.includes(url)) photoUrls.push(url);
     }
   } catch { /* an account with no catalogue still gets a brand-level creative */ }
+
+  /**
+   * A CATALOGUE ROW WITHOUT PHOTOS IS NOT A BUSINESS WITHOUT PHOTOS.
+   *
+   * Measured in the pre-flight review: four of thirteen accounts had an offering with no `image_url` and no
+   * `images`, so every one of them would have received the degraded typographic poster — a text card, not an
+   * advertisement — while their asset library held the project photographs they had already uploaded.
+   * So when the catalogue has nothing, the account's own recent images are used before giving up.
+   */
+  if (photoUrls.length === 0) {
+    try {
+      const { data: assets } = await db
+        .from('assets')
+        .select('url, type, created_at')
+        .eq('user_id', routine.user_id)
+        .not('url', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(12);
+      for (const a of assets ?? []) {
+        const url = String(a?.url || '');
+        if (!/^https?:\/\//i.test(url)) continue;
+        if (a?.type && !/image/i.test(String(a.type))) continue;
+        if (!/\.(png|jpe?g|webp)(\?|$)/i.test(url)) continue;
+        if (!photoUrls.includes(url)) photoUrls.push(url);
+        if (photoUrls.length >= 3) break;
+      }
+    } catch { /* no asset library is a legitimate state */ }
+  }
 
   let positioning: string | null = null;
   try {
