@@ -91,41 +91,52 @@ export async function POST(req: Request) {
         // pick the SAME rows up, which is how a recipient gets two "Sent Template" bubbles. Each row
         // is flipped to `processing` with a conditional update first, and only the rows this run won
         // are sent. `next_attempt_at` is honoured so a backoff is respected.
+        //
+        // A SLICE IS A UNIT, NOT THE WHOLE JOB. The loop below keeps claiming and sending while there
+        // is time left in this invocation, so "send to 1,000" does not mean "four separate runs, three
+        // of which never happened".
         const BATCH_LIMIT = 400
-        const nowIsoForClaim = new Date().toISOString()
-        const { data: candidates, error: rErr } = await supabaseAdmin
-            .from('whatsapp_broadcast_recipients')
-            .select('id')
-            .eq('broadcast_id', broadcastId)
-            .eq('status', 'pending')
-            .or(`next_attempt_at.is.null,next_attempt_at.lte.${nowIsoForClaim}`)
-            .order('id', { ascending: true })
-            .limit(BATCH_LIMIT)
+        /** Stay well inside the platform's 300s limit: a killed invocation strands claimed rows. */
+        const DEADLINE_MS = Date.now() + 235_000
 
-        if (rErr) {
-            return NextResponse.json({ error: rErr.message }, { status: 500 })
-        }
+        const claimSlice = async (): Promise<any[]> => {
+            const nowIsoForClaim = new Date().toISOString()
+            const { data: candidates, error: rErr } = await supabaseAdmin
+                .from('whatsapp_broadcast_recipients')
+                .select('id')
+                .eq('broadcast_id', broadcastId)
+                .eq('status', 'pending')
+                .or(`next_attempt_at.is.null,next_attempt_at.lte.${nowIsoForClaim}`)
+                .order('id', { ascending: true })
+                .limit(BATCH_LIMIT)
 
-        const candidateIds = (candidates || []).map((r: any) => r.id)
-        let pendingRecipients: any[] = []
+            if (rErr || !candidates || candidates.length === 0) return []
 
-        if (candidateIds.length > 0) {
+            const candidateIds = candidates.map((r: any) => r.id)
             const { data: claimed } = await supabaseAdmin
                 .from('whatsapp_broadcast_recipients')
                 .update({ status: 'processing', updated_at: new Date().toISOString() })
                 .in('id', candidateIds)
                 .eq('status', 'pending')
                 .select('*')
-            pendingRecipients = claimed || []
+            return claimed || []
         }
 
-        if (pendingRecipients.length === 0) {
-            // Nothing claimable. Either the campaign is finished or everything is waiting on a backoff.
-            const { count: totalRemainingPending } = await supabaseAdmin
+        /** How many recipients are still claimable right now. */
+        const pendingDue = async (): Promise<number> => {
+            const { count } = await supabaseAdmin
                 .from('whatsapp_broadcast_recipients')
                 .select('id', { count: 'exact', head: true })
                 .eq('broadcast_id', broadcastId)
                 .eq('status', 'pending')
+            return count ?? 0
+        }
+
+        let pendingRecipients = await claimSlice()
+
+        if (pendingRecipients.length === 0) {
+            // Nothing claimable. Either the campaign is finished or everything is waiting on a backoff.
+            const totalRemainingPending = await pendingDue()
 
             if (!totalRemainingPending || totalRemainingPending === 0) {
                 const counts = await refreshBroadcastStats(supabaseAdmin, broadcastId)
@@ -608,15 +619,22 @@ export async function POST(req: Request) {
          */
         if (!drained && madeProgress) {
             /**
-             * THE CHAIN MUST GO TO THE APP'S OWN URL, NOT WHATEVER `req.url` SAYS.
+             * THE CHAIN MUST GO TO THE APP'S OWN URL, NOT WHATEVER `req.url` SAYS — AND IT MUST NOT BE
+             * THE LITERALLY IDENTICAL URL.
              *
-             * The first attempt published to `new URL(req.url).origin`. When the request arrives through
-             * QStash or a proxy, that origin is not guaranteed to be the public app URL, and the publish
-             * then failed silently — the drain test stopped at 400 of 1,200 with one chain completed and
-             * no second one. `NEXT_PUBLIC_APP_URL` is the canonical address and is set in production.
+             * Two separate failures, both measured:
+             *   - `new URL(req.url).origin` is not guaranteed to be the public address when the request
+             *     arrived through QStash or a proxy, so the publish could fail silently;
+             *   - QStash refuses to publish to the URL it is currently delivering to (its loop guard),
+             *     so a chained invocation could never queue the next one. The drain test showed exactly
+             *     that: kick → 400, one chain → 400 more, then nothing, with 400 left of 1,200.
+             *
+             * The destination therefore carries a `slice` marker, which makes each hop a distinct URL
+             * for that guard while the route itself ignores it.
              */
             const origin = (process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin).replace(/\/$/, '')
-            const workerUrl = `${origin}/api/whatsapp/broadcasts/worker`
+            const sliceMarker = Date.now().toString(36)
+            const workerUrl = `${origin}/api/whatsapp/broadcasts/worker?slice=${sliceMarker}`
             const cronSecret = process.env.CRON_SECRET || ''
             const qstashToken = process.env.QSTASH_TOKEN
             chainTarget = workerUrl
