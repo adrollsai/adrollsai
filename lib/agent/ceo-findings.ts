@@ -77,9 +77,85 @@ export interface DayMetrics {
   credits: { balance: number; spentLast7Days: number };
   /** How many days of the daily marketing work actually ran in the window. */
   routines: { ran: number; failed: number };
+  /**
+   * The rows behind the counts, when the reader could produce them.
+   *
+   * Optional, and absent means "counts only" — which is what every existing caller and every gate
+   * fixture passes. A finding may only offer to act when the same read that counted the problem also
+   * returned the ids it would act on, so a thin read produces the same advice as before and no
+   * button.
+   */
+  sources?: DaySources;
 }
 
 export type Severity = 'blocked' | 'risk' | 'win' | 'note';
+
+/**
+ * WORK THE REPORT CAN DO ITSELF, ALREADY RESOLVED.
+ *
+ * WHY THIS IS A VALUE AND NOT A SENTENCE
+ * The first version of this tab answered "what would you do about it" with prose and then handed
+ * the owner a button that opened a brand-new agent conversation with that prose pasted into it. The
+ * agent then re-read the whole account from scratch — measured at fifteen to thirty-one steps,
+ * hundreds of thousands of tokens and two to six minutes — to arrive back at the conclusion the
+ * report had already reached, and sometimes at a different one.
+ *
+ * So a finding now carries the resolved work instead: this campaign id, these enquiry ids. The owner
+ * approves a list of concrete things rather than a paragraph, and `lib/agent/ceo-fix.ts` does exactly
+ * those things. No model is asked what it meant, which is also what stops an approval from turning
+ * into something else between the tap and the change.
+ */
+export type FixAction =
+  | { kind: 'pause_advert'; campaignId: string; campaignName: string }
+  | { kind: 'switch_on_daily_job'; routineId: string; jobName: string }
+  | { kind: 'run_daily_job_now'; routineId: string; jobName: string }
+  | { kind: 'hand_enquiries_to_team'; enquiryIds: string[] }
+  | { kind: 'stop_broadcast'; broadcastId: string; broadcastName: string };
+
+export type FixKind = FixAction['kind'];
+
+/**
+ * The candidate rows the analysis is allowed to act on.
+ *
+ * A finding must never invent work: "stop that advert" needs a campaign id that the same read
+ * produced, and "share these out" needs the ids of enquiries that were untouched in the same window.
+ * These live beside the counts they were derived from so the two can never drift apart.
+ */
+export interface DaySources {
+  /** Adverts Meta is charging for that produced no enquiry in the last 7 days. */
+  deadCampaigns?: { id: string; name: string; spendPaise: number }[];
+  /** The daily jobs, and whether each one is switched on. */
+  dailyJobs?: { id: string; name: string; enabled: boolean }[];
+  /** Runs that ended in failure, so the day can be tried again. */
+  failedRuns?: { routineId: string; jobName: string }[];
+  /** Enquiries from this window that nobody has touched yet. */
+  waitingEnquiries?: { id: string }[];
+  /** Broadcasts that stopped part-way, with the reason they stopped. */
+  stoppedBroadcasts?: { id: string; name: string; reason: string; failed: number; pending: number }[];
+  /** One row per person on the team: how much of the waiting work each is holding. */
+  teamLoad?: { id: string; name: string; assigned: number; untouched: number }[];
+  /**
+   * The pages this business posts to.
+   *
+   * `publishedLast30Days` is what makes the quiet-page finding honest. Nearly every account on the
+   * platform has Facebook credentials — they were connected for lead ads, not for posting — so a rule
+   * that fired on "connected but nothing this week" would put "your pages have gone quiet" in front
+   * of twenty businesses that never posted in the first place. The finding is about a CHANGE: you
+   * were posting, and you stopped.
+   */
+  socials?: { connected: number; publishedLast7Days: number; publishedLast30Days?: number; lastPublishedAt?: string | null };
+  /**
+   * A connected ad account that Meta will not let us use.
+   *
+   * Present only when something is actually broken — the reader probes Meta and stays silent when
+   * the answer is healthy, so an account that is simply not connected does not read as a fault.
+   */
+  connection?: {
+    verdict: 'token_invalid' | 'token_expired' | 'missing_permission' | 'account_ineligible' | 'account_unsettled' | 'unreachable';
+    /** What Meta said, in words, plus the next step. */
+    sentence: string;
+  };
+}
 
 export interface Finding {
   id: string;
@@ -92,6 +168,12 @@ export interface Finding {
   recommendation: string;
   /** True when acting on this would spend money or reach a customer. */
   needsReview: boolean;
+  /**
+   * The resolved work this finding can carry out, when there is any. Absent means the finding is a
+   * judgement call — a fresh creative, a better hour to call — and the owner needs a conversation,
+   * not a button that pretends to know.
+   */
+  actions?: FixAction[];
 }
 
 const rupees = (paise: number): string => `₹${Math.round((Number(paise) || 0) / 100).toLocaleString('en-IN')}`;
@@ -126,6 +208,58 @@ export function costPerLeadPaise(metrics: DayMetrics): number | null {
   return Math.round(metrics.campaigns.spendPaise / metrics.campaigns.leads);
 }
 
+/**
+ * A fix, in the words the owner will read before approving it.
+ *
+ * Deliberately here rather than in the card: the same sentence has to appear in the approval list,
+ * in the "what I did" receipt and in the audit row, and three copies of it would eventually disagree.
+ * Plain language rules apply exactly as they do to the findings — see `verify:ceo-plain-language`.
+ */
+export function describeFixAction(action: FixAction): string {
+  switch (action.kind) {
+    case 'pause_advert':
+      return `Stop "${action.campaignName}" so it cannot spend again. It can be switched back on at any time.`;
+    case 'switch_on_daily_job':
+      return `Switch "${action.jobName}" back on, so your daily marketing runs again from tomorrow morning.`;
+    case 'run_daily_job_now':
+      return `Run "${action.jobName}" now instead of waiting for tomorrow, which uses about 10 credits.`;
+    case 'hand_enquiries_to_team': {
+      const count = action.enquiryIds.length;
+      return `Share out the ${count} ${count === 1 ? 'enquiry' : 'enquiries'} nobody has opened across your team, evenly.`;
+    }
+    case 'stop_broadcast':
+      return `Stop "${action.broadcastName}" and mark everyone still waiting as not sent, so nobody else is messaged.`;
+  }
+}
+
+/**
+ * Whether doing this needs an explicit yes first.
+ *
+ * Two things qualify: money moving, and a customer being messaged. Being told that the daily
+ * marketing is switched off and offers to switch it back on is neither — asking for permission to
+ * turn something back on is the kind of yes that teaches people to tap without reading.
+ */
+export function fixNeedsApproval(action: FixAction): boolean {
+  return action.kind === 'pause_advert' || action.kind === 'run_daily_job_now' || action.kind === 'stop_broadcast';
+}
+
+/** True when the owner must approve before any of this finding's fixes run. */
+export function findingNeedsApproval(finding: Finding): boolean {
+  if (finding.needsReview) return true;
+  return (finding.actions ?? []).some(fixNeedsApproval);
+}
+
+/**
+ * How many of one kind of change a single approval may make.
+ *
+ * A report is a morning read, not a bulk tool. Three adverts paused is a decision; thirty is a
+ * tantrum, and a list of thirty is one nobody reads before tapping. The cap is applied where the
+ * actions are BUILT, so the preview the owner approves is the same list that runs.
+ */
+export const MAX_FIXES_PER_KIND = 3;
+/** How many enquiries one "share these out" may touch. */
+export const MAX_FIX_ENQUIRIES = 200;
+
 export interface AnalyseOptions {
   /** Suppresses the "nothing happened" notes: a daily digest wants them, a chat reply does not. */
   quiet?: boolean;
@@ -154,6 +288,59 @@ export interface AnalyseOptions {
 export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): Finding[] {
   const findings: Finding[] = [];
   const { leads, calls, whatsapp, campaigns, content, credits, routines } = metrics;
+  const sources = metrics.sources ?? {};
+
+  /**
+   * THE APPROVABLE WORK, BUILT ONCE.
+   *
+   * Every list below is the exact list that will be shown for approval and then executed — capped
+   * here rather than at execution time, because a preview that says "3 adverts" and an executor that
+   * stops 3 adverts is the only version of this where the owner's yes means what they read.
+   */
+  const deadCampaigns = (sources.deadCampaigns ?? []).slice(0, MAX_FIXES_PER_KIND);
+  const pauseActions: FixAction[] = deadCampaigns.map((campaign) => ({
+    kind: 'pause_advert',
+    campaignId: campaign.id,
+    campaignName: campaign.name,
+  }));
+
+  const waitingIds = (sources.waitingEnquiries ?? []).slice(0, MAX_FIX_ENQUIRIES).map((row) => row.id);
+  const shareActions: FixAction[] = waitingIds.length
+    ? [{ kind: 'hand_enquiries_to_team', enquiryIds: waitingIds }]
+    : [];
+
+  const switchedOff = (sources.dailyJobs ?? []).filter((job) => !job.enabled).slice(0, MAX_FIXES_PER_KIND);
+  const switchOnActions: FixAction[] = switchedOff.map((job) => ({
+    kind: 'switch_on_daily_job',
+    routineId: job.id,
+    jobName: job.name,
+  }));
+
+  const retryable = (() => {
+    const seen = new Set<string>();
+    const out: FixAction[] = [];
+    for (const run of sources.failedRuns ?? []) {
+      if (seen.has(run.routineId) || out.length >= MAX_FIXES_PER_KIND) continue;
+      seen.add(run.routineId);
+      out.push({ kind: 'run_daily_job_now', routineId: run.routineId, jobName: run.jobName });
+    }
+    return out;
+  })();
+
+  const stopActions: FixAction[] = (sources.stoppedBroadcasts ?? [])
+    // A campaign that stopped and has nobody left waiting needs no action: it is already stopped.
+    .filter((broadcast) => broadcast.pending > 0)
+    .slice(0, MAX_FIXES_PER_KIND)
+    .map((broadcast) => ({
+      kind: 'stop_broadcast',
+      broadcastId: broadcast.id,
+      broadcastName: broadcast.name,
+    }));
+
+  /** The person holding the most untouched work, so the advice can name one rather than say "someone". */
+  const busiestHolder = (sources.teamLoad ?? [])
+    .slice()
+    .sort((a, b) => b.untouched - a.untouched || b.assigned - a.assigned)[0];
 
   /**
    * The ledger verdict, resolved once and used twice: it decides whether "did not run" may be said
@@ -167,6 +354,35 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
       })
     : null;
 
+  // ── an account Meta will not let us use
+  //
+  // This is the bottleneck that hides every other one: if the ad account cannot be read, the report
+  // has no money figures, and an owner reads "nothing was spent" while the real story is "we cannot
+  // see". It is stated first among the blocked findings because nothing else can be trusted until
+  // it is fixed — and because it is the one problem a tap cannot solve: it needs the owner to
+  // reconnect, so the recommendation is the exact step rather than a promise.
+  if (sources.connection) {
+    const what = {
+      token_invalid: 'Meta has stopped accepting the login we hold for your ad account',
+      token_expired: 'The login we hold for your ad account has expired',
+      missing_permission: 'The login we hold can no longer manage your adverts',
+      account_ineligible: 'Meta has put your ad account on hold',
+      account_unsettled: 'Meta says your ad account has an unpaid balance',
+      unreachable: 'Meta did not answer when we asked about your ad account',
+    }[sources.connection.verdict];
+    findings.push({
+      id: 'connection-broken',
+      severity: 'blocked',
+      title: `${what} — your adverts cannot be managed`,
+      evidence: `${sources.connection.sentence} Until this is cleared, nothing can be paused, started or ` +
+        'reported on from here, and every ad figure in this report is unknown rather than zero.',
+      recommendation:
+        'Open Settings → Facebook and reconnect. It takes one tap in Meta and it fixes the reporting, ' +
+        'the launches and the daily work at the same time. Nothing has been changed; this one needs you.',
+      needsReview: false,
+    });
+  }
+
   // ── money going out with nothing coming back
   const cpl = costPerLeadPaise(metrics);
   if (campaigns.spendPaise > 0 && campaigns.leads === 0) {
@@ -176,12 +392,18 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
       title: 'You are paying for ads that brought nobody',
       evidence:
         `You spent ${rupees(campaigns.spendPaise)} on ads over the last 7 days and not one enquiry came ` +
-        'from them. The money went out; nothing came back.',
+        'from them. The money went out; nothing came back.' +
+        (deadCampaigns.length
+          ? ` The ${deadCampaigns.length === 1 ? 'advert' : 'adverts'} still running: ${deadCampaigns
+              .map((campaign) => `"${campaign.name}" (${rupees(campaign.spendPaise)})`)
+              .join(', ')}.`
+          : ''),
       recommendation:
         'Stop that ad before it spends again. It is one of three things — the wrong people saw it, the ' +
         'offer was unclear, or the page it sends them to is broken — and we can find out which in a day. ' +
         'Nothing has been changed yet; this is your call.',
       needsReview: true,
+      ...(pauseActions.length ? { actions: pauseActions } : {}),
     });
   } else if (cpl !== null && campaigns.previousCplPaise && cpl > campaigns.previousCplPaise * 1.4) {
     findings.push({
@@ -197,6 +419,36 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
         'argues the offer instead of the product — that is the change that most often brings this number ' +
         'back down.',
       needsReview: true,
+    });
+  }
+
+  // ── one advert failing inside a set that otherwise works
+  //
+  // The total hides this: three adverts, two of them bringing enquiries and one burning a quarter of
+  // the week's money for nothing, adds up to a number that looks acceptable. The owner is paying for
+  // that one every day it stays on.
+  const worstDead = deadCampaigns.slice().sort((a, b) => b.spendPaise - a.spendPaise)[0];
+  if (
+    campaigns.leads > 0 &&
+    campaigns.spendPaise > 0 &&
+    worstDead &&
+    worstDead.spendPaise >= campaigns.spendPaise * 0.25
+  ) {
+    findings.push({
+      id: 'advert-dead',
+      severity: 'risk',
+      title: `One advert spent ${rupees(worstDead.spendPaise)} and brought nobody`,
+      evidence:
+        `"${worstDead.name}" took ${rupees(worstDead.spendPaise)} of the ` +
+        `${rupees(campaigns.spendPaise)} you spent over the last 7 days and produced not one enquiry, ` +
+        `while the rest of your adverts produced ${campaigns.leads}.`,
+      recommendation:
+        'Switch that one off and leave the ones that are working alone. It is safe to undo, and the same ' +
+        'money goes further the same day.',
+      needsReview: true,
+      actions: [
+        { kind: 'pause_advert', campaignId: worstDead.id, campaignName: worstDead.name },
+      ],
     });
   }
 
@@ -242,24 +494,55 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
       title: `${leads.created} ${leads.created === 1 ? 'person asked' : 'people asked'} and nobody replied`,
       evidence:
         `${leads.created} enquir${leads.created === 1 ? 'y' : 'ies'} came in and none of them has been ` +
-        'contacted yet.',
+        'contacted yet.' +
+        (busiestHolder && busiestHolder.untouched > 0
+          ? ` ${busiestHolder.name} is holding ${busiestHolder.untouched} of them.`
+          : ''),
       recommendation:
-        'These are the cheapest sales you will ever get — they already came to you. Let me send the first ' +
-        'reply to this batch today; you will see the message before it goes out.',
+        'These are the cheapest sales you will ever get — they already came to you. Let me share them out across ' +
+        'your team so each person has a name to call today, and you will see who got what before it happens.',
       needsReview: true,
+      ...(shareActions.length ? { actions: shareActions } : {}),
     });
   } else if (untouched > 0) {
     findings.push({
       id: 'leads-partly-untouched',
       severity: 'risk',
       title: `${untouched} ${untouched === 1 ? 'person is' : 'people are'} still waiting for a reply`,
-      evidence: `${leads.created} enquir${leads.created === 1 ? 'y' : 'ies'} came in, ${leads.contacted} have been contacted.`,
-      recommendation: 'Reply to the rest today. After a day, the chance of an answer roughly halves.',
+      evidence:
+        `${leads.created} enquir${leads.created === 1 ? 'y' : 'ies'} came in, ${leads.contacted} have been contacted.` +
+        (busiestHolder && busiestHolder.untouched > 0
+          ? ` ${busiestHolder.name} is holding ${busiestHolder.untouched} of the ones still open.`
+          : ''),
+      recommendation:
+        'Reply to the rest today. After a day, the chance of an answer roughly halves. I can share the open ones ' +
+        'out across the team right now, or leave them where they are.',
       needsReview: false,
+      ...(shareActions.length ? { actions: shareActions } : {}),
     });
   }
 
   // ── the phone
+  //
+  // Nobody dialling is a different problem from nobody answering, and the report used to have no
+  // words for it: an account with nine enquiries and not one call placed scored a clean sheet,
+  // because every rule looked at calls that were made. Not one call in a day when people are asking
+  // is the single cheapest bottleneck there is, so it is named.
+  if (leads.created >= 3 && calls.placed === 0) {
+    findings.push({
+      id: 'calls-none-made',
+      severity: 'risk',
+      title: `${leads.created} people asked and nobody called them`,
+      evidence:
+        `${leads.created} enquir${leads.created === 1 ? 'y' : 'ies'} came in and no call was placed all day. ` +
+        'The people who answer the phone are the ones who turn an enquiry into a visit.',
+      recommendation:
+        'Turn calling on for this list and let the assistant make the first call, or hand the list to whoever ' +
+        'is free. I will not dial anybody until you say the wording is right.',
+      needsReview: true,
+    });
+  }
+
   if (calls.placed > 0 && calls.connected === 0) {
     findings.push({
       id: 'calls-not-connecting',
@@ -308,13 +591,19 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
 
   // ── broken machinery
   if (routines.failed > 0) {
+    const failedJob = (sources.failedRuns ?? [])[0];
     findings.push({
       id: 'routines-failing',
       severity: 'blocked',
       title: `${routines.failed} of your daily ${routines.failed === 1 ? 'jobs failed' : 'jobs failed'}`,
-      evidence: `${routines.ran} daily job(s) ran and ${routines.failed} failed.`,
-      recommendation: 'I will read the error before the next attempt. Nothing is lost — the work is retried.',
+      evidence:
+        `${routines.ran} daily job(s) ran and ${routines.failed} failed.` +
+        (failedJob ? ` The one that failed is "${failedJob.jobName}".` : ''),
+      recommendation:
+        'I will read the error before the next attempt. Nothing is lost — the work is retried, and I can run ' +
+        'the one that failed again now rather than waiting for tomorrow.',
       needsReview: false,
+      ...(retryable.length ? { actions: retryable } : {}),
     });
   }
 
@@ -341,11 +630,15 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
       evidence:
         'It has not run in this period, so nothing was planned, made or reported for you. Every other ' +
         `figure here (${leads.created} enquir${leads.created === 1 ? 'y' : 'ies'}, ${campaigns.active} ` +
-        'running ad(s)) follows from that — it is not a quiet day, it is a job that is switched off.',
+        'running ad(s)) follows from that — it is not a quiet day, it is a job that is switched off.' +
+        (switchedOff.length
+          ? ` Switched off right now: ${switchedOff.map((job) => `"${job.name}"`).join(', ')}.`
+          : ''),
       recommendation:
         'Switch it on in this tab with "Start it". From the next morning it plans the day, asks you once ' +
         'before spending anything, and reports back.',
       needsReview: false,
+      ...(switchOnActions.length ? { actions: switchOnActions } : {}),
     });
   } else if (ledgerDecision && ledgerDecision.verdict !== 'nothing-queued' && ledgerDecision.verdict !== 'settled') {
     /**
@@ -379,6 +672,75 @@ export function analyseDay(metrics: DayMetrics, options: AnalyseOptions = {}): F
       title: `${content.created} ${content.created === 1 ? 'piece' : 'pieces'} of content were made but never went out`,
       evidence: `${content.created} ${content.created === 1 ? 'piece was' : 'pieces were'} made and none of them went out.`,
       recommendation: 'Publish them, or tell me which days you want things to go out and I will keep to that.',
+      needsReview: true,
+    });
+  }
+
+  // ── the broadcast that stopped halfway
+  //
+  // A WhatsApp campaign that dies mid-send is the most expensive kind of quiet: the owner believes
+  // the list was messaged, the money for those messages is gone, and the remainder sits at `pending`
+  // for ever looking like work still to do. Production had 14,173 such rows on one campaign.
+  const stoppedBroadcast = (sources.stoppedBroadcasts ?? []).find((broadcast) => broadcast.pending > 0);
+  if (stoppedBroadcast) {
+    findings.push({
+      id: 'broadcast-stopped',
+      severity: 'blocked',
+      title: `${stoppedBroadcast.pending} people never got "${stoppedBroadcast.name}"`,
+      evidence:
+        `"${stoppedBroadcast.name}" stopped part-way: ${stoppedBroadcast.pending} people on its list ` +
+        `were never messaged and ${stoppedBroadcast.failed} messages failed. It says it stopped because: ` +
+        `${stoppedBroadcast.reason}.`,
+      recommendation:
+        'Stop it properly so the list shows what really happened, then fix the reason before sending again. ' +
+        'I can close it out now and tell you exactly what to change at WhatsApp.',
+      needsReview: true,
+      ...(stopActions.length ? { actions: stopActions } : {}),
+    });
+  }
+
+  // ── messages nobody answered
+  //
+  // A window's worth of outbound with zero answers is the loudest possible signal that the message,
+  // not the medium, is wrong — and it is the one thing a broadcast report never said out loud.
+  if (whatsapp.sent >= 20 && whatsapp.replied === 0) {
+    findings.push({
+      id: 'whatsapp-no-replies',
+      severity: 'risk',
+      title: `Nobody answered any of the ${whatsapp.sent} messages you sent`,
+      evidence:
+        `${whatsapp.sent} messages went out and not one reply came back. When the opening line is right, ` +
+        'people answer; silence at this size is about what the first sentence asked them to do.',
+      recommendation:
+        'Change the opening line and the ask, not the audience. Tell me the one thing you want a reply to say ' +
+        'and I will write three openers for you to pick from.',
+      needsReview: false,
+    });
+  }
+
+  // ── pages that used to post, and stopped
+  const socials = sources.socials;
+  if (
+    socials &&
+    socials.connected > 0 &&
+    socials.publishedLast7Days === 0 &&
+    (socials.publishedLast30Days ?? 0) > 0
+  ) {
+    const daysAgo = socials.lastPublishedAt
+      ? Math.max(1, Math.round((Date.now() - Date.parse(socials.lastPublishedAt)) / 86_400_000))
+      : null;
+    findings.push({
+      id: 'socials-quiet',
+      severity: 'risk',
+      title: 'Your pages have gone quiet',
+      evidence:
+        `${socials.connected} ${socials.connected === 1 ? 'page is' : 'pages are'} connected and ` +
+        `${socials.publishedLast30Days} post${socials.publishedLast30Days === 1 ? '' : 's'} went out in the last month, ` +
+        `but nothing at all in the last 7 days` +
+        (daysAgo ? ` — the last one was ${daysAgo} days ago.` : '.'),
+      recommendation:
+        'Put the daily piece out on those pages as well as in your adverts. Say the word and I will publish each ' +
+        'morning\'s work to every connected page, and stop asking you after the first day.',
       needsReview: true,
     });
   }

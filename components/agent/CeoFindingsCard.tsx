@@ -14,8 +14,10 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, RefreshCw, ShieldQuestion, 
  *   1. The EVIDENCE is shown, not hidden behind a tooltip. "Cost per lead is up" without the
  *      numbers is an opinion; with them the owner can disagree with the conclusion and still
  *      trust the arithmetic. Collapsing it would undo the point of the engine.
- *   2. Anything needing approval says so on the row. The report never acts, and the owner
- *      should be able to see at a glance which items would need their yes.
+ *   2. Anything needing approval says so on the row, and asks before it happens. The card CAN act
+ *      now — but only on work the server has already resolved to specific rows, and only through the
+ *      approval list, which is why the row says which of the two it is: a fix with a yes in front of
+ *      it, or a conversation.
  *   3. It reads only what the server sends. If something could not be measured, the server
  *      says so in `missing` and this shows a quiet note — it never fills the gap with a zero
  *      that reads like a fact.
@@ -39,6 +41,12 @@ interface Finding {
   evidence: string;
   recommendation: string;
   needsReview: boolean;
+  /**
+   * The resolved work this finding can carry out. Present means the report knows exactly which rows
+   * to change, so the fix is one approval away; absent means the finding is a judgement call and the
+   * only honest button is "ask".
+   */
+  actions?: { kind: string }[];
 }
 
 interface FindingsPayload {
@@ -93,6 +101,144 @@ const CARD: React.CSSProperties = {
 };
 
 const ROW: React.CSSProperties = { borderColor: 'var(--dsw-alias-border-l1)' };
+
+interface FixStep {
+  kind: string;
+  description: string;
+}
+
+interface FixLine {
+  kind: string;
+  ok: boolean;
+  changed: number;
+  detail: string;
+  alreadyDone?: boolean;
+  dryRun?: boolean;
+}
+
+/**
+ * ONE FINDING, FIXED — OR APPROVED FIRST, WHEN APPROVAL IS OWED.
+ *
+ * THE TWO PATHS, AND WHY THERE ARE TWO
+ * A finding that would spend money or message a customer is previewed before anything happens: the
+ * server returns the exact list it will run, in plain words, and nothing moves until the owner says
+ * yes. A finding that merely switches something back on runs on the tap, because asking permission to
+ * turn the daily marketing back on is the kind of yes that trains people to tap without reading.
+ *
+ * WHAT THE BUTTON IS NOT
+ * It is not a link into a chat. The old version pasted the finding's prose into a fresh agent session,
+ * which then re-read the whole account to reach the same conclusion — minutes and a large bill for a
+ * decision that was already made. The work is resolved on the server before the button is drawn, so
+ * the tap executes a list rather than starting an investigation.
+ */
+function FixControl({ finding, impersonateId }: { finding: Finding; impersonateId?: string | null }) {
+  const [stage, setStage] = React.useState<'idle' | 'preview' | 'running' | 'done'>('idle');
+  const [steps, setSteps] = React.useState<FixStep[]>([]);
+  const [lines, setLines] = React.useState<FixLine[]>([]);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const send = async (confirm: boolean) => {
+    setError(null);
+    setStage(confirm ? 'running' : 'idle');
+    try {
+      const response = await fetch('/api/agent/ceo/fix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          findingId: finding.id,
+          confirm,
+          ...(impersonateId ? { impersonate: impersonateId } : {}),
+        }),
+      });
+      const body: any = await response.json().catch(() => ({}));
+      if (Array.isArray(body?.results)) setLines(body.results);
+      if (Array.isArray(body?.preview)) setSteps(body.preview);
+      if (!response.ok || body?.ok === false) {
+        setError(body?.error || `That did not go through (${response.status})`);
+        setStage('done');
+        return;
+      }
+      setStage(confirm ? 'done' : 'preview');
+    } catch (err: any) {
+      setError(String(err?.message ?? err));
+      setStage('done');
+    }
+  };
+
+  const chipButton = (label: string, onClick: () => void, primary: boolean) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={stage === 'running'}
+      className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-60"
+      style={{
+        background: primary ? 'var(--dsw-alias-bg-layer-3)' : 'transparent',
+        borderColor: 'var(--dsw-alias-border-l2)',
+        color: 'var(--dsw-alias-brand-text)',
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  if (stage === 'idle') {
+    return chipButton(
+      finding.needsReview ? 'Approve & fix' : 'Fix this',
+      () => void send(!finding.needsReview),
+      true,
+    );
+  }
+
+  if (stage === 'preview') {
+    return (
+      <div className="mt-2 rounded-lg border p-2.5" style={{ borderColor: 'var(--dsw-alias-border-l2)' }}>
+        <p className="text-[11px] font-bold dsh-label-primary">This is what I will do — say yes and I will do it:</p>
+        <ul className="mt-1.5 space-y-1">
+          {steps.map((step, index) => (
+            <li key={`${step.kind}-${index}`} className="text-[11px] dsh-label-secondary">
+              · {step.description}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-2 flex items-center gap-2">
+          {chipButton('Yes, do it', () => void send(true), true)}
+          {chipButton('Not now', () => setStage('idle'), false)}
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === 'running') {
+    return (
+      <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] dsh-label-secondary">
+        <Loader2 size={11} className="animate-spin" /> Doing it now…
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-2 rounded-lg border p-2.5" style={{ borderColor: 'var(--dsw-alias-border-l2)' }}>
+      {lines.map((line, index) => (
+        <p
+          key={`${line.kind}-${index}`}
+          className="text-[11px] flex items-start gap-1.5"
+          style={{ color: line.ok ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' }}
+        >
+          {line.ok ? <CheckCircle2 size={11} className="mt-0.5 shrink-0" /> : <AlertTriangle size={11} className="mt-0.5 shrink-0" />}
+          <span>{line.detail}</span>
+        </p>
+      ))}
+      {error && (
+        <p className="text-[11px] mt-1" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
+          {error}
+        </p>
+      )}
+      <p className="mt-1.5 text-[11px] dsh-label-caption">
+        Refresh the report to see what the numbers say now.
+      </p>
+    </div>
+  );
+}
 
 export default function CeoFindingsCard({ impersonateId }: { impersonateId?: string | null } = {}) {
   const [payload, setPayload] = React.useState<FindingsPayload | null>(null);
@@ -238,36 +384,40 @@ export default function CeoFindingsCard({ impersonateId }: { impersonateId?: str
                         {finding.recommendation}
                       </p>
                       {/**
-                       * ONE CLICK TO ACT.
+                       * THE FIX, OR THE CONVERSATION — WHICHEVER THIS FINDING ACTUALLY IS.
                        *
-                       * The tab reported what was wrong and what it would do about it, and then left the owner
-                       * to go and type it somewhere else. Every finding now carries the instruction that acts
-                       * on it: the click opens the CEO conversation with that instruction already sent, so the
-                       * work starts from the number rather than from a retyped summary of it. Anything that
-                       * spends money or messages a customer still stops at the approval card.
+                       * A finding whose work is already resolved (this campaign, these enquiries)
+                       * gets a button that does it. A finding that needs judgement (what to make
+                       * next, which hour to call) keeps the old door into the conversation, because
+                       * pretending a paragraph is a plan is how the previous version wasted
+                       * minutes of the owner's life and a large language-model bill.
                        */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const instruction =
-                            `Act on this finding: "${finding.title}". ` +
-                            `The numbers: ${finding.evidence} ` +
-                            `You suggested: ${finding.recommendation} ` +
-                            'Do it now, and stop for my approval before anything that spends money or messages a customer.';
-                          const base = impersonateId
-                            ? `/dashboard/agent?ceo=1&impersonate=${encodeURIComponent(impersonateId)}`
-                            : '/dashboard/agent?ceo=1';
-                          window.location.assign(`${base}&ask=${encodeURIComponent(instruction)}`);
-                        }}
-                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition"
-                        style={{
-                          background: 'var(--dsw-alias-bg-layer-3)',
-                          borderColor: 'var(--dsw-alias-border-l2)',
-                          color: 'var(--dsw-alias-brand-text)',
-                        }}
-                      >
-                        <Sparkles size={11} /> {finding.needsReview ? 'Ask Nobo to do this' : 'Have Nobo do this'}
-                      </button>
+                      {(finding.actions?.length ?? 0) > 0 ? (
+                        <FixControl finding={finding} impersonateId={impersonateId} />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const instruction =
+                              `Act on this finding: "${finding.title}". ` +
+                              `The numbers: ${finding.evidence} ` +
+                              `You suggested: ${finding.recommendation} ` +
+                              'Do it now, and stop for my approval before anything that spends money or messages a customer.';
+                            const base = impersonateId
+                              ? `/dashboard/agent?ceo=1&impersonate=${encodeURIComponent(impersonateId)}`
+                              : '/dashboard/agent?ceo=1';
+                            window.location.assign(`${base}&ask=${encodeURIComponent(instruction)}`);
+                          }}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition"
+                          style={{
+                            background: 'var(--dsw-alias-bg-layer-3)',
+                            borderColor: 'var(--dsw-alias-border-l2)',
+                            color: 'var(--dsw-alias-brand-text)',
+                          }}
+                        >
+                          <Sparkles size={11} /> Talk it through with Nobo
+                        </button>
+                      )}
                     </div>
                   </div>
                 </li>

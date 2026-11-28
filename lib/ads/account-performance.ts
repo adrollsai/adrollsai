@@ -61,6 +61,14 @@ export interface AccountPerformance {
   rows: number;
   /** Per-argument verdicts. Null when nothing could be read. */
   learnings: CreativeLearnings | null;
+  /**
+   * Per-campaign totals, present only when the read was made at campaign level.
+   *
+   * The daily report needs to name the advert that is spending and bringing nothing, not just say
+   * "your ads" — an owner cannot act on an aggregate. Totals already came from these rows, so this
+   * is the same Meta answer, kept instead of thrown away.
+   */
+  campaigns?: { id: string; name: string; spendPaise: number; results: number }[];
   /** Set when `measured` is false: the reason, in words a caller can show. */
   error?: string;
 }
@@ -145,6 +153,38 @@ function totals(rows: readonly any[]): WindowTotals {
     results += deriveResults(row);
   }
   return { spend, results };
+}
+
+/**
+ * The same rows, added up per campaign.
+ *
+ * A campaign that has spent money and produced nothing is the single most actionable fact an ad
+ * report can carry, and it cannot be derived from a total — the total hides it. Rows without an id
+ * are skipped: an unattributable row must never become a campaign the owner is told to pause.
+ */
+function campaignTotalsFrom(rows: readonly any[]): NonNullable<AccountPerformance['campaigns']> {
+  const byId = new Map<string, { id: string; name: string; spend: number; results: number }>();
+  for (const row of rows || []) {
+    const id = String(row?.campaign_id ?? '').trim();
+    if (!id) continue;
+    const entry = byId.get(id) ?? {
+      id,
+      name: String(row?.campaign_name ?? '').trim() || id,
+      spend: 0,
+      results: 0,
+    };
+    entry.spend += parseNumber(row?.spend) ?? 0;
+    entry.results += deriveResults(row);
+    byId.set(id, entry);
+  }
+  return Array.from(byId.values())
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      spendPaise: Math.round(entry.spend * 100),
+      results: entry.results,
+    }))
+    .sort((a, b) => b.spendPaise - a.spendPaise);
 }
 
 /**
@@ -279,6 +319,7 @@ async function readPerformance(
       activeCampaigns: await activeCampaignsPromise,
       rows: 0,
       learnings: summariseLearnings([], { period: datePreset, currency: insights.currency || 'INR' }),
+      ...(level === 'campaign' ? { campaigns: [] } : {}),
     };
   }
 
@@ -336,5 +377,6 @@ async function readPerformance(
     activeCampaigns: await activeCampaignsPromise,
     rows: rows.length,
     learnings,
+    ...(level === 'campaign' ? { campaigns: campaignTotalsFrom(rows) } : {}),
   };
 }

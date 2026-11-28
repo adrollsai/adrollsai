@@ -135,8 +135,10 @@ export default function CeoTodayPanel({ initial, impersonateId }: { initial: Ceo
         </div>
       )}
 
-      {/* Yesterday, in findings — the report the daily job files. Read-only: it shows what
-          the numbers say and what we would do, and never acts on any of it. */}
+      {/* Yesterday, in findings — the report the daily job files. Where the work is already
+          resolved (this advert, these enquiries) it is done from here on one tap; where it is a
+          judgement call it stays advice and opens a conversation. Anything that spends money or
+          messages a customer is previewed and needs an explicit yes first. */}
       <CeoFindingsCard impersonateId={impersonateId} />
 
       {/* Engine status. "Daily engine" was the internal name for this and told an owner nothing;

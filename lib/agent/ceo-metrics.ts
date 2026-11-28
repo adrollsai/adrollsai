@@ -18,7 +18,7 @@
  * comparing Monday with Tuesday does not mean "mid-afternoon to mid-afternoon".
  */
 
-import type { DayMetrics } from './ceo-findings';
+import type { DayMetrics, DaySources } from './ceo-findings';
 import { scanAll } from '@/lib/supabase/paged';
 
 /** Local rounding, so this module carries no dependency on the video skill's number helpers. */
@@ -63,6 +63,12 @@ export interface MetricsReader {
    * launch records only when Meta could not be read.
    */
   ads(): Promise<{ active: number; spendPaise: number | null; leads: number | null; previousCplPaise: number | null }>;
+  /**
+   * The rows behind the counts — the campaign ids, the switched-off jobs, the enquiries nobody has
+   * opened. Optional on the interface because the arithmetic tests and existing callers do not need
+   * it; when a reader omits it, the report is exactly as advisory as it was before.
+   */
+  sources?(window: MetricsWindow): Promise<DaySources>;
 }
 
 /** A day's window in a timezone, plus the same day a week earlier. */
@@ -119,6 +125,94 @@ const CONTACTED_STATUSES = ['contacted', 'follow_up', 'followup', 'qualified', '
 const BOOKED_STATUSES = ['booked', 'visit_planned', 'won'];
 const LOST_STATUSES = ['lost', 'junk', 'dnp', 'not_interested', 'invalid'];
 const CONNECTED_CALL_STATUSES = ['completed', 'answered', 'connected', 'success'];
+/** A lead still sitting in one of these has not been picked up by anybody. */
+const UNTOUCHED_STATUSES = ['new', 'fresh', 'pending', 'uncontacted'];
+
+/**
+ * Has anyone actually spoken to this enquiry?
+ *
+ * Read from the lead's own state rather than an activity log: a lead that has moved past 'new' has
+ * been worked. Shared by the count and by the list of enquiries the report may offer to share out —
+ * two definitions of "untouched" would eventually disagree, and the report would offer to act on
+ * rows it had just described differently.
+ */
+export function isContacted(row: any): boolean {
+  const value = String(row?.status ?? row?.pipeline_stage ?? '').toLowerCase();
+  return value !== '' && !UNTOUCHED_STATUSES.includes(value);
+}
+
+/** Which pages this business can post to, from the credentials its own profile holds. */
+export function connectedSocialPages(profile: any): number {
+  if (!profile) return 0;
+  let count = 0;
+  if (profile.selected_page_token || profile.facebook_token) count += 1;
+  if ((profile.selected_page_token || profile.facebook_token) && profile.selected_page_id) count += 1;
+  if (profile.linkedin_token && (profile.linkedin_urn || profile.linkedin_id)) count += 1;
+  return count;
+}
+
+/**
+ * Ask Meta whether this account's connection still works.
+ *
+ * ONE CALL, AND SILENCE WHEN HEALTHY. The report needs to distinguish three states that all look
+ * identical from our own tables — connected and working, never connected, and connected but refused —
+ * because only the third is a fault the owner must fix, and it is the fault that makes every ad
+ * figure in the report unknown. `diagnoseConnection` already speaks Meta's answers; this only decides
+ * whether there is anything to say.
+ */
+async function probeAdConnection(
+  supabase: any,
+  userId: string,
+): Promise<{ verdict: NonNullable<DaySources['connection']>['verdict']; sentence: string } | null> {
+  try {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('facebook_token, ad_account_id')
+      .eq('id', userId)
+      .maybeSingle();
+    const token = String(profile?.facebook_token || '').replace(/^["']|["']$/g, '').trim();
+    const account = String(profile?.ad_account_id || '').replace(/^act_/, '').trim();
+    // Not connected is not a fault: an account with no ad account is a legitimate state, and a daily
+    // "your Meta is broken" note on a business that never connected one is noise.
+    if (!token || !account) return null;
+
+    const graph = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || 'v21.0'}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6_000);
+    let body: any = {};
+    let httpStatus = 0;
+    try {
+      const res = await fetch(`${graph}/act_${account}?fields=account_status,currency&access_token=${encodeURIComponent(token)}`, {
+        signal: controller.signal,
+      });
+      httpStatus = res.status;
+      body = await res.json().catch(() => ({}));
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const { diagnoseConnection } = await import('@/lib/ads/token-health');
+    const health = diagnoseConnection({
+      ok: !body?.error,
+      code: body?.error?.code,
+      subcode: body?.error?.error_subcode,
+      message: body?.error?.message,
+      accountStatus: body?.account_status,
+      httpStatus,
+    });
+    if (!health.needsAction) return null;
+    // A timeout is not a diagnosis: Meta being slow for six seconds says nothing about the token.
+    if (health.verdict === 'unreachable' && !body?.error) return null;
+    // `healthy` cannot reach here (`needsAction` is false for it), and the cast says so rather than
+    // leaving a widened type that the finding would have to re-check.
+    return {
+      verdict: health.verdict as NonNullable<DaySources['connection']>['verdict'],
+      sentence: String(health.body || '').slice(0, 400),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** Everything the report needs, from the tables that really hold it. */
 export function supabaseMetricsReader(supabase: any, userId: string): MetricsReader {
@@ -162,10 +256,7 @@ export function supabaseMetricsReader(supabase: any, userId: string): MetricsRea
       const status = (row: any) => String(row.status ?? row.pipeline_stage ?? '').toLowerCase();
       return {
         created: inWindow.length,
-        contacted: inWindow.filter((row) => {
-          const value = status(row);
-          return value !== '' && !['new', 'fresh', 'pending', 'uncontacted'].includes(value);
-        }).length,
+        contacted: inWindow.filter(isContacted).length,
         replied: inWindow.filter((row) => Boolean(row.last_activity_at) || CONTACTED_STATUSES.includes(status(row))).length,
         booked: inWindow.filter((row) => Boolean(row.booked_time) || BOOKED_STATUSES.includes(status(row))).length,
         lost: inWindow.filter((row) => LOST_STATUSES.includes(status(row))).length,
@@ -296,6 +387,153 @@ export function supabaseMetricsReader(supabase: any, userId: string): MetricsRea
         return { active: active.length, spendPaise: null, leads: null, previousCplPaise: null };
       }
     },
+
+    /**
+     * The work behind the numbers.
+     *
+     * Everything here is a row the report may offer to act on, which is why each read is narrow and
+     * each failure is a silence rather than a guess: an empty list produces the same advice as
+     * before and no button, so a table we cannot read can never become a fix aimed at nothing.
+     */
+    async sources(window) {
+      /** A narrow read that returns [] on any failure. Fewer columns, smaller payload. */
+      const read = async (table: string, columns: string, build: (query: any) => any): Promise<any[]> => {
+        try {
+          const { data, error } = await build(supabase.from(table).select(columns).eq('user_id', userId));
+          if (error) return [];
+          return Array.isArray(data) ? data : [];
+        } catch {
+          return [];
+        }
+      };
+
+      const [deadCampaigns, jobs, failed, leadsToday, broadcasts, profile, postsWeek, connection] = await Promise.all([
+        // Meta, at campaign level: an advert that took money and produced nothing. Same cached read
+        // the totals come from, so this costs one Meta call at most.
+        (async () => {
+          try {
+            const { loadAccountPerformance } = await import('@/lib/ads/account-performance');
+            const perf = await loadAccountPerformance(supabase, userId, {
+              datePreset: 'last_7d',
+              level: 'campaign',
+              skipLearnings: true,
+            });
+            if (!perf.measured) return [];
+            return (perf.campaigns ?? [])
+              .filter((campaign) => campaign.spendPaise > 0 && campaign.results === 0)
+              .map((campaign) => ({ id: campaign.id, name: campaign.name, spendPaise: campaign.spendPaise }));
+          } catch {
+            return [];
+          }
+        })(),
+        read('business_routines', 'id, name, enabled', (query) => query.limit(50)),
+        read('routine_runs', 'routine_id, status, created_at', (query) =>
+          query.gte('created_at', window.from).lt('created_at', window.to).in('status', ['failed', 'error']).limit(20),
+        ),
+        read('leads', 'id, status, pipeline_stage, assigned_to', (query) =>
+          query.gte('created_at', window.from).lt('created_at', window.to).limit(2000),
+        ),
+        read('whatsapp_broadcasts', 'id, title, template_name, status, pause_reason, pending_count, failed_count', (query) =>
+          query.in('status', ['paused', 'failed']).limit(20),
+        ),
+        (async () => {
+          try {
+            const { data } = await supabase
+              .from('profiles')
+              .select('linkedin_token, linkedin_urn, linkedin_id, selected_page_token, selected_page_id, facebook_token')
+              .eq('id', userId)
+              .maybeSingle();
+            return data ?? null;
+          } catch {
+            return null;
+          }
+        })(),
+        read('posts', 'id, status, created_at', (query) =>
+          query.gte('created_at', new Date(Date.parse(window.to) - 30 * 86_400_000).toISOString()).lt('created_at', window.to),
+        ),
+        probeAdConnection(supabase, userId),
+      ]);
+
+      // ── who is on the team, and how much of the waiting work each is holding ──────────────
+      let teamLoad: NonNullable<DaySources['teamLoad']> = [];
+      const untouchedLeads = leadsToday.filter((row) => !isContacted(row));
+      try {
+        const { data: staff } = await supabase
+          .from('profiles')
+          .select('id, full_name, business_name, role')
+          .eq('parent_id', userId)
+          .in('role', ['admin', 'agent', 'agency']);
+        const people = [...(staff ?? [])];
+        if (!people.some((person: any) => person.id === userId)) {
+          const { data: owner } = await supabase
+            .from('profiles')
+            .select('id, full_name, business_name, role')
+            .eq('id', userId)
+            .maybeSingle();
+          if (owner) people.push(owner);
+        }
+        teamLoad = people.map((person: any) => {
+          const holding = leadsToday.filter((row) => row.assigned_to === person.id);
+          return {
+            id: String(person.id),
+            name: String(person.full_name || person.business_name || 'A teammate'),
+            assigned: holding.length,
+            untouched: holding.filter((row) => !isContacted(row)).length,
+          };
+        });
+      } catch {
+        teamLoad = [];
+      }
+
+      return {
+        ...(deadCampaigns.length ? { deadCampaigns } : {}),
+        // Every daily job, switched on or not: the report may only offer to switch one back on when
+        // it knows which one is off.
+        dailyJobs: jobs.map((job: any) => ({ id: String(job.id), name: String(job.name || 'Daily marketing'), enabled: Boolean(job.enabled) })),
+        failedRuns: failed.map((run: any) => {
+          const job = jobs.find((entry: any) => entry.id === run.routine_id);
+          return { routineId: String(run.routine_id), jobName: String(job?.name || 'Daily marketing') };
+        }),
+        /**
+         * Only enquiries NOBODY OWNS yet.
+         *
+         * The report may offer to share out a batch; it must not quietly take a name away from an
+         * agent who is about to call it. An enquiry already assigned is somebody's, and the finding
+         * still names the holder without touching it.
+         */
+        waitingEnquiries: untouchedLeads
+          .filter((row) => !row.assigned_to)
+          .map((row) => ({ id: String(row.id) })),
+        stoppedBroadcasts: broadcasts
+          .filter((row: any) => Number(row.pending_count ?? 0) > 0 || Number(row.failed_count ?? 0) > 0)
+          .map((row: any) => ({
+            id: String(row.id),
+            name: String(row.title || row.template_name || 'your WhatsApp campaign'),
+            reason: String(row.pause_reason || 'it stopped without recording why').slice(0, 160),
+            failed: Number(row.failed_count ?? 0),
+            pending: Number(row.pending_count ?? 0),
+          })),
+        teamLoad,
+        ...(connection ? { connection } : {}),
+        socials: (() => {
+          const published = postsWeek.filter((row: any) =>
+            ['published', 'posted', 'live'].includes(String(row.status ?? '').toLowerCase()),
+          );
+          const weekAgo = Date.parse(window.to) - 7 * 86_400_000;
+          const last = published
+            .map((row: any) => String(row.created_at ?? ''))
+            .filter(Boolean)
+            .sort()
+            .pop();
+          return {
+            connected: connectedSocialPages(profile),
+            publishedLast7Days: published.filter((row: any) => Date.parse(String(row.created_at ?? '')) >= weekAgo).length,
+            publishedLast30Days: published.length,
+            lastPublishedAt: last ?? null,
+          };
+        })(),
+      };
+    },
   };
 }
 
@@ -320,7 +558,7 @@ export async function gatherDayMetrics(
     }
   };
 
-  const [leads, calls, whatsapp, posts, routines, wallet, ads] = await Promise.all([
+  const [leads, calls, whatsapp, posts, routines, wallet, ads, sources] = await Promise.all([
     safe('leads', () => reader.leadsInWindow(window), {
       created: 0,
       contacted: 0,
@@ -336,6 +574,9 @@ export async function gatherDayMetrics(
     safe('routines', () => reader.routinesInWindow(window), { ran: 0, failed: 0 }),
     safe('wallet', () => reader.wallet(), { balance: 0, spentLast7Days: 0 }),
     safe('ads', () => reader.ads(), { active: 0, spendPaise: null, leads: null, previousCplPaise: null }),
+    // The rows behind the counts. A reader without this seam simply produces advice and no buttons —
+    // the report is never worse for it, and it never invents work it cannot point at.
+    safe('sources', () => (reader.sources ? reader.sources(window) : Promise.resolve({})), {} as DaySources),
   ]);
 
   // A null spend means "could not be sourced", and `?? 0` below would otherwise turn that into a
@@ -364,6 +605,7 @@ export async function gatherDayMetrics(
       content: posts,
       credits: wallet,
       routines,
+      sources,
     },
     missing,
   };
