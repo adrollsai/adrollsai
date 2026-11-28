@@ -110,7 +110,7 @@ self.addEventListener('fetch', (event) => {
           })
           .catch((err) => {
             console.warn('[SW] Network fetch failed for org-icon:', err)
-            return cachedResponse || null
+            return null
           })
 
         if (cachedResponse) {
@@ -120,7 +120,20 @@ self.addEventListener('fetch', (event) => {
         }
 
         const networkRes = await networkFetch
-        return networkRes || fetch(event.request)
+        /**
+         * NEVER RESOLVE respondWith WITH null.
+         *
+         * This used to `return networkRes || fetch(event.request)` — so when the network
+         * failed and there was no cache, the promise resolved to undefined (or rejected with
+         * the retry's own failure) and the browser reported:
+         *
+         *   FetchEvent.respondWith received an error: no-response
+         *
+         * which names the SERVICE WORKER, not the actual problem, and hides it from whoever
+         * is debugging. A real Response object always comes back now, so the failure reads as
+         * a failure.
+         */
+        return networkRes || new Response('', { status: 504, statusText: 'org icon unavailable offline' })
       })
     )
   }

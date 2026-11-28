@@ -98,6 +98,46 @@ const pwa = withPWA({
         handler: 'NetworkOnly' as const,
         options: { cacheName: 'apis' },
       },
+      /*
+       * SUPABASE IS AN API, AND IT WAS BEING CACHED WITH A 10-SECOND CLOCK ON IT.
+       *
+       * The entries above only cover SAME-ORIGIN traffic. Everything cross-origin was left to
+       * next-pwa's default, which is NetworkFirst with `networkTimeoutSeconds: 10` — and
+       * `https://<project>.supabase.co/rest/v1/...` is cross-origin, so every database query
+       * the browser makes went through the service worker with a ten second guillotine.
+       *
+       * Measured cost: clicking "Distribute" in GNR Lead Management fetches up to 1,000 leads
+       * including `custom_fields`. On a weak mobile connection that takes longer than ten
+       * seconds, the service worker abandons it, finds no cached copy (each query URL is
+       * unique), and the browser reports
+       *
+       *   FetchEvent.respondWith received an error: no-response
+       *
+       * — the SERVICE WORKER's error, not the network's, so the real cause was invisible and
+       * the app just showed "Failed to distribute group leads". Even a perfectly healthy
+       * 12-second query was killed by that timeout.
+       *
+       * Data is never cacheable here for the same reason /api/ is not: it is authenticated and
+       * per-user. NetworkOnly lets the request run for as long as it needs and lets a real
+       * failure surface as a real error.
+       */
+      {
+        urlPattern: ({ url }: any) => {
+          const supa = process.env.NEXT_PUBLIC_SUPABASE_URL;
+          if (supa) {
+            try {
+              if (url.origin === new URL(supa).origin) return true;
+            } catch {
+              /* fall through to the hostname check */
+            }
+          }
+          // Widen only as far as the Supabase platform: images and fonts on other origins
+          // keep their caching, which is what makes the installed app open quickly.
+          return /(^|\.)supabase\.(co|in)$/.test(url.hostname);
+        },
+        handler: 'NetworkOnly' as const,
+        options: { cacheName: 'supabase' },
+      },
     ],
   },
   sw: "/sw.js", // This ensures it uses the generated sw.js which we will link to custom-sw.js

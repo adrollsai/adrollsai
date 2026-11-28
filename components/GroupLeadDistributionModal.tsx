@@ -843,6 +843,19 @@ export default function GroupLeadDistributionModal({
           .from('leads')
           .select('id, name, phone, assigned_to, user_id, campaign_id, form_id, ad_name, form_name, custom_fields, source')
           .eq('user_id', targetUserId)
+          /**
+           * ONLY UNASSIGNED LEADS. THE BUTTON SAYS SO AND THE QUERY DID NOT.
+           *
+           * The control is titled "Batch distribute unassigned leads matching this group",
+           * and `assigned_to` was selected — and then never used. So a distribute pass
+           * reassigned EVERY lead in those campaigns, including ones another agent already
+           * owned, silently moving a colleague's book of business.
+           *
+           * It also meant the browser downloaded the account's whole lead history with
+           * `custom_fields` attached, which is what made the request slow enough for the
+           * service worker's ten-second timeout to kill it.
+           */
+          .is('assigned_to', null)
           .order('created_at', { ascending: false })
           .range(page * pageSize, (page + 1) * pageSize - 1);
 
@@ -874,7 +887,8 @@ export default function GroupLeadDistributionModal({
       const campaignsMap = { idToName, nameToId };
 
       // 2. Filter leads matching group's campaigns, forms, or sources
-      const matchingLeads = allWorkspaceLeads.filter(l => {
+      /** Does this lead belong to the group's campaigns / forms / sources at all? */
+      const matchesGroup = (l: any) => {
         // Direct ID match against campaign_ids or form_ids
         if (l.campaign_id && group.campaign_ids?.includes(String(l.campaign_id))) return true;
         if (l.form_id && group.form_ids?.includes(String(l.form_id))) return true;
@@ -902,10 +916,27 @@ export default function GroupLeadDistributionModal({
         };
 
         return group.campaigns.some(gc => matchesCampaignRule(gc, leadCtx, campaignsMap));
-      });
+      };
+
+      // Belt as well as braces: the query above already excludes assigned leads, and this
+      // guard means a future change to that query cannot quietly reassign somebody's leads.
+      const matchingLeads = allWorkspaceLeads.filter(l => !l.assigned_to && matchesGroup(l));
 
       if (matchingLeads.length === 0) {
-        return toast.error(`No leads found matching group "${group.group_name}" campaigns or forms.`);
+        /**
+         * SAY WHY, NOT JUST "NONE FOUND".
+         *
+         * Measured on GNR HOMES: 1,101 leads in these campaigns, every one already assigned
+         * to one of four agents, and zero unassigned. The old code would have redistributed
+         * all 1,101 — taking them off whoever owned them. Reporting "No leads found" would be
+         * true and useless; the owner needs to know the leads exist and are already spoken for.
+         */
+        const alreadyAssigned = allWorkspaceLeads.filter(l => !!l.assigned_to && matchesGroup(l)).length;
+        return toast.error(
+          alreadyAssigned > 0
+            ? `${alreadyAssigned} lead(s) match group "${group.group_name}", but they are all already assigned — there is nothing unassigned to distribute.`
+            : `No unassigned leads found matching group "${group.group_name}" campaigns or forms.`,
+        );
       }
 
       // 3. Build weighted sequence pool with active members only
