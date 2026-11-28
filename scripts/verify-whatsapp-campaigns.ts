@@ -579,6 +579,22 @@ head('8. The header picture is the one the owner chose');
   check('a slice that made progress requests the next one', /nextSliceRequested: nextSliceQueued/.test(workerSource) && /qstash\.upstash\.io\/v2\/publish/.test(workerSource));
   check('and it stops chaining when the queue is only waiting out a backoff', /const madeProgress = sentCount \+ failedCount \+ retriedCount > 0/.test(workerSource));
   check('the batch size is explicit, so the chain has a unit', /const BATCH_LIMIT = \d+/.test(workerSource), /BATCH_LIMIT = (\d+)/.exec(workerSource)?.[1]);
+  check('the chain goes to the app URL, not the request origin', /NEXT_PUBLIC_APP_URL \|\| new URL\(req\.url\)\.origin/.test(workerSource));
+  check('and each hop is a distinct URL for the queue loop guard', /worker\?slice=/.test(workerSource));
+  check('the claim is a unit the sender can repeat', /const claimSlice = async/.test(workerSource));
+  const pageSource = fs.readFileSync('components/WhatsAppSettings.tsx', 'utf8');
+  check(
+    'a working campaign says it is sending, and offers nothing to press',
+    /sending .* on its own/.test(pageSource) && !/'Dispatch Remaining'/.test(pageSource),
+    'the old "Dispatch Remaining (936)" button made an automatic job look manual',
+  );
+  check(
+    'Resume appears only for a campaign that actually stopped',
+    /statsData\?\.broadcast\?\.status === 'paused' && \(\s*<button/.test(pageSource.replace(/\n/g, ' ').replace(/\s+/g, ' ')) ||
+      /b\.status === 'paused' && \(\s*<button/.test(pageSource.replace(/\n/g, ' ').replace(/\s+/g, ' ')),
+    'paused is a decision to make; processing is not',
+  );
+  check('and the screen restarts a stalled sender by itself', /Restarting the sender/.test(pageSource));
 
   const tabs = page.slice(page.indexOf("{(['broadcasts', 'templates'] as const).map"), page.indexOf("{(['broadcasts', 'templates'] as const).map") + 400);
   check('the tab bar offers campaigns and templates only', /'broadcasts'/.test(tabs) && /'templates'/.test(tabs), tabs.split('\n')[0]);
