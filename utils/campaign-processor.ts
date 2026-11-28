@@ -120,7 +120,17 @@ Return the response in JSON format matching this schema:
 }
 `;
 
-        const aiResponse = await callGemini(prompt);
+        /**
+         * AD COPY IS PROSE, SO IT GETS A PROSE TIMEOUT.
+         *
+         * This call used to inherit the model helper's 8-second default while asking for up to
+         * 8192 tokens. Copy takes 10-30s, so DeepSeek was aborted on every single launch, the
+         * router fell back to Gemini, and Gemini's depleted credits pushed the launch onto the
+         * STATIC template — silently, because the catch below reports "falling back to static"
+         * and the campaign still created successfully. Every ad launched in that window carried
+         * generic copy with no error anywhere.
+         */
+        const aiResponse = await callGemini(prompt, undefined, { timeoutMs: 60_000, maxTokens: 1400 });
         // Clean JSON formatting
         const cleanJson = aiResponse.replace(/```json/g, '').replace(/```/g, '').trim();
         const copy = JSON.parse(cleanJson);
@@ -642,8 +652,11 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
             
             copyVariations.push({
                 primary_text: aiCopy?.primary_text || specificCopy?.primary_text || adCopy?.primary_text || "View pricing & details now.",
-                headline: aiCopy?.headline || specificCopy?.headline || "View Details",
-                description: aiCopy?.description || specificCopy?.description || "Contact us today.",
+                // `adCopy.headline` and `adCopy.description` were missing from these fallbacks, so a
+                // caller that supplied only those two fields had them silently replaced by
+                // "View Details" / "Contact us today." while its primary text survived.
+                headline: aiCopy?.headline || specificCopy?.headline || adCopy?.headline || "View Details",
+                description: aiCopy?.description || specificCopy?.description || adCopy?.description || "Contact us today.",
                 campaign_name: aiCopy?.campaign_name || specificCopy?.campaign_name,
                 adset_name: aiCopy?.adset_name || specificCopy?.adset_name,
                 ad_name: aiCopy?.ad_name || specificCopy?.ad_name

@@ -870,7 +870,24 @@ export async function callDeepSeekVisionWithUsage(prompt: string, imageUrls: str
     };
 }
 
-export async function callGeminiWithUsage(prompt: string, imageUrls?: string[]): Promise<{ text: string; promptTokens: number; completionTokens: number; modelName: string }> {
+/**
+ * Text goes to DeepSeek; images and video go to Gemini.
+ *
+ * THE 8-SECOND GUILLOTINE THAT SENT EVERY AD TO GEMINI
+ * `callDeepSeekWithUsage` defaults to an 8s timeout, which is right for a latency-sensitive
+ * one-liner and wrong for anything that writes long text. Ad copy asks for up to 8192 tokens,
+ * takes 10-30s, and was therefore aborted EVERY time — the router logged "DeepSeek failed,
+ * falling back to Gemini", and with Gemini's prepaid credits depleted the copy fell through to
+ * the static template. Nobody saw an error; the ads just quietly stopped having AI copy.
+ *
+ * So the timeout is now callable: a path that generates prose passes its own, and everything
+ * else keeps the short default that keeps interactive turns snappy.
+ */
+export async function callGeminiWithUsage(
+    prompt: string,
+    imageUrls?: string[],
+    options?: { timeoutMs?: number; maxTokens?: number; system?: string }
+): Promise<{ text: string; promptTokens: number; completionTokens: number; modelName: string }> {
     const deepSeekKey = process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_API_KEY.replace(/^["']|["']$/g, '').trim() : '';
 
     // 1. Multimodal queries (images/videos)
@@ -895,7 +912,7 @@ export async function callGeminiWithUsage(prompt: string, imageUrls?: string[]):
     if (deepSeekKey) {
         try {
             console.log(`[LLM ROUTER] Routing text query to DeepSeek v4-flash`);
-            return await callDeepSeekWithUsage(prompt);
+            return await callDeepSeekWithUsage(prompt, options);
         } catch (err: any) {
             console.warn(`[LLM ROUTER] DeepSeek failed, falling back to Gemini. Error: ${err.message}`);
             return callGeminiWithUsageOriginal(prompt, imageUrls);
@@ -1010,8 +1027,12 @@ export async function callGeminiWithUsageOriginal(prompt: string, imageUrls?: st
     }
 }
 
-export async function callGemini(prompt: string, imageUrls?: string[]): Promise<string> {
-    const res = await callGeminiWithUsage(prompt, imageUrls);
+export async function callGemini(
+    prompt: string,
+    imageUrls?: string[],
+    options?: { timeoutMs?: number; maxTokens?: number; system?: string }
+): Promise<string> {
+    const res = await callGeminiWithUsage(prompt, imageUrls, options);
     return res.text;
 }
 

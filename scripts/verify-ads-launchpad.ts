@@ -178,6 +178,30 @@ check('a conversions campaign is not a higher-intent form', resolveCampaignPlan(
     'the intent comes from the plan when the caller sent no form config',
     /plan\.requiresHigherIntentForm/.test(processor),
   );
+
+  /**
+   * AD COPY MUST NOT BE WRITTEN ON THE 8-SECOND DEFAULT.
+   *
+   * The copy call inherited a model helper whose default timeout is 8s while asking for
+   * thousands of tokens, so DeepSeek was aborted on every launch and the router fell back to
+   * Gemini — which was out of credit, so the launch silently used the static template. The
+   * campaign still succeeded, which is why nobody saw it.
+   */
+  check(
+    'the ad-copy call passes its own (prose-sized) timeout',
+    /callGemini\([^)]*timeoutMs:\s*[\d_]{4,}/.test(processor),
+    'otherwise every launch is aborted at 8s and falls back',
+  );
+  const router = fs.readFileSync('utils/external-apis.ts', 'utf8');
+  check(
+    'the router forwards those options to DeepSeek',
+    /callDeepSeekWithUsage\(prompt,\s*options\)/.test(router),
+    'a timeout the router drops is a timeout that does nothing',
+  );
+  check(
+    'a supplied headline and description are honoured when AI copy fails',
+    /adCopy\?\.headline/.test(processor) && /adCopy\?\.description/.test(processor),
+  );
 }
 
 const conv = resolveCampaignPlan({ campaignType: 'website_conversion', campaignGoal: 'conversions', conversionEvent: 'PURCHASE' });
