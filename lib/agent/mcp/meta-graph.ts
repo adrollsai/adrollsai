@@ -728,6 +728,17 @@ async function graphGet(path: string, params: Record<string, any>, token: string
           .describe('source=crm_leads: filters instead of a saved group'),
         phones: z.array(z.string()).optional().describe('source=phones: numbers with country code'),
         emails: z.array(z.string()).optional().describe('source=phones: emails, in addition to or instead of phones'),
+        // Top-level aliases for the same filters, because passing them one level out used to upload the
+        // entire CRM without a word. They are merged into `filters` rather than ignored.
+        csvAudiences: z.array(z.string()).optional().describe('source=crm_leads: alias for filters.csvAudiences'),
+        campaigns: z.array(z.string()).optional().describe('source=crm_leads: alias for filters.campaigns'),
+        sources: z.array(z.string()).optional().describe('source=crm_leads: alias for filters.sources'),
+        pipelineStages: z.array(z.string()).optional().describe('source=crm_leads: alias for filters.pipelineStages'),
+        forms: z.array(z.string()).optional().describe('source=crm_leads: alias for filters.forms'),
+        allLeads: z
+          .boolean()
+          .default(false)
+          .describe('source=crm_leads: upload the WHOLE CRM. Refused unless this is explicitly true'),
         countryCode: z.string().default('91').describe('Prepended to a 10-digit number that has no country code'),
         originAudienceId: z.string().optional().describe('source=lookalike: the audience to model on'),
         lookalikeCountry: z.string().default('IN').describe('source=lookalike: the country the lookalike is for'),
@@ -779,11 +790,42 @@ async function graphGet(path: string, params: Record<string, any>, token: string
           // ── customer list: create the container, then upload hashed identifiers
           let phones: string[] = [];
           let emails: string[] = [];
+          /** What the audience actually selected, echoed back so "uploaded 1,952" is never a surprise. */
+          let appliedFilterDescription = '';
+          let leadsSelected: number | null = null;
 
           if (input?.source === 'crm_leads') {
             const { fetchLeadsForAudience } = await import('@/lib/audiences/groups');
-            const { dateWindow, leadMatchesFilters, normaliseFilters } = await import('@/lib/audiences/filters');
+            const { dateWindow, hasCategoryFilters, leadMatchesFilters, normaliseFilters, describeFilters } = await import('@/lib/audiences/filters');
             const { findAudienceGroup } = await import('@/lib/audiences/groups');
+
+            /**
+             * A FILTER THAT IS PASSED IN THE WRONG PLACE MUST NOT BECOME "EVERYONE".
+             *
+             * Measured on production: asked for an audience from one imported list, the model passed
+             * `csvAudiences: [...]` at the TOP LEVEL instead of inside `filters`, the schema ignored the
+             * unknown key, no filter was applied, and the tool cheerfully uploaded the whole CRM —
+             * 1,952 hashed identifiers where two were intended. Uploading every customer a business has
+             * to Meta because a field was one level out is not a mistake a tool may make quietly.
+             *
+             * So the top-level names are accepted as aliases, and when nothing selects anything the call
+             * is REFUSED rather than widened to the entire book.
+             */
+            const aliasFilters = {
+              matchMode: input?.matchMode,
+              campaigns: input?.campaigns,
+              forms: input?.forms,
+              sources: input?.sources,
+              pipelineStages: input?.pipelineStages,
+              propertyIds: input?.propertyIds,
+              csvAudiences: input?.csvAudiences,
+              dateRange: input?.dateRange,
+              startDate: input?.startDate,
+              endDate: input?.endDate,
+            };
+            const aliasGiven = Object.values(aliasFilters).some((value) =>
+              Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '',
+            );
 
             let filters;
             if (input?.audienceGroupName) {
@@ -798,7 +840,32 @@ async function graphGet(path: string, params: Record<string, any>, token: string
               }
               filters = group.filters;
             } else {
-              filters = normaliseFilters(input?.filters);
+              filters = normaliseFilters({ ...aliasFilters, ...(input?.filters ?? {}) });
+              const window = dateWindow(filters);
+              const dated = window.min !== null || window.max !== null;
+              if (!hasCategoryFilters(filters) && !dated && input?.allLeads !== true) {
+                const { leads: everything } = await fetchLeadsForAudience(supabase, userId);
+                return {
+                  success: false,
+                  error:
+                    'that would upload EVERY lead in the CRM (' +
+                    everything.length +
+                    '), not an audience. Nothing was sent to Meta. ' +
+                    'Pass the audience inside `filters` (for example filters: { csvAudiences: ["my list"] }) or use ' +
+                    'audienceGroupName, or set allLeads: true if that really is the intent.',
+                  suggestions: {
+                    filters_shape: '{ csvAudiences: ["<list name>"] }',
+                    list_names: Array.from(
+                      new Set(
+                        everything
+                          .map((lead: any) => String(lead.csv_audience ?? '').split(',')[0].trim())
+                          .filter(Boolean)
+                          .concat(Array.isArray(input?.csvAudiences) ? input.csvAudiences.map(String) : []),
+                      ),
+                    ).slice(0, 20),
+                  },
+                };
+              }
             }
 
             const { leads } = await fetchLeadsForAudience(supabase, userId);
@@ -806,10 +873,14 @@ async function graphGet(path: string, params: Record<string, any>, token: string
             const matched = leads.filter((lead) => leadMatchesFilters(lead, filters, window));
             phones = matched.map((l) => String(l.phone ?? '')).filter(Boolean);
             emails = matched.map((l) => String(l.email ?? '')).filter(Boolean);
+            appliedFilterDescription = describeFilters(filters) || 'every lead you have';
+            leadsSelected = matched.length;
             if (!phones.length && !emails.length) {
               return {
                 success: false,
-                error: 'no lead in that CRM audience has a phone number or email, so the Meta audience would be empty',
+                error:
+                  `no lead in that CRM audience (${appliedFilterDescription}) has a phone number or email, so the Meta ` +
+                  'audience would be empty',
               };
             }
           } else {
@@ -879,12 +950,16 @@ async function graphGet(path: string, params: Record<string, any>, token: string
             audienceId,
             name,
             source: input?.source,
+            /** The filters that produced these identifiers. Without this the count is unexplainable. */
+            audienceSelected: appliedFilterDescription || (input?.source === 'phones' ? 'the numbers supplied' : null),
+            leadsSelected,
             identifiersUploaded: uploaded,
             phones: hashedPhones.length,
             emails: hashedEmails.length,
             matchedByMeta: matched,
             message:
               `Custom audience "${name}" created with ${uploaded} hashed identifier(s)` +
+              (appliedFilterDescription ? ` from ${appliedFilterDescription}` : '') +
               (matched !== null ? `; Meta currently matches about ${matched}.` : '; Meta matches them over the next few hours.') +
               ' It can be used in ad set targeting once populated.',
           };

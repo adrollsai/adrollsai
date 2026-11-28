@@ -40,6 +40,7 @@ import { createPublishingTools } from './tools/publishing';
 import { createSiteTools } from './tools/sites';
 import { createPlaybookTools } from './tools/playbook';
 import { createRegistrationFormTools } from './tools/registration-forms';
+import { createLeadImportTools } from './tools/leads-import';
 import { createRecipeTools } from './tools/recipes';
 import { createNotificationTools } from './tools/notifications';
 import { createReportingTools } from './tools/reporting';
@@ -291,6 +292,14 @@ export async function createAgentContext(
     // Registration forms: read-only, always on, because a page or a CTA that is meant to collect
     // sign-ups must be pointed at the form the owner actually built instead of an invented one.
     ...createRegistrationFormTools(supabase, userId),
+    // A SPREADSHEET OF CONTACTS BECOMES A LIST THE REST OF THE PRODUCT CAN USE.
+    //
+    // "Here is my Excel — make a Meta custom audience out of it" was not answerable: the Meta tool
+    // existed, but the only way to give it numbers was a tool argument, while an uploaded .xlsx reached
+    // the model as a 2,000-character text preview of a zip file. This reads the file on the server and
+    // writes real leads tagged with a list name, so the audience, the broadcast and the calling list are
+    // all built from data rather than from a model's output.
+    ...createLeadImportTools(supabase, userId),
     // A product's own photos, footage and documents. Always available: "make a creative for
     // this product" should reach the real thing rather than inventing imagery.
     ...createProductMediaTools(supabase, userId),

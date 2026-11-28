@@ -1088,8 +1088,19 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
     const isVideo = file.type.startsWith('video/') || Boolean(file.name.match(/\.(mp4|mov|webm|mkv|avi)$/i));
     const fileType = isVideo ? 'video' : isImage ? 'image' : isSpreadsheet ? 'spreadsheet' : 'file';
 
-    // If small text/csv file (< 300KB), read directly as text preview
-    if ((isSpreadsheet || file.type.startsWith('text/')) && file.size < 300_000) {
+    /**
+     * AN .XLSX IS A ZIP, NOT TEXT.
+     *
+     * Everything under 300 KB used to be read with `readAsText` and inlined as a "content preview".
+     * That is fine for a .csv or a .tsv, and it is nonsense for an .xlsx — the agent received the
+     * binary header of a zip archive, so "here is my Excel, make me an audience" could not work at all.
+     * Text tables stay inline (fast, no upload); anything binary goes to R2 and travels as a URL, which
+     * is what `import_leads_from_spreadsheet` reads from.
+     */
+    const isTextTable =
+      file.name.endsWith('.csv') || file.name.endsWith('.tsv') || file.type === 'text/csv' || file.type === 'text/plain';
+
+    if (isTextTable && file.size < 300_000) {
       const reader = new FileReader();
       reader.onload = (event) => {
         const content = event.target?.result as string;
