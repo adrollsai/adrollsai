@@ -2225,6 +2225,58 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                     </div>
                   </div>
 
+                  {/**
+                   * WHY THEY FAILED.
+                   *
+                   * "36 failed" with no cause is the least useful shape a failure report can take — the
+                   * reason was stored on every row but only visible as a tooltip on one. Meta's own codes
+                   * are grouped and translated, so the owner reads "20 · they have had too many marketing
+                   * messages recently" instead of a number.
+                   */}
+                  {(statsData.stats.failed || 0) > 0 && (
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-rose-800">
+                          Why {statsData.stats.failed} message{statsData.stats.failed === 1 ? '' : 's'} failed
+                        </h4>
+                        {(statsData as any).failures?.reasons?.length > 0 && (
+                          <button
+                            onClick={() => setStatsFilterStatus('failed')}
+                            className="text-[10px] font-bold text-rose-700 hover:underline"
+                          >
+                            show only those
+                          </button>
+                        )}
+                      </div>
+                      {(statsData as any).failures?.reasons?.length ? (
+                        <ul className="mt-2 space-y-1.5">
+                      {(statsData as any).failures.reasons.map((reason: any) => (
+                            <li key={reason.code} className="flex items-start gap-2 text-[11px] leading-relaxed">
+                              <span className="mt-0.5 shrink-0 rounded bg-white px-1.5 py-0.5 text-[9px] font-black text-rose-700 border border-rose-200 tabular-nums">
+                                {reason.count}
+                              </span>
+                              <span className="text-slate-700 font-semibold">{reason.reason}</span>
+                              {reason.code && reason.code !== 'unknown' && (
+                                <span className="ml-auto shrink-0 text-[9px] font-bold text-slate-400 tabular-nums">
+                                  {reason.code}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1 text-[11px] font-semibold text-slate-600">
+                          The reasons were not recorded for this campaign (it was sent before they were kept). Newer
+                          campaigns show Meta&apos;s own explanation here.
+                        </p>
+                      )}
+                      <p className="mt-2 text-[10px] font-semibold text-rose-700/80">
+                        Nothing is lost: <strong>Retry failed</strong> puts those people back in the queue once the cause is
+                        fixed.
+                      </p>
+                    </div>
+                  )}
+
                   {/* Recipient List & Search Filters */}
                   <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-4">
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-slate-100 pb-3">
@@ -2363,9 +2415,17 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                                       ⏳ Pending
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 text-[9px] font-black text-red-700 bg-red-50 px-2 py-0.5 rounded-md border border-red-200/60" title={r.error_message}>
-                                      ✕ Failed
-                                    </span>
+                                    <div className="space-y-0.5">
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-black text-red-700 bg-red-50 px-2 py-0.5 rounded-md border border-red-200/60" title={r.error_message}>
+                                        ✕ Failed
+                                      </span>
+                                      {/* The reason belongs on the row, not in a tooltip nobody hovers. */}
+                                      {r.error_message && (
+                                        <p className="text-[10px] font-semibold text-red-700/80 max-w-[22rem] line-clamp-2">
+                                          {r.error_message}
+                                        </p>
+                                      )}
+                                    </div>
                                   )}
                                 </td>
                                 <td className="p-3">

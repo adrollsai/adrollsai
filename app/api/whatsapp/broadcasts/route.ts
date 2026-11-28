@@ -183,6 +183,59 @@ export async function GET(req: Request) {
             const responseRate = sent > 0 ? ((replyCount / sent) * 100).toFixed(1) : '0'
             const clickRate = total > 0 ? ((buttonClickCount / total) * 100).toFixed(1) : '0'
 
+            /**
+             * WHY THEY FAILED, in one place.
+             *
+             * A recipient row carried Meta's error text, but only as a tooltip on a single row — so "36
+             * failed" was a number with no cause, which is the least useful shape a failure report can
+             * take. The failed rows are read (only the failures, so this is bounded) and grouped by
+             * Meta's own code, then translated into what the owner should do about it.
+             *
+             * Exact, not sampled: a count read from a page of rows is how "1,000 recipients" happened.
+             */
+            let failures: { total: number; reasons: { code: string; reason: string; count: number }[] } = { total: 0, reasons: [] }
+            if (failed > 0) {
+              try {
+                const { scanAll } = await import('@/lib/supabase/paged')
+                const { explainMetaError } = await import('@/lib/whatsapp/broadcast-progress')
+                const scan = await scanAll<any>(
+                  () =>
+                    supabaseAdmin
+                      .from('whatsapp_broadcast_recipients')
+                      .select('error_code, error_message')
+                      .eq('broadcast_id', broadcastId)
+                      .eq('status', 'failed'),
+                  { cap: 50_000 },
+                )
+                const groups = new Map<string, { code: string; reason: string; count: number }>()
+                for (const row of scan.rows) {
+                  /**
+                   * THE CODE IS OFTEN ONLY IN THE MESSAGE.
+                   *
+                   * Older rows were written before `error_code` was stored, so every failure read as
+                   * "unknown" — which collapses different causes into one bucket and shows the wrong
+                   * explanation for whichever arrived first. Meta's code is always in the text
+                   * ("Error 131042: …"), so it is recovered from there.
+                   */
+                  const stored = String(row.error_code ?? '').trim()
+                  const fromMessage = String(row.error_message ?? '').match(/\b(\d{4,6})\b/)?.[1] ?? ''
+                  const code = stored || fromMessage || 'unknown'
+                  const reason = explainMetaError(code === 'unknown' ? null : code, row.error_message)
+                  // Two failures without a code are only the same cause if they say the same thing.
+                  const key = code === 'unknown' ? `msg:${String(row.error_message ?? '').slice(0, 60)}` : code
+                  const entry = groups.get(key) ?? { code: code === 'unknown' ? '' : code, reason, count: 0 }
+                  entry.count += 1
+                  groups.set(key, entry)
+                }
+                failures = {
+                  total: scan.rows.length,
+                  reasons: [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 6),
+                }
+              } catch (reasonError) {
+                console.warn('[BROADCAST API] could not summarise failure reasons:', reasonError)
+              }
+            }
+
             // Support direct 1-click CSV download of broadcast leads / clickers
             if (searchParams.get('export') === 'csv' || searchParams.get('format') === 'csv') {
                 const onlyClicked = searchParams.get('filter') === 'clicked'
@@ -239,6 +292,8 @@ export async function GET(req: Request) {
                     responseRate,
                     clickRate,
                 },
+                /** Grouped, translated failure reasons — the answer to "why did these fail?". */
+                failures,
                 page: {
                     offset: pageOffset,
                     limit: pageLimit,

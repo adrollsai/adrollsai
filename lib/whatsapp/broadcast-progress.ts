@@ -67,6 +67,28 @@ export function explainMetaError(code: number | string | null | undefined, messa
     return 'Meta only allows an approved template outside the 24-hour window (error 131047).';
   }
   if (n === 131026) return 'That number cannot receive WhatsApp messages (131026).';
+  /**
+   * The codes that come back in bulk and used to arrive as Meta's own words only, which say nothing
+   * about whether the owner can do anything. Each of these is a different decision.
+   */
+  if (n === 130472) {
+    return (
+      "Meta is holding this person out of marketing messages as part of an experiment (130472). " +
+      'Nothing is wrong with the campaign; they cannot be reached by a template until Meta releases them.'
+    );
+  }
+  if (n === 131000) {
+    return 'Meta had a fault of its own on this send (131000). Retrying is reasonable — it is not the campaign.';
+  }
+  if (n === 2 || n === 131016) {
+    return 'WhatsApp was temporarily unavailable for this message (2/131016). Retrying usually clears it.';
+  }
+  if (n === 131053 || /media/i.test(text) && /upload/i.test(text)) {
+    return 'Meta could not fetch the media attached to this message (131053). Check the header file is publicly reachable.';
+  }
+  if (n === 132012 || /template.*(paused|disabled)/i.test(text)) {
+    return 'Meta has paused this template. Open WhatsApp Manager and check the template health.';
+  }
   if (n === 131049) {
     return (
       'Meta withheld this marketing template for this person: they have received too many marketing ' +

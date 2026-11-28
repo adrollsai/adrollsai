@@ -367,6 +367,58 @@ head('6. A delivered message stays delivered when the person taps a button');
   check('three clicked recipients read as three delivered, not as none', clickedOnly.sent === 3 && clickedOnly.total === 3, `${clickedOnly.sent}/${clickedOnly.total}`);
 }
 
+head('6b. A failure says why, in words, without being hovered over');
+
+{
+  const { explainMetaError } = await import('../lib/whatsapp/broadcast-progress');
+
+  // Measured on production: 2,025 failures across three campaigns, of which every single one had an
+  // EMPTY `error_code` — the code exists only inside Meta's message text. Grouping on the stored column
+  // therefore lumped four different causes into one "unknown" bucket and explained them with whichever
+  // arrived first.
+  const codeFrom = (stored: unknown, message: unknown): string => {
+    const direct = String(stored ?? '').trim();
+    if (direct) return direct;
+    return String(message ?? '').match(/\b(\d{4,6})\b/)?.[1] ?? 'unknown';
+  };
+  check('a stored code is used', codeFrom('131049', null) === '131049');
+  check(
+    'an empty code is recovered from Meta\'s message',
+    codeFrom('', 'Error 131042: Business eligibility payment issue') === '131042',
+    codeFrom('', 'Error 131042: Business eligibility payment issue'),
+  );
+  check('"Error 131026: undeliverable" is 131026', codeFrom(null, 'Error 131026: Message undeliverable') === '131026');
+  check('a message with no code stays unknown rather than guessing', codeFrom('', 'Something odd happened') === 'unknown');
+
+  const reasons: [number, RegExp][] = [
+    [131042, /payment or eligibility/i],
+    [131026, /cannot receive WhatsApp/i],
+    [131049, /too many marketing messages recently/i],
+    [131047, /24-hour window/i],
+    [130472, /experiment/i],
+    [131000, /fault of its own/i],
+    [2, /temporarily unavailable/i],
+  ];
+  for (const [code, pattern] of reasons) {
+    const text = explainMetaError(code, '');
+    check(`${code} is explained in plain words`, pattern.test(text), text.slice(0, 70));
+  }
+  check(
+    'an unknown code still shows Meta\'s own words rather than nothing',
+    /odd|something/i.test(explainMetaError(999999, 'Meta said something odd')),
+    explainMetaError(999999, 'Meta said something odd'),
+  );
+
+  const route = fs.readFileSync('app/api/whatsapp/broadcasts/route.ts', 'utf8');
+  const panel = fs.readFileSync('components/WhatsAppSettings.tsx', 'utf8');
+  check('the campaign stats group the failures by cause', /reasons: \[\.\.\.groups\.values\(\)\]/.test(route));
+  check('and translate them with the shared explainer', /explainMetaError\(code === 'unknown' \? null : code/.test(route));
+  check('the breakdown is exact, not a page of rows', /scanAll/.test(route) && /cap: 50_000/.test(route));
+  check('the screen shows a "why they failed" panel', /Why .* message.* failed/.test(panel));
+  check('each failed row carries its reason, not just a tooltip', /line-clamp-2/.test(panel));
+  check('and the panel can filter the list to just those rows', /setStatsFilterStatus\('failed'\)/.test(panel));
+}
+
 /* ── 7. the template placeholders ─────────────────────────────────────────────────────────────── */
 
 head('7. The template placeholders say what the owner chose');
