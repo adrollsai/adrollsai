@@ -52,7 +52,7 @@ const checks = [
     // The sections appear once the catalogue arrives, which needs a browser; assert on the source so
     // the check still means something on the server.
     'every audience section is defined',
-    ['Campaigns & ads', 'Lead forms', 'Saved audiences', 'Lists & sign-ups', 'Pipeline stage', 'Lead source', 'Project interest'].every(
+    ['Campaigns & ads', 'Sign-up forms', 'Saved audiences', 'CSV lists', 'Pipeline stage', 'Lead source', 'Project interest', 'Leave out'].every(
       (title) => source.includes(title),
     ),
   ],

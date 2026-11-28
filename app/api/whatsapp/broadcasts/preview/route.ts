@@ -67,6 +67,14 @@ export async function POST(req: Request) {
       summary: resolution.summary,
       notes: resolution.notes,
       sample: resolution.sample,
+      /**
+       * What the OTHER match mode would reach.
+       *
+       * Ticking fifteen campaigns under "must match all" reaches nobody, because no person is in all
+       * fifteen. Returning the alternate figure lets the screen say "0 — but 306 would match if you
+       * switched to any" instead of leaving a zero on the button.
+       */
+      alternate: resolution.alternate ?? null,
       skipped: {
         duplicates: resolution.duplicates,
         noPhone: resolution.skippedNoPhone,

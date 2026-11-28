@@ -50,6 +50,11 @@ export interface BroadcastAudience {
    */
   match?: 'any' | 'all';
   rules?: AudienceRule[];
+  /**
+   * Who to leave out. Any rule here matching a lead removes them, regardless of `match`: an exclusion
+   * is a veto, not another criterion to satisfy. Values inside one exclusion rule are OR'd.
+   */
+  excludeRules?: AudienceRule[];
   /** Free text: matches a name, an email, or the last digits of a phone. */
   search?: string;
   /** People added by hand from the search results. */
@@ -114,6 +119,15 @@ export interface AudienceResolution {
   scanned: number;
   /** True when the account has more leads than the scan ceiling, so counts may be short. */
   capped: boolean;
+  /**
+   * What the OTHER match mode would have reached.
+   *
+   * "0 people" is the worst thing a count can say without a reason: it is almost always `match: 'all'`
+   * with two campaigns ticked, where no human can be in both. The scan already knows whether each lead
+   * satisfied every rule or just one, so the alternate figure is free — and the screen can offer
+   * "switch to any: 306 people" instead of leaving the owner staring at a zero.
+   */
+  alternate?: { match: 'any' | 'all'; matched: number };
   /** Plain words for the confirmation: "3 campaigns, 1 list — 412 people, 96 duplicates removed." */
   summary: string;
   /** Things the owner must know about this audience (a hand-picked contact with no number, …). */
@@ -167,6 +181,13 @@ export function audienceToken(value: unknown): string {
 
 /** A lead row, as far as audience matching is concerned. */
 type LeadRow = Record<string, any>;
+
+/** The last ten digits — every duplicate rule in this codebase matches on them. */
+function phoneKeyOf(lead: LeadRow): string {
+  const fields = customFieldsOf(lead as any);
+  const raw = lead.phone ?? fields?.whatsapp_number ?? fields?.phone_number ?? '';
+  return String(raw ?? '').replace(/\D/g, '').slice(-10);
+}
 
 const LEAD_COLUMNS =
   'id, name, phone, email, source, ad_name, form_name, csv_audience, pipeline_stage, status, property_id, custom_fields, created_at, whatsapp_enabled, opted_out, last_call_status';
@@ -250,6 +271,15 @@ export function readAudience(input: any): BroadcastAudience {
   return {
     match: Array.isArray(source.rules) ? (source.match === 'any' ? 'any' : 'all') : legacy.match,
     rules: Array.isArray(source.rules) ? rules : legacy.rules,
+    excludeRules: Array.isArray(source.excludeRules)
+      ? source.excludeRules
+          .filter((rule: any) => rule && typeof rule.kind === 'string')
+          .map((rule: any) => ({
+            kind: rule.kind as AudienceRuleKind,
+            values: (Array.isArray(rule.values) ? rule.values : []).map((value: any) => String(value)).filter((value: string) => value.trim()),
+          }))
+          .filter((rule: AudienceRule) => rule.values.length > 0)
+      : [],
     search: String(source.search ?? '').trim(),
     leadIds: (Array.isArray(source.leadIds) ? source.leadIds : []).map((id: any) => String(id)).filter(Boolean),
     manualNumbers: (Array.isArray(source.manualNumbers) ? source.manualNumbers : []).map((value: any) => String(value)),
@@ -280,6 +310,12 @@ export function describeAudience(audience: BroadcastAudience): string {
   if (audience.search) parts.push(`search "${audience.search}"`);
   if (audience.leadIds?.length) parts.push(`${audience.leadIds.length} hand-picked`);
   if (audience.manualNumbers?.length) parts.push(`${audience.manualNumbers.length} typed numbers`);
+  for (const rule of audience.excludeRules ?? []) {
+    if (!rule.values.length) continue;
+    const [one, many] = named[rule.kind] ?? ['filter', 'filters'];
+    parts.push(`minus ${rule.values.length} ${rule.values.length === 1 ? one : many}`);
+  }
+  if (audience.excludeStages?.length) parts.push(`minus ${audience.excludeStages.length} stage(s)`);
   if (!parts.length) return 'everyone you can reach';
   const joined = parts.join(' + ');
   return (audience.match ?? 'all') === 'any' ? `${joined} (any of them)` : joined;
@@ -307,7 +343,9 @@ export async function resolveBroadcastAudience(
 ): Promise<AudienceResolution> {
   const sampleSize = Math.max(1, opts.sampleSize ?? 50);
   const rules = (audience.rules ?? []).filter((rule) => rule.values.length > 0);
+  const excludeRules = (audience.excludeRules ?? []).filter((rule) => rule.values.length > 0);
   const excludeStages = new Set((audience.excludeStages ?? []).map((stage) => audienceToken(stage)).filter(Boolean));
+  const mode = audience.match ?? 'all';
 
   const empty = (error?: string): AudienceResolution => ({
     people: [],
@@ -355,8 +393,11 @@ export async function resolveBroadcastAudience(
   let skippedOptedOut = 0;
   let skippedWhatsappOff = 0;
   let skippedStage = 0;
+  let skippedExcluded = 0;
   let picked = 0;
   const pickedNoPhoneNames: string[] = [];
+  /** The people the OTHER match mode would have reached, deduped by phone. */
+  const alternatePhones = new Set<string>();
 
   const candidates: { person: AudiencePerson; key: string }[] = [];
   const addCandidate = (lead: LeadRow, via: AudiencePerson['via']) => {
@@ -421,14 +462,42 @@ export async function resolveBroadcastAudience(
       }
     }
 
-    let matches = true;
-    if (rules.length) {
-      matches =
-        (audience.match ?? 'all') === 'any'
-          ? rules.some((rule) => leadMatchesRule(lead, rule))
-          : rules.every((rule) => leadMatchesRule(lead, rule));
+    /**
+     * EXCLUSIONS ARE A VETO, NOT A CRITERION.
+     *
+     * "everyone from these campaigns except my existing customers" is one thought, and it must not be
+     * satisfiable by switching AND to OR — an exclusion removes a person no matter which rule would
+     * have included them.
+     */
+    if (excludeRules.length && excludeRules.some((rule) => leadMatchesRule(lead, rule))) {
+      skippedExcluded++;
+      continue;
     }
-    if (!matches) continue;
+
+    /**
+     * ONE PASS, BOTH ANSWERS.
+     *
+     * The scan is the expensive part, so while the lead is in hand we work out whether it satisfies
+     * every rule AND whether it satisfies any. That is what makes "0 people — but 306 would match if you
+     * switched to any" possible, which is the difference between a dead end and a decision.
+     */
+    if (!rules.length) {
+      matchedRows++;
+      addCandidate(lead, search ? 'search' : 'rule');
+      continue;
+    }
+
+    const perRule = rules.map((rule) => leadMatchesRule(lead, rule));
+    const satisfiesAll = perRule.every(Boolean);
+    const satisfiesAny = perRule.some(Boolean);
+    const included = mode === 'any' ? satisfiesAny : satisfiesAll;
+    const alternate = mode === 'any' ? satisfiesAll : satisfiesAny;
+
+    if (alternate && !included) {
+      const key = phoneKeyOf(lead);
+      if (key && !alternatePhones.has(key)) alternatePhones.add(key);
+    }
+    if (!included) continue;
 
     matchedRows++;
     addCandidate(lead, search ? 'search' : 'rule');
@@ -481,6 +550,7 @@ export async function resolveBroadcastAudience(
   if (skippedOptedOut) summaryParts.push(`${skippedOptedOut} opted out`);
   if (skippedWhatsappOff) summaryParts.push(`${skippedWhatsappOff} with WhatsApp switched off`);
   if (skippedStage) summaryParts.push(`${skippedStage} in an excluded stage`);
+  if (skippedExcluded) summaryParts.push(`${skippedExcluded} left out on purpose`);
   if (manual) summaryParts.push(`${manual} typed by hand`);
   if (capped) summaryParts.push('count may be short (large account)');
 
@@ -506,6 +576,9 @@ export async function resolveBroadcastAudience(
     picked,
     scanned: rows.length,
     capped,
+    ...(rules.length && alternatePhones.size
+      ? { alternate: { match: mode === 'all' ? ('any' as const) : ('all' as const), matched: alternatePhones.size } }
+      : {}),
     summary: summaryParts.join(' · '),
     notes,
   };

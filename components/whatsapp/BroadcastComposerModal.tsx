@@ -86,6 +86,8 @@ interface PreviewResult {
   summary?: string;
   notes?: string[];
   sample?: PreviewPerson[];
+  /** What the other match mode would reach, so a zero can explain itself. */
+  alternate?: { match: 'any' | 'all'; matched: number } | null;
   skipped?: { duplicates: number; noPhone: number; optedOut: number; whatsappOff: number; excludedStage: number };
   manual?: number;
   picked?: number;
@@ -116,13 +118,18 @@ interface ComposeProps {
 
 const SECTION_TITLES: Record<RuleKind, string> = {
   campaign: 'Campaigns & ads',
-  form: 'Lead forms',
+  form: 'Sign-up forms',
   group: 'Saved audiences',
-  csv: 'Lists & sign-ups',
+  csv: 'CSV lists',
   stage: 'Pipeline stage',
   source: 'Lead source',
   property: 'Project interest',
 };
+
+/** The kinds the builder offers as an include section, in the order they are shown. */
+const INCLUDE_SECTIONS: RuleKind[] = ['group', 'csv', 'stage', 'source', 'form', 'property'];
+/** The kinds that can be excluded. Stages have their own pill row, so they are not repeated here. */
+const EXCLUDE_SECTIONS: RuleKind[] = ['campaign', 'csv', 'form', 'source', 'group'];
 
 /* ── small pieces ──────────────────────────────────────────────────────────────────────────────── */
 
@@ -177,7 +184,23 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
     property: [],
     group: [],
   });
-  const [match, setMatch] = React.useState<'all' | 'any'>('all');
+  /** What to leave out. Kept apart from `picked` so an exclusion can never be read as an inclusion. */
+  const [excluded, setExcluded] = React.useState<Record<RuleKind, string[]>>({
+    campaign: [],
+    form: [],
+    source: [],
+    stage: [],
+    csv: [],
+    property: [],
+    group: [],
+  });
+  /**
+   * 'any' by default, because that is what people mean when they tick three campaigns.
+   *
+   * 'all' stays available and is the right answer for "fresh leads FROM this campaign" — a person has
+   * one campaign, so AND across two campaigns can only ever match nobody.
+   */
+  const [match, setMatch] = React.useState<'all' | 'any'>('any');
   const [audienceSearch, setAudienceSearch] = React.useState('');
   const [manualText, setManualText] = React.useState('');
   const [pickedPeople, setPickedPeople] = React.useState<SearchPerson[]>([]);
@@ -211,9 +234,13 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
     const rules = (Object.keys(picked) as RuleKind[])
       .map((kind) => ({ kind, values: picked[kind] }))
       .filter((rule) => rule.values.length > 0);
+    const excludeRules = (Object.keys(excluded) as RuleKind[])
+      .map((kind) => ({ kind, values: excluded[kind] }))
+      .filter((rule) => rule.values.length > 0);
     return {
       match,
       rules,
+      excludeRules,
       search: audienceSearch.trim(),
       leadIds: pickedPeople.map((person) => person.id),
       manualNumbers,
@@ -221,7 +248,7 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
       excludeOptedOut: skipOptedOut,
       excludeWhatsappOff: skipWhatsappOff,
     };
-  }, [picked, match, audienceSearch, pickedPeople, manualNumbers, excludeStages, skipOptedOut, skipWhatsappOff]);
+  }, [picked, excluded, match, audienceSearch, pickedPeople, manualNumbers, excludeStages, skipOptedOut, skipWhatsappOff]);
 
   /* the catalogue */
   React.useEffect(() => {
@@ -327,6 +354,16 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
     });
   };
 
+  /** Excluding something removes it from the include list, and the other way round: one field, one truth. */
+  const toggleExclude = (kind: RuleKind, value: string) => {
+    setExcluded((current) => {
+      const list = current[kind];
+      const next = list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
+      return { ...current, [kind]: next };
+    });
+    setPicked((current) => ({ ...current, [kind]: current[kind].filter((entry) => entry !== value) }));
+  };
+
   const headerType = React.useMemo(() => {
     const template = templates.find((entry) => entry.name === templateName);
     const header = (template?.components || []).find((component: any) => String(component.type).toUpperCase() === 'HEADER');
@@ -406,8 +443,14 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
     ];
   };
 
-  const renderOptions = (kind: RuleKind, options: Option[], emptyNote: string) => {
-    const filter = (optionFilter[kind] ?? '').toLowerCase();
+  /**
+   * One option row. `mode` decides whether ticking it adds the value to the audience or removes it —
+   * the same list, so a value can never be both included and excluded.
+   */
+  const renderOptions = (kind: RuleKind, options: Option[], emptyNote: string, mode: 'include' | 'exclude' = 'include') => {
+    const source = mode === 'include' ? picked[kind] : excluded[kind];
+    const filterKey = mode === 'include' ? kind : `exclude:${kind}`;
+    const filter = (optionFilter[filterKey] ?? '').toLowerCase();
     const shown = filter ? options.filter((option) => option.name.toLowerCase().includes(filter)) : options;
     if (!options.length) return <p className="px-1 py-2 text-[11px] font-semibold text-slate-400">{emptyNote}</p>;
     return (
@@ -416,8 +459,8 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
           <div className="relative">
             <Search size={12} className="absolute left-2 top-2 text-slate-400" />
             <input
-              value={optionFilter[kind] ?? ''}
-              onChange={(event) => setOptionFilter((current) => ({ ...current, [kind]: event.target.value }))}
+              value={optionFilter[filterKey] ?? ''}
+              onChange={(event) => setOptionFilter((current) => ({ ...current, [filterKey]: event.target.value }))}
               placeholder="Filter…"
               className="w-full rounded-md border border-slate-200 py-1 pl-6 pr-2 text-[11px] outline-none focus:border-indigo-400"
             />
@@ -425,20 +468,20 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
         )}
         <div className="max-h-40 space-y-px overflow-y-auto pr-0.5">
           {shown.map((option) => {
-            const checked = picked[kind].includes(option.name);
+            const checked = source.includes(option.name);
             return (
               <label
                 key={option.name}
                 className={`flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 select-none ${
-                  checked ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
+                  checked ? (mode === 'include' ? 'bg-indigo-50/70' : 'bg-rose-50') : 'hover:bg-slate-50'
                 }`}
                 title={option.name}
               >
                 <input
                   type="checkbox"
                   checked={checked}
-                  onChange={() => toggle(kind, option.name)}
-                  className="h-3.5 w-3.5 shrink-0 rounded text-indigo-600"
+                  onChange={() => (mode === 'include' ? toggle(kind, option.name) : toggleExclude(kind, option.name))}
+                  className={`h-3.5 w-3.5 shrink-0 rounded ${mode === 'include' ? 'text-indigo-600' : 'text-rose-600'}`}
                 />
                 <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-slate-700">{option.name}</span>
                 <span
@@ -460,10 +503,15 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
 
   const matched = preview?.matched ?? 0;
   const skipped = preview?.skipped;
-  const selectedChips = (Object.keys(picked) as RuleKind[]).flatMap((kind) =>
+  const includeChips = (Object.keys(picked) as RuleKind[]).flatMap((kind) =>
     picked[kind].map((value) => ({ kind, value })),
   );
+  const excludeChips = (Object.keys(excluded) as RuleKind[]).flatMap((kind) =>
+    excluded[kind].map((value) => ({ kind, value })),
+  );
   const leadFormAds = catalogue?.leadFormAds ?? [];
+  /** The one-tap way out of a zero. */
+  const alternate = preview?.alternate ?? null;
 
   /**
    * RENDERED INTO document.body.
@@ -622,7 +670,7 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Who gets it</span>
                 <div className="flex items-center gap-0.5 rounded-full bg-slate-100 p-0.5">
-                  {(['all', 'any'] as const).map((mode) => (
+                  {(['any', 'all'] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
@@ -630,23 +678,54 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                       className={`rounded-full px-2 py-0.5 text-[10px] font-black transition ${
                         match === mode ? 'bg-white text-slate-900 shadow' : 'text-slate-500'
                       }`}
-                      title={mode === 'all' ? 'A person must match every section you pick' : 'A person matching any one section is included'}
+                      title={
+                        mode === 'any'
+                          ? 'Any of the sections I picked — three campaigns means anyone from any of the three'
+                          : 'Every section I picked — a person must satisfy all of them (e.g. this campaign AND this stage)'
+                      }
                     >
-                      {mode === 'all' ? 'all' : 'any'}
+                      {mode === 'any' ? 'any' : 'all'}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {selectedChips.length > 0 && (
+              {/* What the toggle actually means, in the owner's words rather than two radio buttons. */}
+              <p className="rounded-lg bg-slate-50 px-2 py-1.5 text-[10px] font-semibold leading-relaxed text-slate-500">
+                {match === 'any' ? (
+                  <>
+                    <span className="font-black text-slate-700">Anyone matching any section.</span> Three campaigns = everyone from
+                    all three. Use this for "send to my Diwali and Holi lists".
+                  </>
+                ) : (
+                  <>
+                    <span className="font-black text-slate-700">Only people who match every section.</span> One campaign + one stage =
+                    fresh leads from that campaign. Two campaigns = nobody, because a person has one campaign.
+                  </>
+                )}
+              </p>
+
+              {(includeChips.length > 0 || excludeChips.length > 0) && (
                 <div className="flex flex-wrap gap-1">
-                  {selectedChips.map(({ kind, value }) => (
+                  {includeChips.map(({ kind, value }) => (
                     <Pill key={`${kind}:${value}`} tone="ink">
                       {value.length > 30 ? `${value.slice(0, 30)}…` : value}
                       <button type="button" onClick={() => toggle(kind, value)} aria-label={`Remove ${value}`}>
                         <X size={9} />
                       </button>
                     </Pill>
+                  ))}
+                  {excludeChips.map(({ kind, value }) => (
+                    <span
+                      key={`x:${kind}:${value}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 line-through"
+                      title="Left out of this audience"
+                    >
+                      {value.length > 26 ? `${value.slice(0, 26)}…` : value}
+                      <button type="button" onClick={() => toggleExclude(kind, value)} aria-label={`Stop excluding ${value}`}>
+                        <X size={9} />
+                      </button>
+                    </span>
                   ))}
                 </div>
               )}
@@ -691,7 +770,67 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                     )}
                   </div>
 
-                  {(['group', 'csv', 'stage', 'source', 'form', 'property'] as RuleKind[]).map((kind) => {
+                  {/* CSV LISTS AND SIGN-UP FORMS ARE DIFFERENT THINGS TO AN OWNER.
+                      They are both stored as an audience tag, but "my imported Diwali sheet" and "people who
+                      registered on the webinar form" are chosen for different reasons, so they get their
+                      own sections instead of one list called "Lists & sign-ups". */}
+                  {(() => {
+                    const csvLists = catalogue?.lists ?? [];
+                    const signUps = (catalogue?.registrationForms ?? []).map((form) => ({
+                      name: form.slug,
+                      leads: 0,
+                      reachable: 0,
+                      kind: 'csv' as RuleKind,
+                    }));
+                    return (
+                      <>
+                        <div className="overflow-hidden rounded-lg border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => setOpenSection(openSection === 'csv' ? '' : 'csv')}
+                            className="flex w-full items-center gap-2 bg-slate-50 px-2.5 py-2 text-left transition hover:bg-slate-100"
+                          >
+                            {openSection === 'csv' ? (
+                              <ChevronDown size={13} className="text-slate-400" />
+                            ) : (
+                              <ChevronRight size={13} className="text-slate-400" />
+                            )}
+                            <span className="flex-1 text-[11px] font-black text-slate-800">{SECTION_TITLES.csv}</span>
+                            <span className="text-[10px] font-semibold text-slate-400">{csvLists.length}</span>
+                            {picked.csv.length > 0 && <Pill tone="ink">{picked.csv.length}</Pill>}
+                          </button>
+                          {openSection === 'csv' && (
+                            <div className="space-y-1.5 p-1.5">
+                              {renderOptions('csv', csvLists, 'No imported lists yet — import a sheet and it appears here.')}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="overflow-hidden rounded-lg border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => setOpenSection(openSection === 'csvForms' ? '' : 'csvForms')}
+                            className="flex w-full items-center gap-2 bg-slate-50 px-2.5 py-2 text-left transition hover:bg-slate-100"
+                          >
+                            {openSection === 'csvForms' ? (
+                              <ChevronDown size={13} className="text-slate-400" />
+                            ) : (
+                              <ChevronRight size={13} className="text-slate-400" />
+                            )}
+                            <span className="flex-1 text-[11px] font-black text-slate-800">{SECTION_TITLES.form}</span>
+                            <span className="text-[10px] font-semibold text-slate-400">{signUps.length}</span>
+                          </button>
+                          {openSection === 'csvForms' && (
+                            <div className="space-y-1.5 p-1.5">
+                              {renderOptions('csv', signUps, 'No registration forms yet — create one in Settings → Forms.')}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                  {INCLUDE_SECTIONS.filter((kind) => kind !== 'csv' && kind !== 'form').map((kind) => {
                     const options = optionsFor(kind);
                     return (
                       <div key={kind} className="overflow-hidden rounded-lg border border-slate-200">
@@ -797,9 +936,14 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                     )}
                   </div>
 
-                  {/* exclusions */}
-                  <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Leave out</p>
+                  {/* LEAVE OUT — a veto, not another criterion. */}
+                  <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/40 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-rose-700">
+                        Leave out {excludeChips.length > 0 && `(${excludeChips.length})`}
+                      </p>
+                      <p className="text-[10px] font-semibold text-rose-600">removes them, whatever else is ticked</p>
+                    </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1">
                       <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
                         <input
@@ -820,9 +964,11 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                         WhatsApp off
                       </label>
                     </div>
+
+                    {/* stages, as pills — the commonest exclusion */}
                     {(catalogue?.stages?.length ?? 0) > 0 && (
                       <div className="flex flex-wrap gap-1">
-                        {catalogue!.stages!.slice(0, 10).map((stage) => {
+                        {catalogue!.stages!.slice(0, 12).map((stage) => {
                           const on = excludeStages.includes(stage.name);
                           return (
                             <button
@@ -844,6 +990,46 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                         })}
                       </div>
                     )}
+
+                    {/* and the same pickers for campaigns, lists, forms, sources and saved audiences */}
+                    {EXCLUDE_SECTIONS.map((kind) => {
+                      const options =
+                        kind === 'campaign'
+                          ? [...(catalogue?.campaigns ?? []), ...leadFormAds]
+                          : kind === 'csv'
+                            ? optionsFor('csv')
+                            : optionsFor(kind);
+                      if (!options.length) return null;
+                      const sectionKey = `exclude-${kind}`;
+                      return (
+                        <div key={sectionKey} className="overflow-hidden rounded-md border border-rose-200 bg-white">
+                          <button
+                            type="button"
+                            onClick={() => setOpenSection(openSection === sectionKey ? '' : sectionKey)}
+                            className="flex w-full items-center gap-2 px-2 py-1.5 text-left transition hover:bg-rose-50/60"
+                          >
+                            {openSection === sectionKey ? (
+                              <ChevronDown size={12} className="text-rose-400" />
+                            ) : (
+                              <ChevronRight size={12} className="text-rose-400" />
+                            )}
+                            <span className="flex-1 text-[11px] font-bold text-slate-700">
+                              Except by {SECTION_TITLES[kind].toLowerCase()}
+                            </span>
+                            {excluded[kind].length > 0 && (
+                              <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white">
+                                {excluded[kind].length}
+                              </span>
+                            )}
+                          </button>
+                          {openSection === sectionKey && (
+                            <div className="space-y-1 border-t border-rose-100 p-1.5">
+                              {renderOptions(kind, options, 'Nothing here yet.', 'exclude')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -863,12 +1049,41 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
           ) : (
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-baseline gap-1 text-slate-900">
-                <span className="text-xl font-black tabular-nums">{matched.toLocaleString()}</span>
+                <span className={`text-xl font-black tabular-nums ${matched === 0 ? 'text-rose-600' : ''}`}>
+                  {matched.toLocaleString()}
+                </span>
                 <span className="text-[11px] font-bold text-slate-500">
                   {matched === 1 ? 'person' : 'people'} will be messaged
                 </span>
                 {previewing && <Loader2 size={11} className="ml-0.5 animate-spin text-slate-400" />}
               </span>
+              {/**
+               * A ZERO MUST EXPLAIN ITSELF.
+               *
+               * "0 people" with fifteen campaigns ticked is the most confusing thing this screen can say,
+               * and it is almost always the match mode: nobody is in fifteen campaigns at once. The
+               * resolver already knows what the other mode would reach, so the fix is one click.
+               */}
+              {matched === 0 && alternate && alternate.matched > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMatch(alternate.match)}
+                  className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-black text-indigo-700 hover:bg-indigo-100"
+                  title={`Switching to "${alternate.match}" would reach these people`}
+                >
+                  nobody matches “{match}” → switch to “{alternate.match}”: {alternate.matched.toLocaleString()} people
+                </button>
+              )}
+              {matched > 0 && alternate && alternate.matched > matched * 1.2 && (
+                <button
+                  type="button"
+                  onClick={() => setMatch(alternate.match)}
+                  className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+                  title={`Switching to "${alternate.match}" would reach more people`}
+                >
+                  “{alternate.match}” would reach {alternate.matched.toLocaleString()}
+                </button>
+              )}
               {!!skipped?.duplicates && <Pill tone="slate">{skipped.duplicates} duplicates merged</Pill>}
               {!!skipped?.noPhone && <Pill tone="amber">{skipped.noPhone} no number</Pill>}
               {!!skipped?.optedOut && <Pill tone="slate">{skipped.optedOut} opted out</Pill>}

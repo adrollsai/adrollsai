@@ -195,6 +195,62 @@ head('2. Rules combine the way the toggle says');
     readAudience({ match: 'any', rules: [{ kind: 'campaign', values: ['Diwali Campaign'] }, { kind: 'stage', values: ['Contacted'] }] }),
   );
   check('"match any" is an OR across rules', any.matched === 4, any.summary);
+
+  /**
+   * "0 people" is the worst thing a count can say without a reason. Two campaigns ticked under
+   * "must match all" reaches nobody, because no human is in both — and the screen now knows what the
+   * other mode would give, so it can offer the fix instead of a dead end.
+   */
+  check(
+    'an empty "must match all" reports what "any" would have reached',
+    all.alternate?.match === 'any' && (all.alternate?.matched ?? 0) > 0,
+    JSON.stringify(all.alternate),
+  );
+  check('and a mode that already matches does not claim an alternate', !any.alternate, JSON.stringify(any.alternate ?? null));
+}
+
+head('2b. Exclusions are a veto, whatever else is ticked');
+
+{
+  const everything = await resolveBroadcastAudience(db, OWNER, readAudience({}));
+
+  const minusList = await resolveBroadcastAudience(
+    db,
+    OWNER,
+    readAudience({ excludeRules: [{ kind: 'csv', values: ['VIP'] }] }),
+  );
+  check('excluding a list removes the person on it', !minusList.people.some((person) => person.name === 'Iqbal'), minusList.summary);
+  check('and leaves everybody else', minusList.matched === everything.matched - 1, `${minusList.matched} vs ${everything.matched}`);
+
+  const minusCampaign = await resolveBroadcastAudience(
+    db,
+    OWNER,
+    readAudience({ excludeRules: [{ kind: 'campaign', values: ['Holi Campaign'] }] }),
+  );
+  check(
+    'excluding a campaign removes everyone from it',
+    !minusCampaign.people.some((person) => person.campaign === 'Holi Campaign'),
+    minusCampaign.summary,
+  );
+  check(
+    'an exclusion holds even in "any" mode — it is not another criterion',
+    (await resolveBroadcastAudience(
+      db,
+      OWNER,
+      readAudience({ match: 'any', rules: [{ kind: 'campaign', values: ['Holi Campaign', 'Diwali Campaign'] }], excludeRules: [{ kind: 'campaign', values: ['Holi Campaign'] }] }),
+    )).people.every((person) => person.campaign !== 'Holi Campaign'),
+  );
+
+  const stageAndCampaign = await resolveBroadcastAudience(
+    db,
+    OWNER,
+    readAudience({ match: 'all', rules: [{ kind: 'campaign', values: ['Diwali Campaign'] }, { kind: 'stage', values: ['New'] }] }),
+  );
+  check(
+    '"a campaign AND a stage" selects only the people in both',
+    stageAndCampaign.matched === 3 && stageAndCampaign.people.every((person) => person.campaign === 'Diwali Campaign' && person.stage === 'New'),
+    stageAndCampaign.summary,
+  );
 }
 
 head('3. Nobody who must not be messaged is messaged');
@@ -259,7 +315,6 @@ head('4. Lead-form ads, lists, search, hand-picked people and typed numbers');
 }
 
 head('5. The old shape still works, so the flow builder does not break');
-
 {
   const group = readAudience({ targetType: 'audience_group', audienceGroupName: 'Anmol Avenue' });
   check('a saved audience group becomes a group rule', group.rules?.length === 1 && group.rules[0].kind === 'group', JSON.stringify(group.rules));
