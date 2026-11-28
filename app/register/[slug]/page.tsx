@@ -36,6 +36,19 @@ export default function RegisterPage() {
   const params = useParams<{ slug: string }>();
   const slug = String(params?.slug || '');
 
+  /**
+   * EMBEDDED MODE — `?embed=1`.
+   *
+   * A registration form is most useful where the traffic already is: inside a landing page or a
+   * website section, not one click away from it. Embedded, the page drops its own chrome and reports
+   * its height to the parent, so an <iframe> on the owner's page can fit it exactly and never shows a
+   * scrollbar inside a scrollbar.
+   *
+   * Read from `window.location` in an effect rather than `useSearchParams`, so this page needs no
+   * Suspense boundary to stay a plain client route.
+   */
+  const [embedded, setEmbedded] = React.useState(false);
+
   const [form, setForm] = React.useState<PublicForm | null>(null);
   const [business, setBusiness] = React.useState<{ name: string; logoUrl: string; brandColor: string } | null>(null);
   const [loadError, setLoadError] = React.useState('');
@@ -46,6 +59,9 @@ export default function RegisterPage() {
 
   React.useEffect(() => {
     if (!slug) return;
+    try {
+      setEmbedded(new URLSearchParams(window.location.search).get('embed') === '1');
+    } catch { /* no location during prerender */ }
     let live = true;
     (async () => {
       try {
@@ -63,6 +79,22 @@ export default function RegisterPage() {
   }, [slug]);
 
   const accent = business?.brandColor && /^#[0-9a-f]{3,8}$/i.test(business.brandColor) ? business.brandColor : '#1d4ed8';
+
+  /**
+   * TELL THE PARENT HOW TALL WE ARE. An embedded form that is taller than its iframe is a form with a
+   * hidden submit button, which is the most expensive kind of bug on a page that is trying to convert.
+   */
+  React.useEffect(() => {
+    if (!embedded || typeof window === 'undefined' || window.parent === window) return;
+    const send = () => {
+      try {
+        window.parent.postMessage({ type: 'nobogent-form-height', slug, height: document.body.scrollHeight }, '*');
+      } catch { /* the parent is a different origin we cannot read; the listener will ignore us */ }
+    };
+    send();
+    const timer = setInterval(send, 600);
+    return () => clearInterval(timer);
+  }, [embedded, slug, form, done]);
 
   const set = (key: string, value: any) => {
     setAnswers((prev) => ({ ...prev, [key]: value }));
@@ -141,7 +173,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 py-10 px-4">
+    <main className={embedded ? 'bg-transparent py-2 px-1' : 'min-h-screen bg-slate-50 py-10 px-4'}>
       <div className="mx-auto w-full max-w-lg">
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 pt-6 pb-4 border-b border-slate-100 flex items-center gap-3">

@@ -311,14 +311,50 @@ export async function materialiseDueRoutines(
     }
 
     try {
-      const queued = await queueRoutineRun(supabase, routine, period, now);
+      /**
+       * THE PIPELINE RUNS THE ROUTINE. THE AGENT DOES NOT.
+       *
+       * This used to queue a harness run: every morning the agent was asked to interpret the routine's
+       * prose from scratch — read the business, plan, pick a format, choose an angle, hunt a reference,
+       * then build. Measured, that is 31 steps and ~1.2M input tokens for three images, and it wanders.
+       *
+       * The job is not a judgement problem. It is one offering, one rotated angle, one poster, one
+       * record. So it is now produced by the same creation pipeline the Creation tab uses, with no model
+       * in the loop, and `approval_policy` still decides whether the owner is asked first.
+       *
+       * The agent keeps what genuinely needs judgement: an unfamiliar request, a correction, an analysis.
+       */
+      const { executeRoutineWithPipeline } = await import('./routine-executor');
+      const outcome = await executeRoutineWithPipeline(supabase, routine, period, { now });
+
+      await supabase
+        .from('routine_runs')
+        .update({
+          status: outcome.status === 'delivered' ? 'completed' : outcome.status === 'failed' ? 'failed' : 'skipped',
+          ...(outcome.reason ? { error: outcome.reason } : {}),
+          ...(outcome.assetId ? { asset_id: outcome.assetId } : {}),
+        })
+        .eq('routine_id', routine.id)
+        .eq('period_key', period);
+
       await bumpNextRun(supabase, routine, now);
-      result.queued.push({
-        routineId: routine.id,
-        periodKey: period,
-        sessionId: queued.sessionId,
-        runId: queued.runId,
-      });
+
+      /**
+       * A period the executor handled counts as processed, whether it delivered, asked for approval, or ran
+       * under the dry-run brake — the period is claimed either way, and reporting it as skipped would make the
+       * cron log lie about work it did. Only a genuine refusal (cap exceeded, forbidden, pipeline failure)
+       * lands in `skipped`, with its reason.
+       */
+      if (outcome.ok) {
+        result.queued.push({
+          routineId: routine.id,
+          periodKey: period,
+          sessionId: '',
+          runId: null,
+        } as any);
+      } else {
+        result.skipped.push({ routineId: routine.id, reason: outcome.reason || outcome.status });
+      }
     } catch (e: any) {
       await supabase
         .from('routine_runs')

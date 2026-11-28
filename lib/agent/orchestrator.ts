@@ -39,6 +39,7 @@ import { createScrapeTools } from './tools/skills/scrape';
 import { createPublishingTools } from './tools/publishing';
 import { createSiteTools } from './tools/sites';
 import { createPlaybookTools } from './tools/playbook';
+import { createRegistrationFormTools } from './tools/registration-forms';
 import { createRecipeTools } from './tools/recipes';
 import { createNotificationTools } from './tools/notifications';
 import { createReportingTools } from './tools/reporting';
@@ -287,6 +288,9 @@ export async function createAgentContext(
     // Playbook is always available: it is how the CEO reads its own decisions and
     // how the user changes behaviour in plain language. Not feature-gated.
     ...createPlaybookTools(supabase, userId),
+    // Registration forms: read-only, always on, because a page or a CTA that is meant to collect
+    // sign-ups must be pointed at the form the owner actually built instead of an invented one.
+    ...createRegistrationFormTools(supabase, userId),
     // A product's own photos, footage and documents. Always available: "make a creative for
     // this product" should reach the real thing rather than inventing imagery.
     ...createProductMediaTools(supabase, userId),
@@ -930,6 +934,13 @@ its slug the moment the row exists. That makes CREATING a page the public act, n
 'create_landing_page', 'build_website' and 'site_publish_landing_page' are behind the review gate: you will be
 handed an approval card and nothing goes live until the owner taps it. So show the headline, the offer and the
 CTA in chat BEFORE you stage it, and never describe a page as a draft you will approve later — that does not exist.
+A PAGE THAT COLLECTS SIGN-UPS USES THE OWNER'S OWN FORM, NOT A NEW ONE:
+- Call 'list_registration_forms' first. If the owner has built a registration form — a webinar, an event, an
+  offer — point the page's call to action at /register/<slug>, or embed /register/<slug>?embed=1 when the
+  form should sit on the page itself. Say which form you used.
+- If there is no form and the page is meant to collect people, say so plainly and offer to create one in
+  Settings → Forms & Registrations. Never invent a contact form, and never describe a page as taking
+  registrations when it links to nothing.
 So the workflow is: site_domain_status -> author the copy -> stage it -> the owner approves -> give the real URL.
 If no domain is attached, say so and point them to dashboard Settings.
 `);

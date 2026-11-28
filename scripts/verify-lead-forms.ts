@@ -156,7 +156,6 @@ head('6. The public endpoint leaks nothing and refuses closed forms');
 }
 
 head('7. Forms survive a business_info that is a string, an object, or junk');
-
 {
   const form = { id: 'a', slug: 's', title: 't', fields: [], isActive: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' };
   check('an object works', readForms({ lead_forms: [form as any] }).length === 1);
@@ -165,6 +164,41 @@ head('7. Forms survive a business_info that is a string, an object, or junk');
   check('a missing key returns empty', readForms({}).length === 0);
   check('find by slug is case-insensitive', !!findFormBySlug({ lead_forms: [form as any] }, 'S'));
   check('an unknown slug is null', findFormBySlug({ lead_forms: [form as any] }, 'nope') === null);
+}
+
+head('8. A form can be used inside a landing page or a website');
+
+{
+  const page = fs.readFileSync('app/register/[slug]/page.tsx', 'utf8');
+  check('the public page renders an embeddable mode', /embed.*=== '1'/.test(page) || /get\('embed'\) === '1'/.test(page));
+  check(
+    'embedded, it drops the page chrome',
+    /embedded \? 'bg-transparent/.test(page),
+    'a form inside a page must not draw its own full-screen shell',
+  );
+  check(
+    'and reports its height to the parent so the iframe can fit it',
+    /nobogent-form-height/.test(page),
+    'an iframe shorter than the form hides its own submit button',
+  );
+
+  const ui = fs.readFileSync('components/forms/FormsManager.tsx', 'utf8');
+  check('the owner can copy an embed snippet', /embed=1/.test(ui) && /copyEmbed/.test(ui));
+
+  const tool = fs.readFileSync('lib/agent/tools/registration-forms.ts', 'utf8');
+  check('the agent can list the forms', /list_registration_forms/.test(tool));
+  check('it returns the link AND the embed url', /link: `\/register\/\$\{f\.slug\}`/.test(tool) && /embedUrl:/.test(tool));
+  check(
+    'it says there is no form rather than letting one be invented',
+    /no registration forms yet/.test(tool) && /Do not invent a contact form/.test(tool),
+  );
+
+  const orchestrator = fs.readFileSync('lib/agent/orchestrator.ts', 'utf8');
+  check('the tool is registered on the agent', /\.\.\.createRegistrationFormTools\(supabase, userId\)/.test(orchestrator));
+  check(
+    'and the sites prompt points a sign-up page at the owner\'s own form',
+    /A PAGE THAT COLLECTS SIGN-UPS USES THE OWNER'S OWN FORM/.test(orchestrator),
+  );
 }
 
 console.log(`\n${'='.repeat(64)}\n${pass} passed, ${fail} failed`);

@@ -96,6 +96,28 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
     }
   };
 
+  /**
+   * EMBED SNIPPET — the form inside a landing page or a website section.
+   *
+   * A registration form one click away from the page that earned the visit converts far worse than the
+   * same form on the page. The snippet is an iframe pointed at `?embed=1`, which drops the form's own
+   * chrome and reports its height back, so the owner pastes one line and gets a form that fits.
+   */
+  const copyEmbed = async (slug: string) => {
+    const url = `${window.location.origin}/register/${slug}?embed=1`;
+    const snippet =
+      `<iframe src="${url}" title="Registration" ` +
+      `style="width:100%;border:0;min-height:620px;overflow:hidden" loading="lazy" ` +
+      `onload="window.addEventListener('message',function(e){if(e.data&&e.data.type==='nobogent-form-height'&&e.data.slug==='${slug}'){this.style.height=e.data.height+'px'}}.bind(this))"></iframe>`;
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopied(`embed:${slug}`);
+      setTimeout(() => setCopied(''), 2_000);
+    } catch {
+      window.prompt('Copy this embed code into your page:', snippet);
+    }
+  };
+
   const save = async () => {
     if (!editing) return;
     setBusy(true);
@@ -366,6 +388,13 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
               <div className="flex items-center gap-1">
                 <button onClick={() => copyLink(f.slug)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Copy registration link">
                   {copied === f.slug ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                </button>
+                <button
+                  onClick={() => copyEmbed(f.slug)}
+                  className="rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                  title="Copy an iframe to drop this form into a landing page or website"
+                >
+                  {copied === `embed:${f.slug}` ? <Check size={14} className="text-emerald-600" /> : 'Embed'}
                 </button>
                 <a
                   href={`/register/${f.slug}`}

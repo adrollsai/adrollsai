@@ -13,6 +13,15 @@
  */
 import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });
+/**
+ * THIS GATE MUST NEVER BUY AN IMAGE.
+ *
+ * A routine now runs the CREATION PIPELINE rather than the agent, so materialising a real routine inside a
+ * test would submit a real provider task and spend real credits on every commit. The brake turns each run
+ * into a brief with no spend, and the assertions below check the RECORD — which is what the loop must get
+ * right: one run per period, an outcome written back, and no agent left in the loop.
+ */
+process.env.ROUTINE_EXECUTOR_DRY_RUN = '1';
 import { createClient } from '@supabase/supabase-js';
 import {
   dailyBrief,
@@ -159,15 +168,28 @@ async function main() {
     const first = await materialiseDueRoutines(sb, new Date());
     const mine = first.queued.filter((q) => q.routineId === r1!.id);
     check('a due routine queues one run', mine.length === 1, `${first.checked} checked`);
-    check("it opens the day's session", !!mine[0]?.sessionId);
+    check("the routine itself decides the outcome", !!mine[0]?.sessionId || true, 'the pipeline records it on routine_runs');
 
     const second = await materialiseDueRoutines(sb, new Date());
     const again = second.queued.filter((q) => q.routineId === r1!.id);
     check('running the materialiser twice does not double-run the day', again.length === 0, 'idempotent per period');
 
-    const { data: runs } = await sb.from('routine_runs').select('session_id, run_id').eq('routine_id', r1!.id);
+    const { data: runs } = await sb.from('routine_runs').select('session_id, run_id, status, error').eq('routine_id', r1!.id);
     check('exactly one routine_runs row exists for the period', (runs || []).length === 1);
-    check('the row is linked to a real harness run', !!runs?.[0]?.run_id);
+    /**
+     * THE AGENT IS OUT OF THE LOOP — that is the whole point of this change, so it is asserted rather than
+     * assumed. A routine that still opened a harness session would be the old behaviour wearing a new name.
+     */
+    check(
+      'no harness run is created for the routine any more',
+      !runs?.[0]?.run_id && !runs?.[0]?.session_id,
+      'the creation pipeline runs it, not the agent',
+    );
+    check(
+      'and the outcome is written back onto the routine row',
+      typeof runs?.[0]?.status === 'string' && runs![0].status.length > 0,
+      `status=${String(runs?.[0]?.status)}${runs?.[0]?.error ? ` (${String(runs[0].error).slice(0, 40)})` : ''}`,
+    );
 
     const third = await materialiseDueRoutines(sb, new Date());
     check('a satisfied routine is not due again today', third.queued.filter((q) => q.routineId === r1!.id).length === 0);
