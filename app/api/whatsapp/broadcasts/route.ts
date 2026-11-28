@@ -504,6 +504,18 @@ export async function POST(req: Request) {
          */
         const { variableMappingsForWrite } = await import('@/lib/whatsapp/template-variables')
         const mappingsForWrite = variableMappingsForWrite(variableMappings)
+
+        /**
+         * THE PICTURE THE OWNER PICKED IS STORED, AND IS THE ONLY ONE THAT GETS SENT.
+         *
+         * `effectiveHeaderMediaUrl` was computed here and then never used: nothing wrote it down, so the
+         * sender had to guess, and its last guess was a hardcoded Nobogent illustration. Measured on
+         * production: an owner chose the AI CEO webinar poster, launched 1,336 messages, and every one
+         * of them carried a robot picture from the fallback. That is unrecoverable once delivered.
+         *
+         * Migration 23 adds the column; a database without it still creates the campaign (the insert is
+         * retried without the field).
+         */
         const baseRow: Record<string, any> = {
             user_id: targetUserId,
             title: effectiveTitle,
@@ -519,11 +531,15 @@ export async function POST(req: Request) {
         let broadcast: any = null
         let { data: bData, error: cErr } = await supabase
             .from('whatsapp_broadcasts')
-            .insert({ ...baseRow, ...(mappingsForWrite ? { variable_mappings: mappingsForWrite } : {}) })
+            .insert({
+                ...baseRow,
+                ...(effectiveHeaderMediaUrl ? { header_media_url: effectiveHeaderMediaUrl } : {}),
+                ...(mappingsForWrite ? { variable_mappings: mappingsForWrite } : {}),
+            })
             .select()
             .single()
 
-        // Older database: no `variable_mappings` (or no `recipient_csv_audience`) yet.
+        // Older database: no `header_media_url` / `variable_mappings` (or no `recipient_csv_audience`).
         if (cErr) {
             ;({ data: bData, error: cErr } = await supabase
                 .from('whatsapp_broadcasts')

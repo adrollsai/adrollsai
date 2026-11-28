@@ -494,7 +494,48 @@ head('7. The template placeholders say what the owner chose');
 
 /* ── 8. the wiring ───────────────────────────────────────────────────────────────────────────── */
 
-head('8. One resolver, used by the preview and the launch');
+head('8. The header picture is the one the owner chose');
+
+{
+  const create = fs.readFileSync('app/api/whatsapp/broadcasts/route.ts', 'utf8');
+  const workerSource = fs.readFileSync('app/api/whatsapp/broadcasts/worker/route.ts', 'utf8');
+  const pageSource = fs.readFileSync('components/WhatsAppSettings.tsx', 'utf8');
+  const migration = fs.readFileSync('sql/migrations/23_broadcast_header_media.sql', 'utf8');
+
+  /**
+   * THE INCIDENT THIS PINS.
+   *
+   * An owner chose the AI CEO webinar poster in the composer, launched 1,336 messages, and every one of
+   * them went out with a hardcoded robot illustration. The chosen URL was read into
+   * `effectiveHeaderMediaUrl` and then never written anywhere, so the sender guessed — and its last
+   * guess was a Nobogent artwork URL. A wrong picture cannot be unsent.
+   */
+  check('the migration exists and adds the column', /ADD COLUMN IF NOT EXISTS header_media_url TEXT/.test(migration));
+  check('the campaign stores the chosen media', /header_media_url: effectiveHeaderMediaUrl/.test(create));
+  check('and still creates the campaign on a database without the column', /insert\(baseRow\)/.test(create));
+  check('the sender prefers the stored choice', /const chosen = String\(\(broadcast as any\)\.header_media_url/.test(workerSource));
+  check(
+    'it no longer guesses from another account\'s message history',
+    !/ilike\('message_text', `%\$\{templateName\}%`\)/.test(workerSource),
+    'that lookup had no user filter',
+  );
+  check(
+    'and there is no hardcoded picture left to fall back to',
+    !/webinar_thursday_official\.png/.test(workerSource) && !/stitched_1785757278763\.mp4/.test(workerSource),
+  );
+  check(
+    'a media template with no chosen media is refused instead of invented',
+    /headerProblem/.test(workerSource) && /pick the picture in the campaign composer/.test(workerSource),
+  );
+  check(
+    'the claimed rows are put back when that happens, so nobody is stranded',
+    /\.eq\('status', 'processing'\)[\s\S]{0,160}status: 'pending'/.test(workerSource) ||
+      /status: 'pending', updated_at[\s\S]{0,160}\.eq\('status', 'processing'\)/.test(workerSource),
+  );
+  check('the send reports which picture it used and where it came from', /headerMedia: headerFormat \? \{ url: resolvedHeaderUrl, source: headerSource \}/.test(workerSource));
+  check('the campaign screen shows the picture that was used', /Header picture used/.test(pageSource));
+  check('and warns when a media template has none recorded', /needs one\. Launch it again with a picture/.test(pageSource));
+}
 
 {
   const preview = fs.readFileSync('app/api/whatsapp/broadcasts/preview/route.ts', 'utf8');

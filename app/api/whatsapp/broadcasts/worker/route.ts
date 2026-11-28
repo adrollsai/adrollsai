@@ -212,22 +212,30 @@ export async function POST(req: Request) {
         }
 
         // Resolve header media URL if template requires a media header
+        /**
+         * THE HEADER MEDIA — THE OWNER'S CHOICE, OR NOTHING.
+         *
+         * A template with an IMAGE / VIDEO / DOCUMENT header requires that media on every send. This used
+         * to be guessed, in three steps: the most recent matching `whatsapp_messages.media_url` **with no
+         * user filter** (another tenant's picture), then a saved flow's header, then a HARDCODED Nobogent
+         * artwork URL. The owner's own selection was never stored, so it could not win.
+         *
+         * Measured on production: an owner picked the AI CEO webinar poster, launched 1,336 messages and
+         * every one went out with a robot illustration. A wrong picture cannot be unsent, so:
+         *   1. the campaign's stored `header_media_url` is used, always, when it is set;
+         *   2. a saved flow's header for the same account and template is the only fallback (same
+         *      tenant, chosen by the owner for this template);
+         *   3. if neither exists, the send is REFUSED with a readable reason instead of inventing a
+         *      picture. Nothing is delivered rather than the wrong thing being delivered.
+         */
         let resolvedHeaderUrl: string | null = null
+        let headerSource = 'none'
+        let headerProblem: string | null = null
         if (headerFormat) {
-            try {
-                // Check recent message for this broadcast
-                const { data: prevMsg } = await supabaseAdmin
-                    .from('whatsapp_messages')
-                    .select('media_url')
-                    .ilike('message_text', `%${templateName}%`)
-                    .not('media_url', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(1)
-                    .maybeSingle()
-
-                if (prevMsg?.media_url) resolvedHeaderUrl = prevMsg.media_url
-            } catch (mErr) {
-                // ignore
+            const chosen = String((broadcast as any).header_media_url ?? '').trim()
+            if (chosen) {
+                resolvedHeaderUrl = chosen
+                headerSource = 'chosen by the owner for this campaign'
             }
 
             if (!resolvedHeaderUrl) {
@@ -238,21 +246,45 @@ export async function POST(req: Request) {
                         .eq('user_id', broadcast.user_id)
                         .eq('template_name', templateName)
                         .maybeSingle()
-                    if (flow?.header_media_url) resolvedHeaderUrl = flow.header_media_url
-                } catch (flowErr) {
-                    // ignore
-                }
-
-                if (!resolvedHeaderUrl) {
-                    if (headerFormat === 'IMAGE') {
-                        resolvedHeaderUrl = templateName === 'webinar_thursday'
-                            ? 'https://pub-c9b2fd77f9484acab7c67cf5c62e7d37.r2.dev/templates/bc63c065-9bcc-4793-bedc-f0960406425b/webinar_thursday_official.png'
-                            : (profile.avatar_url || 'https://pub-c9b2fd77f9484acab7c67cf5c62e7d37.r2.dev/templates/bc63c065-9bcc-4793-bedc-f0960406425b/webinar_thursday_official.png')
-                    } else if (headerFormat === 'VIDEO') {
-                        resolvedHeaderUrl = 'https://pub-c9b2fd77f9484acab7c67cf5c62e7d37.r2.dev/generated/42d2e0c5-4fe6-4738-8a9f-63f09be01f12/stitched_1785757278763.mp4'
+                    if (flow?.header_media_url) {
+                        resolvedHeaderUrl = String(flow.header_media_url)
+                        headerSource = 'the saved flow for this template'
                     }
+                } catch {
+                    /* no saved flow is a legitimate state */
                 }
             }
+
+            if (!resolvedHeaderUrl) {
+                headerProblem =
+                    `this template needs ${headerFormat.toLowerCase()} media and none was chosen for this campaign. ` +
+                    'Nothing was sent: pick the picture in the campaign composer and launch again.'
+            }
+        }
+
+        /**
+         * A template that requires media and has none is refused here — after the claim, before a single
+         * send. The claimed rows go back to pending so no recipient is stranded in `processing`, and the
+         * campaign is paused with the reason on it. Nothing is delivered rather than the wrong thing.
+         */
+        if (headerProblem) {
+            await supabaseAdmin
+                .from('whatsapp_broadcast_recipients')
+                .update({ status: 'pending', updated_at: new Date().toISOString() })
+                .eq('broadcast_id', broadcastId)
+                .eq('status', 'processing')
+            await supabaseAdmin
+                .from('whatsapp_broadcasts')
+                .update({ status: 'paused', pause_reason: headerProblem })
+                .eq('id', broadcastId)
+            return NextResponse.json({
+                success: false,
+                broadcastId,
+                paused: true,
+                pauseReason: headerProblem,
+                processed: 0,
+                message: `Campaign paused. ${headerProblem}`,
+            })
         }
 
         let sentCount = 0
@@ -613,6 +645,8 @@ export async function POST(req: Request) {
             retried: retriedCount,
             remainingPending: stillToDo,
             nextSliceRequested: nextSliceQueued,
+            /** Which header media went out, and where it came from — so a wrong picture is visible. */
+            headerMedia: headerFormat ? { url: resolvedHeaderUrl, source: headerSource } : null,
             totals: counts,
         })
 

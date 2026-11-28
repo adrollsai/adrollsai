@@ -2102,6 +2102,29 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                 <p className="text-xs text-slate-500 font-semibold mt-0.5">
                   Template: <span className="font-mono text-slate-700">{selectedStatsBroadcast.template_name}</span> • Audience: {selectedStatsBroadcast.recipient_stage}
                 </p>
+                {/**
+                 * WHICH PICTURE WENT OUT.
+                 *
+                 * The header media is required by the template and is now stored on the campaign, but the
+                 * owner had no way to see what was actually attached — a campaign went out with the wrong
+                 * illustration and nothing on this screen said so.
+                 */}
+                {(selectedStatsBroadcast as any).header_media_url ? (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <img
+                      src={(selectedStatsBroadcast as any).header_media_url}
+                      alt="Header media used for this campaign"
+                      className="h-10 w-10 rounded-lg object-cover border border-slate-200"
+                    />
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      Header picture used
+                    </span>
+                  </div>
+                ) : getTemplateHeaderType(selectedStatsBroadcast.template_name) ? (
+                  <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">
+                    No header picture was recorded for this campaign — this template needs one. Launch it again with a picture.
+                  </p>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-2">
