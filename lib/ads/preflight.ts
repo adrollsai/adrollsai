@@ -125,3 +125,42 @@ export function describePreflightFailure(result: PreflightResult, what: string):
   const code = err.subcode ? ` (code ${err.code ?? '?'}/${err.subcode})` : err.code ? ` (code ${err.code})` : '';
   return `Meta would not accept this ${what}: ${bits}${code}`;
 }
+
+/**
+ * Read a lead form's HIGHER-INTENT flag back from Meta.
+ *
+ * WHY A READ-BACK AND NOT JUST A CORRECT PARAMETER NAME
+ * The launcher sent `is_continued_flow` for its intent switch, believing it enforced the
+ * review step. It does not. Meta accepted the request silently, so for as long as this
+ * existed every form we created — including the ones named "High Intent" — was a VOLUME
+ * form, and nothing in the product could tell. A parameter we write and never read is
+ * indistinguishable from a parameter we never write.
+ *
+ * So the flag is verified before anything is published:
+ *   - field present and equal   -> ok, and the launch continues
+ *   - field present and WRONG   -> not ok; the launch stops and says so, rather than
+ *                                  shipping a form that is not what was asked for
+ *   - field absent / unreachable -> ok, `checked: false`; a Meta that stops returning the
+ *                                  field must not block every launch, but we stop claiming
+ *                                  the intent was confirmed
+ */
+export async function verifyLeadFormIntent(
+  formId: string,
+  accessToken: string,
+  expected: boolean,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ ok: boolean; actual: boolean | null; checked: boolean }> {
+  try {
+    const url =
+      `${META_GRAPH_URL}/${encodeURIComponent(formId)}` +
+      `?fields=is_optimized_for_quality&access_token=${encodeURIComponent(accessToken)}`;
+    const res = await fetchImpl(url);
+    const json: any = await res.json();
+    if (json?.error) return { ok: true, actual: null, checked: false };
+    const actual = json?.is_optimized_for_quality;
+    if (typeof actual !== 'boolean') return { ok: true, actual: null, checked: false };
+    return { ok: actual === expected, actual, checked: true };
+  } catch {
+    return { ok: true, actual: null, checked: false };
+  }
+}

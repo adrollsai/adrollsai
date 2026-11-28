@@ -23,6 +23,7 @@ import {
     describePreflightFailure,
     validateAdSet,
     validateCampaign,
+    verifyLeadFormIntent,
 } from '@/lib/ads/preflight';
 import { checkCreative, inspectRemoteImage } from '@/lib/ads/creative-checks';
 import { META_GRAPH_URL } from '@/lib/ads/graph-version';
@@ -750,12 +751,29 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
                 const defaultFormName = `Form - ${businessName} - (${describeLeadFormFields(formConfig?.standardFields ?? formConfig?.standardQuestions)}${questionLabels ? `, ${questionLabels}` : ''}) - ${Date.now().toString().slice(-6)}`;
                 const formName = formConfig?.name || defaultFormName;
 
-                // Meta official documentation: is_continued_flow = true enforces HIGHER INTENT review step
-                const isHighIntent = formConfig ? formConfig.formType !== 'MORE_VOLUME' : true;
+                /**
+                 * HIGHER INTENT IS A FORM PROPERTY, NOT AN AD-SET GOAL.
+                 *
+                 * This used to send `is_continued_flow`, on the belief — written down on the
+                 * line below until now — that it "enforces the HIGHER INTENT review step". It
+                 * does not. Read back from Meta, every form this launcher created, including
+                 * the ones it named "High Intent", reported `is_optimized_for_quality: false`:
+                 * a volume form wearing an intent label. The customer picked the review step in
+                 * the UI and never got it; the setting they DID get, `optimization_goal:
+                 * QUALITY_LEAD` on the ad set, was refused outright by some ad accounts (1815169
+                 * "Invalid performance goal") and killed the launch.
+                 *
+                 * `is_optimized_for_quality` is the field Ads Manager's "Higher intent" radio
+                 * writes. Proven writable in both directions against a real Page before this
+                 * shipped, and verified again by read-back immediately after every creation.
+                 */
+                const isHighIntent = formConfig
+                    ? formConfig.formType !== 'MORE_VOLUME'
+                    : plan.requiresHigherIntentForm;
 
                 const leadFormPayload: any = {
                     name: formName,
-                    is_continued_flow: isHighIntent,
+                    is_optimized_for_quality: isHighIntent,
                     follow_up_action_url: finalFollowUpUrl,
                     question_page_custom_headline: formConfig?.headline || `Get Pricing & Details`,
                     question_page_custom_text: formConfig?.greetingText || "Confirm details to view pricing.",
@@ -792,7 +810,7 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
                     logToFile("Lead Form creation initial attempt returned error, trying standard payload:", formCreateData.error);
                     const simplifiedPayload = {
                         name: formName,
-                        is_continued_flow: isHighIntent,
+                        is_optimized_for_quality: isHighIntent,
                         follow_up_action_url: finalFollowUpUrl,
                         question_page_custom_headline: formConfig?.headline || `Get Pricing & Details`,
                         question_page_custom_text: formConfig?.greetingText || "Confirm details to view pricing.",
@@ -810,7 +828,28 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
 
                 if (formCreateRes.ok && formCreateData.id) {
                     leadFormId = formCreateData.id;
-                    logToFile(`Lead Form Created: ${leadFormId} (High Intent: ${isHighIntent})`);
+
+                    /**
+                     * READ IT BACK BEFORE ANYTHING IS PUBLISHED.
+                     *
+                     * The form is the only thing that carries "higher intent". A form created
+                     * with the wrong intent produces a launch that looks successful and quietly
+                     * delivers lower-quality leads than the customer chose — the most expensive
+                     * kind of bug, because it is invisible in every report we produce.
+                     */
+                    const intentCheck = await verifyLeadFormIntent(leadFormId, tokenForLeadForm, isHighIntent);
+                    if (!intentCheck.ok) {
+                        throw new Error(
+                            `The lead form was created but Meta reports it as ` +
+                                `${intentCheck.actual ? 'HIGHER INTENT' : 'MORE VOLUME'}, and this campaign asked for ` +
+                                `${isHighIntent ? 'higher intent' : 'more volume'}. Nothing was published — ` +
+                                `form ${leadFormId} can be inspected and reused.`,
+                        );
+                    }
+                    logToFile(
+                        `Lead Form Created: ${leadFormId} ` +
+                            `(is_optimized_for_quality: ${intentCheck.checked ? intentCheck.actual : 'NOT RETURNED BY META — intent unverified'})`,
+                    );
                 } else {
                     logToFile("Lead Form Creation Failed:", formCreateData);
                     // Name the field Meta blamed, not just its headline. "label must be specified

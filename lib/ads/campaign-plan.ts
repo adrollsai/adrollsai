@@ -262,8 +262,28 @@ export interface CampaignPlan {
   objective: 'OUTCOME_LEADS' | 'OUTCOME_ENGAGEMENT';
   /** Meta ad-set destination. */
   destinationType: 'ON_AD' | 'WEBSITE' | 'WHATSAPP';
-  /** Meta ad-set optimisation goal. */
-  optimizationGoal: 'LEAD_GENERATION' | 'QUALITY_LEAD' | 'OFFSITE_CONVERSIONS' | 'REPLIES';
+  /**
+   * Meta ad-set optimisation goal.
+   *
+   * `QUALITY_LEAD` is deliberately ABSENT, and must not come back.
+   *
+   * "Higher intent" is a LEAD FORM property (`is_optimized_for_quality`): it adds a review
+   * step where the person confirms their details. It has nothing to do with how the ad set
+   * optimises. We were expressing it as `optimization_goal: QUALITY_LEAD` on the ad set —
+   * a goal Meta gates by ad-account eligibility — so a cosmetic preference became a launch
+   * that failed outright with 1815169 "Invalid performance goal" (measured twice on a live
+   * account, while the same account's own ad sets ran fine on LEAD_GENERATION).
+   *
+   * The intent now travels in `requiresHigherIntentForm`, which the form genuinely honours.
+   */
+  optimizationGoal: 'LEAD_GENERATION' | 'OFFSITE_CONVERSIONS' | 'REPLIES';
+  /**
+   * True when the lead form must be created with the higher-intent review step.
+   *
+   * This is what "quality leads" actually means on an instant form. Set from the goal, and
+   * sent as `is_optimized_for_quality` when the form is created.
+   */
+  requiresHigherIntentForm: boolean;
   /** Only set for a conversions campaign. */
   conversionEvent: string | null;
   /** True when the pipeline must create an instant lead form. */
@@ -293,6 +313,7 @@ export function resolveCampaignPlan(input: CampaignPlanInput): CampaignPlan {
       objective: 'OUTCOME_ENGAGEMENT',
       destinationType: 'WHATSAPP',
       optimizationGoal: 'REPLIES',
+      requiresHigherIntentForm: false,
       conversionEvent: null,
       requiresLeadForm: false,
       requiresPixel: false,
@@ -306,6 +327,7 @@ export function resolveCampaignPlan(input: CampaignPlanInput): CampaignPlan {
       objective: 'OUTCOME_LEADS',
       destinationType: 'WEBSITE',
       optimizationGoal: 'OFFSITE_CONVERSIONS',
+      requiresHigherIntentForm: false,
       conversionEvent: normaliseConversionEvent(input.conversionEvent),
       requiresLeadForm: false,
       requiresPixel: true,
@@ -317,10 +339,14 @@ export function resolveCampaignPlan(input: CampaignPlanInput): CampaignPlan {
   // between "as many leads as possible" and "fewer leads that actually qualify".
   const wantsQuality = requested === 'quality_leads' || input.optimizeForConversions === true;
   return {
+    // Instant form: the two options here are the whole difference between "as many leads as
+    // possible" and "fewer leads that actually qualify" — but that difference is made by the
+    // FORM (a review step), never by the ad set's optimisation goal. Both use LEAD_GENERATION.
     goal: wantsQuality ? 'quality_leads' : 'leads',
     objective: 'OUTCOME_LEADS',
     destinationType: 'ON_AD',
-    optimizationGoal: wantsQuality ? 'QUALITY_LEAD' : 'LEAD_GENERATION',
+    optimizationGoal: 'LEAD_GENERATION',
+    requiresHigherIntentForm: wantsQuality,
     conversionEvent: null,
     requiresLeadForm: true,
     requiresPixel: false,

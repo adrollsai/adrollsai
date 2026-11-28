@@ -121,12 +121,64 @@ check('Leads optimises for lead volume', leads.optimizationGoal === 'LEAD_GENERA
 check('Leads requires a lead form', leads.requiresLeadForm === true);
 
 const quality = resolveCampaignPlan({ campaignType: 'instant_form', campaignGoal: 'quality_leads' });
-check('High-intent leads optimises for quality', quality.optimizationGoal === 'QUALITY_LEAD');
+/**
+ * THIS ASSERTION USED TO DEMAND `optimizationGoal === 'QUALITY_LEAD'` AND PASSED.
+ *
+ * It proved the mapping was internally consistent, which it was — and the product was
+ * broken anyway: QUALITY_LEAD is gated by ad-account eligibility, so the launch died with
+ * 1815169 on accounts Meta does not offer it to, and the "higher intent" the customer asked
+ * for was never applied to the FORM either (the code sent `is_continued_flow`, which does
+ * not do it). A gate that asserts a string mapping cannot see either failure.
+ *
+ * Higher intent is a form property. The plan now says so, and both goals optimise the same
+ * way at the ad-set level — which is also what removes the 1815169 class entirely.
+ */
+check(
+  'High-intent leads does NOT ask Meta for QUALITY_LEAD',
+  String(quality.optimizationGoal) !== 'QUALITY_LEAD',
+  `optimising for ${quality.optimizationGoal} instead`,
+);
+check('it optimises like every other instant form', quality.optimizationGoal === 'LEAD_GENERATION');
+check('and asks for the HIGHER-INTENT FORM, which is where intent actually lives', quality.requiresHigherIntentForm === true);
+check('plain leads does not ask for a higher-intent form', leads.requiresHigherIntentForm === false);
 check('it stays on the instant form', quality.destinationType === 'ON_AD' && quality.requiresLeadForm === true);
 check(
   'the legacy optimizeForConversions flag still means "quality"',
   resolveCampaignPlan({ campaignType: 'instant_form', optimizeForConversions: true }).goal === 'quality_leads',
 );
+check(
+  'the legacy flag also asks for the higher-intent form',
+  resolveCampaignPlan({ campaignType: 'instant_form', optimizeForConversions: true }).requiresHigherIntentForm === true,
+);
+check('a WhatsApp campaign is not a higher-intent form', resolveCampaignPlan({ campaignType: 'whatsapp_chat' }).requiresHigherIntentForm === false);
+check('a conversions campaign is not a higher-intent form', resolveCampaignPlan({ campaignType: 'website_conversion' }).requiresHigherIntentForm === false);
+
+/**
+ * THE FIELD NAME ITSELF. The whole defect was one wrong parameter, accepted silently by
+ * Meta, so the gate reads the code that sends it.
+ */
+{
+  const processor = fs.readFileSync('utils/campaign-processor.ts', 'utf8');
+  check(
+    'the form is created with is_optimized_for_quality',
+    /is_optimized_for_quality:\s*isHighIntent/.test(processor),
+    'the field Ads Manager\'s "Higher intent" radio writes',
+  );
+  check(
+    'and no longer relies on is_continued_flow for intent',
+    !/is_continued_flow:\s*isHighIntent/.test(processor),
+    'it never set the review step',
+  );
+  check(
+    'the created form is read back before the ad is published',
+    /verifyLeadFormIntent\(/.test(processor) && processor.indexOf('verifyLeadFormIntent(') < processor.indexOf('--- Step 8'),
+    'a flag we write and never read is how this shipped silently',
+  );
+  check(
+    'the intent comes from the plan when the caller sent no form config',
+    /plan\.requiresHigherIntentForm/.test(processor),
+  );
+}
 
 const conv = resolveCampaignPlan({ campaignType: 'website_conversion', campaignGoal: 'conversions', conversionEvent: 'PURCHASE' });
 check('Conversions → a website destination', conv.destinationType === 'WEBSITE');
