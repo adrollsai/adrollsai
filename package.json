@@ -93,6 +93,7 @@
     "verify:ai-voice-gate": "esbuild scripts/verify-ai-voice-gate.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-aivg.cjs --log-level=warning && node .tmp-verify-aivg.cjs",
     "verify:agent-discipline": "esbuild scripts/verify-agent-discipline.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vad.cjs --log-level=warning && node .tmp-verify-vad.cjs",
     "verify:surface-parity": "esbuild scripts/verify-surface-parity.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vsp.cjs --log-level=warning && node .tmp-verify-vsp.cjs",
+    "verify:composer-shell": "esbuild scripts/verify-composer-shell.mjs --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-shell.mjs --log-level=warning && node .tmp-verify-shell.mjs",
     "verify:whatsapp-campaigns": "esbuild scripts/verify-whatsapp-campaigns.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-wac.mjs --log-level=warning && node .tmp-verify-wac.mjs",
     "repair:broadcast-counters": "esbuild scripts/repair-broadcast-counters.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-repair-bc.mjs --log-level=warning && node .tmp-repair-bc.mjs",
     "verify:broadcast-audiences": "esbuild scripts/verify-broadcast-audiences.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vba.cjs --log-level=warning && node .tmp-verify-vba.cjs",
