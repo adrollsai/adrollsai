@@ -335,8 +335,24 @@ export async function POST(req: Request) {
         if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
         const body = await req.json()
-        const { title, templateName, headerMediaUrl, mediaUrl, recipientStage, recipientPropertyId, recipientCsvAudience, scheduledAt, impersonateId, variableMappings, audienceFilter, flowId, flowTitle, limit, maxRecipients } = body
-        const targetUserId = impersonateId || user.id
+        const { title, templateName, headerMediaUrl, mediaUrl, recipientStage, recipientPropertyId, recipientCsvAudience, scheduledAt, impersonateId, variableMappings, audienceFilter, audience: audienceBody, flowId, flowTitle, limit, maxRecipients } = body
+
+        /**
+         * IMPERSONATION IS A PERMISSION, NOT A PARAMETER.
+         *
+         * This was `const targetUserId = impersonateId || user.id` — a raw body field straight into
+         * every `eq('user_id', …)` below, so any signed-in user could build a campaign out of another
+         * account's leads (and read them back through the recipients). The READ path was fixed with
+         * this same check; the WRITE path was not.
+         */
+        let targetUserId = user.id
+        if (impersonateId && impersonateId !== 'null' && impersonateId !== 'undefined' && impersonateId !== user.id) {
+            const { canActForUser } = await import('@/utils/route-auth')
+            if (!(await canActForUser(user.id, String(impersonateId)))) {
+                return NextResponse.json({ error: 'Forbidden: you cannot act for this account.' }, { status: 403 })
+            }
+            targetUserId = String(impersonateId)
+        }
         const effectiveHeaderMediaUrl = headerMediaUrl || mediaUrl || null
 
         if (!title || !templateName) {
@@ -346,6 +362,24 @@ export async function POST(req: Request) {
         const effectiveTitle = flowId
             ? `[Flow: ${flowTitle || 'Campaign'}] ${title} [flow:${flowId}]`
             : title
+
+        /**
+         * WHAT THIS CAMPAIGN TARGETED, in words, from the moment it is created.
+         *
+         * `recipient_stage` used to hold one pipeline stage, because that was the only filter the old
+         * form could express — so every campaign created from the checkboxes said "Audience: Stage
+         * (All)", which told the owner nothing. The description of the actual audience ("2 campaigns +
+         * 1 list", "everyone you can reach") is now written there: nothing else reads the column, and
+         * the list and the stats header can show what was really chosen.
+         */
+        const { readAudience, describeAudience, resolveBroadcastAudience } = await import('@/lib/whatsapp/audience')
+        const audience = readAudience(
+            audienceBody ?? audienceFilter ?? {
+                legacy: { recipientStage, recipientPropertyId, recipientCsvAudience },
+            },
+        )
+        const audienceDescription = describeAudience(audience)
+        const audienceLabel = audienceBody ? audienceDescription : recipientStage || 'All'
 
         // Fetch credentials
         const { data: profile } = await supabase
@@ -398,7 +432,7 @@ export async function POST(req: Request) {
                 user_id: targetUserId,
                 title: effectiveTitle,
                 template_name: templateName,
-                recipient_stage: recipientStage || 'All',
+                recipient_stage: audienceLabel,
                 recipient_property_id: recipientPropertyId || null,
                 recipient_csv_audience: recipientCsvAudience || null,
                 scheduled_at: scheduledAt || null,
@@ -415,7 +449,7 @@ export async function POST(req: Request) {
                     user_id: targetUserId,
                     title: effectiveTitle,
                     template_name: templateName,
-                    recipient_stage: recipientStage || 'All',
+                    recipient_stage: audienceLabel,
                     recipient_property_id: recipientPropertyId || null,
                     scheduled_at: scheduledAt || null,
                     status: scheduledAt ? 'pending' : 'processing',
@@ -460,109 +494,26 @@ export async function POST(req: Request) {
             }
         }
 
-        // Fetch and filter matching leads with zero discrepancies (paginating through all user leads)
-        const { count: totalLeadsCount } = await supabaseAdmin
-            .from('leads')
-            .select('*', { count: 'exact', head: true })
-            .eq('user_id', targetUserId)
+        /**
+         * THE AUDIENCE COMES FROM THE SAME RESOLVER THE PREVIEW USES.
+         *
+         * This block used to hold the third copy of the audience rules: its own pagination, its own
+         * AND/OR, its own idea of a valid phone (it required `lead.phone`, while the preview accepted
+         * `custom_fields.whatsapp_number`), and no deduplication at all — so a person the CRM holds
+         * under four rows was queued four times and received the campaign four times.
+         *
+         * `resolveBroadcastAudience` reads every lead, applies the picked rules, collapses duplicates
+         * by phone, drops opted-out and unreachable people, and returns one entry per human. The
+         * number the owner saw under the Launch button is exactly `people.length`.
+         */
+        const resolution = await resolveBroadcastAudience(supabaseAdmin, targetUserId, audience, { sampleSize: 5 })
+        console.log(
+            `[BROADCAST API] audience "${audienceDescription}": ${resolution.matched} people ` +
+                `(${resolution.duplicates} duplicates collapsed, ${resolution.skippedNoPhone} without a number, ` +
+                `${resolution.skippedOptedOut} opted out, ${resolution.skippedWhatsappOff} WhatsApp off)`,
+        )
 
-        const totalUserLeads = totalLeadsCount || 0
-        const pageSize = 1000
-        const numPages = Math.min(Math.ceil(totalUserLeads / pageSize), 30) // up to 30,000 leads
-        const fetchPromises = []
-
-        for (let p = 0; p < numPages; p++) {
-            fetchPromises.push(
-                supabaseAdmin
-                    .from('leads')
-                    .select('id, name, phone, source, ad_name, csv_audience, pipeline_stage, property_id, custom_fields, created_at, whatsapp_enabled')
-                    .eq('user_id', targetUserId)
-                    .range(p * pageSize, (p + 1) * pageSize - 1)
-            )
-        }
-
-        const fetchResults = await Promise.all(fetchPromises)
-        let allUserLeads: any[] = []
-        for (const r of fetchResults) {
-            if (r.data) allUserLeads = allUserLeads.concat(r.data)
-        }
-
-        // Filter leads based on broadcast criteria
-        const leads = allUserLeads.filter(lead => {
-            if (lead.whatsapp_enabled === false) return false;
-
-            if (audienceFilter) {
-                // Pre-built Audience Group target
-                if (audienceFilter.targetType === 'audience_group') {
-                    const groupName = audienceFilter.audienceGroupName || ''
-                    if (!groupName) return false
-                    const csvList = (lead.csv_audience || '').split(',').map((s: string) => s.trim())
-                    let cf = lead.custom_fields
-                    if (typeof cf === 'string') {
-                        try { cf = JSON.parse(cf) } catch (e) { cf = {} }
-                    }
-                    const groups = Array.isArray(cf?.audience_groups) ? cf.audience_groups : (cf?.audience_groups ? [cf.audience_groups] : [])
-                    return csvList.includes(groupName) || groups.includes(groupName)
-                }
-
-                // Custom multi-filter target
-                if (audienceFilter.targetType === 'custom') {
-                    const { csvAudiences, sources, metaCampaigns, pipelineStages, propertyIds } = audienceFilter
-
-                    if (csvAudiences && Array.isArray(csvAudiences) && csvAudiences.length > 0) {
-                        const csvList = (lead.csv_audience || '').split(',').map((s: string) => s.trim())
-                        const matchesCsv = csvAudiences.some((aud: string) => csvList.includes(aud))
-                        if (!matchesCsv) return false
-                    }
-
-                    if (sources && Array.isArray(sources) && sources.length > 0) {
-                        if (!lead.source || !sources.includes(lead.source)) return false
-                    }
-
-                    if (pipelineStages && Array.isArray(pipelineStages) && pipelineStages.length > 0) {
-                        if (!lead.pipeline_stage || !pipelineStages.includes(lead.pipeline_stage)) return false
-                    }
-
-                    if (propertyIds && Array.isArray(propertyIds) && propertyIds.length > 0) {
-                        if (!lead.property_id || !propertyIds.includes(lead.property_id)) return false
-                    }
-
-                    if (metaCampaigns && Array.isArray(metaCampaigns) && metaCampaigns.length > 0) {
-                        let camp = lead.ad_name ? lead.ad_name.trim() : null
-                        if (!camp && lead.custom_fields) {
-                            let cf = lead.custom_fields
-                            if (typeof cf === 'string') {
-                                try { cf = JSON.parse(cf) } catch (e) { cf = null }
-                            }
-                            camp = cf?.lead_source_details?.trim() || cf?.meta_ad_origin?.campaign_name?.trim() || null
-                        }
-                        if (!camp || !metaCampaigns.includes(camp)) return false
-                    }
-
-                    return true
-                }
-            }
-
-            // Fallback to basic legacy filters
-            if (recipientStage && recipientStage !== 'All') {
-                if (lead.pipeline_stage !== recipientStage) return false
-            }
-
-            if (recipientPropertyId) {
-                if (lead.property_id !== recipientPropertyId) return false
-            }
-
-            if (recipientCsvAudience) {
-                const csvList = (lead.csv_audience || '').split(',').map((s: string) => s.trim())
-                if (!csvList.includes(recipientCsvAudience)) return false
-            }
-
-            return true
-        })
-
-
-
-        let selectedLeads = leads
+        let selectedLeads = resolution.people
         const maxLimit = limit || maxRecipients
         if (maxLimit) {
             const parsedLimit = parseInt(maxLimit)
@@ -575,39 +526,27 @@ export async function POST(req: Request) {
             // No matching leads, mark sent/empty
             await supabase
                 .from('whatsapp_broadcasts')
-                .update({ status: 'sent', sent_at: new Date().toISOString() })
+                .update({ status: 'sent', sent_at: new Date().toISOString(), pause_reason: resolution.summary })
                 .eq('id', broadcast.id)
 
             return NextResponse.json({ 
                 success: true, 
                 broadcast, 
                 recipientsCount: 0,
-                message: 'Broadcast created but no matching leads found.'
+                audienceDescription,
+                message: `Broadcast created but nobody matched: ${resolution.summary}`
             })
         }
 
-        // Insert pending recipient records
-        const recipientPayloads = selectedLeads.map(l => ({
+        // One row per PERSON. `phone_number` is the number as the CRM holds it, so the screen can show
+        // what the owner recognises; the worker normalises it again before it dials Meta.
+        const recipientPayloads = selectedLeads.map(person => ({
             broadcast_id: broadcast.id,
-            lead_id: l.id,
+            lead_id: person.leadId,
             user_id: targetUserId,
-            phone_number: l.phone || l.custom_fields?.whatsapp_number || l.custom_fields?.phone_number || '',
+            phone_number: person.rawPhone || person.phone,
             status: 'pending'
-        })).filter(r => !!r.phone_number)
-
-        if (recipientPayloads.length === 0) {
-            await supabase
-                .from('whatsapp_broadcasts')
-                .update({ status: 'sent', sent_at: new Date().toISOString() })
-                .eq('id', broadcast.id)
-
-            return NextResponse.json({ 
-                success: true, 
-                broadcast, 
-                recipientsCount: 0,
-                message: 'Broadcast created but leads lacked valid phone numbers.'
-            })
-        }
+        }))
 
         const { error: insErr } = await supabaseAdmin
             .from('whatsapp_broadcast_recipients')

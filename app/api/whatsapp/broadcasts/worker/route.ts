@@ -11,6 +11,7 @@ import {
     pauseBroadcast,
     refreshBroadcastStats,
 } from '@/lib/whatsapp/broadcast-progress'
+import { normaliseWhatsAppPhone } from '@/lib/whatsapp/audience'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300 // Max 5 minutes for serverless processing
@@ -263,9 +264,31 @@ export async function POST(req: Request) {
                 if (!r) break
                 const lead = leadsMap.get(r.lead_id)
 
-                let cleanPhone = (r.phone_number || lead?.phone || '').replace(/\D/g, '')
-                if (!cleanPhone) continue
-                if (cleanPhone.length === 10) cleanPhone = '91' + cleanPhone
+                /**
+                 * THE NUMBER, NORMALISED THE SAME WAY THE COMPOSER NORMALISED IT.
+                 *
+                 * This used to strip non-digits and prefix "91" to anything ten digits long. A number
+                 * that already carried its country code twice — "+91 919419893786", which a real
+                 * import produced — went to Meta as fourteen digits and came back 131026 "message
+                 * undeliverable", recorded as a failure the owner could not explain. `normalise…`
+                 * refuses anything it cannot make sense of, and those rows are marked failed with a
+                 * readable reason instead of being dialled.
+                 */
+                const cleanPhone = normaliseWhatsAppPhone(r.phone_number || lead?.phone || '')
+                if (!cleanPhone) {
+                    failedCount++
+                    await supabaseAdmin
+                        .from('whatsapp_broadcast_recipients')
+                        .update({
+                            status: 'failed',
+                            error_message: 'This contact has no number WhatsApp can deliver to.',
+                            error_code: 'invalid_number',
+                            attempts: (r.attempts || 0) + 1,
+                            updated_at: new Date().toISOString(),
+                        })
+                        .eq('id', r.id)
+                    continue
+                }
 
                 const property = (properties || []).find((p: any) => p.id === lead?.property_id)
                 const propertyTitle = property ? property.title : 'Premium Listings'

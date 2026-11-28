@@ -31,7 +31,7 @@ const RETRYABLE_CODES = new Set([4, 2, 130429, 131056, 429, 500, 502, 503, 504])
  */
 const FATAL_CODES = new Set([131042, 130497, 131031, 368, 190, 200, 10, 100, 102, 80007]);
 
-export type RecipientStatus = 'pending' | 'processing' | 'sent' | 'failed' | 'blocked';
+export type RecipientStatus = 'pending' | 'processing' | 'sent' | 'failed' | 'blocked' | 'clicked' | 'delivered' | 'read';
 
 export function isRetryableError(code: number | null | undefined, message: string | null | undefined): boolean {
   if (code != null && RETRYABLE_CODES.has(Number(code))) return true;
@@ -106,31 +106,58 @@ async function countByStatus(supabase: SupabaseClient, broadcastId: string, stat
 }
 
 /**
+ * Statuses that mean the message WAS delivered.
+ *
+ * `sent` only counted rows still reading exactly 'sent'. A recipient who taps a button is later
+ * marked `clicked` — so the more the campaign worked, the lower its delivered count fell. Measured on
+ * a real campaign: 3 recipients, all `clicked`, reported as "0 sent, 0 failed, 0 pending" and treated
+ * as a legacy campaign with no records at all. A successful send must never disappear from the
+ * delivered column because the person engaged with it.
+ */
+const DELIVERED_STATUSES: RecipientStatus[] = ['sent', 'delivered', 'read', 'clicked'];
+
+/**
  * Exact counts, in parallel.
  *
  * `count: 'exact', head: true` is the whole point: selecting the rows and counting them in JS caps at
  * the database's max-rows (1,000 here), which is exactly how a 16,317-recipient campaign reported
  * itself as 1,000.
+ *
+ * `total` is a head-count of ALL rows, not the sum of the statuses we happen to know: a status this
+ * build has never heard of (a provider webhook writing `read`, say) must still count as a recipient,
+ * otherwise the percentages are computed against a shrinking denominator.
  */
 export async function exactCounts(supabase: SupabaseClient, broadcastId: string): Promise<BroadcastCounts> {
-  const [sent, failed, pending, processing, blocked] = await Promise.all([
-    countByStatus(supabase, broadcastId, 'sent'),
+  const [delivered, failed, pending, processing, blocked, total] = await Promise.all([
+    (async () => {
+      let sum = 0;
+      for (const status of DELIVERED_STATUSES) sum += await countByStatus(supabase, broadcastId, status);
+      return sum;
+    })(),
     countByStatus(supabase, broadcastId, 'failed'),
     countByStatus(supabase, broadcastId, 'pending'),
     countByStatus(supabase, broadcastId, 'processing'),
     countByStatus(supabase, broadcastId, 'blocked'),
+    (async () => {
+      const { count } = await supabase
+        .from(RECIPIENTS)
+        .select('id', { count: 'exact', head: true })
+        .eq('broadcast_id', broadcastId);
+      return count ?? 0;
+    })(),
   ]);
-  const total = sent + failed + pending + processing + blocked;
+  const sent = delivered;
+  const allRows = Math.max(total, sent + failed + pending + processing + blocked);
   const done = sent + failed + blocked;
   return {
-    total,
+    total: allRows,
     sent,
     failed,
     pending,
     processing,
     blocked,
     done,
-    percentComplete: total ? Math.round((done / total) * 100) : 0,
+    percentComplete: allRows ? Math.round((done / allRows) * 100) : 0,
   };
 }
 
