@@ -54,6 +54,7 @@ import {
 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
 import WhatsAppSettings from '@/components/WhatsAppSettings'
+import FormsManager from '@/components/forms/FormsManager'
 import VoiceAgentSettings from '@/components/VoiceAgentSettings'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -1867,6 +1868,19 @@ export default function ProfilePage() {
         <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-8 ml-1">
           {activeSection === 'whatsapp' ? 'WhatsApp Automation' : activeSection === 'voice' ? 'Voice Agent' : activeSection === 'calendar' ? 'Calendar Settings' : activeSection === 'flagged' ? 'Flagged Questions' : activeSection === 'legal' ? 'Terms & Privacy Compliance' : 'Workspace Settings'}
         </h1>
+
+        {/*
+          FORMS & REGISTRATIONS — the webinar funnel's front door.
+          It sits on the main workspace page because making the form and copying the link is what an
+          owner comes here to do before a session. Every registration is written as a lead tagged with
+          the form, so it appears in the WhatsApp broadcast audience picker and in automations with
+          nothing else to switch on.
+        */}
+        {(!activeSection || activeSection === 'main') ? (
+          <div className="mb-6">
+            <FormsManager accent={formData?.color || '#1d4ed8'} />
+          </div>
+        ) : null}
 
         {activeSection === 'whatsapp' ? (
           <WhatsAppSettings 

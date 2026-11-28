@@ -1286,10 +1286,39 @@ export async function POST(request: Request) {
                                             .eq('whatsapp_phone_number_id', wabaPhoneId);
                                         
                                         if (ownerProfiles && ownerProfiles.length > 0) {
-                                            // Prefer super_admin, then admin, then first one
-                                            const selectedProfile = ownerProfiles.find((p: any) => p.role === 'super_admin') ||
-                                                                    ownerProfiles.find((p: any) => p.role === 'admin') ||
-                                                                    ownerProfiles[0];
+                                            /**
+                                             * ONE WHATSAPP NUMBER, SEVERAL PROFILES — AND THE OLD RULE PICKED
+                                             * THE PLATFORM'S OWN ACCOUNT.
+                                             *
+                                             * This used to prefer `super_admin`, then `admin`, then whoever was
+                                             * first. Measured on production: phone_number_id
+                                             * 1185499271314063 is on THREE profiles — two BlueSquare Infra agents
+                                             * AND the Nobogent super_admin — so a message arriving on a
+                                             * customer's number was attributed to Nobogent and its lead was
+                                             * written into Nobogent's account. Nine more profiles share another
+                                             * id. That is how one lead came to exist in two businesses twenty
+                                             * seconds apart.
+                                             *
+                                             * A super_admin profile is a PLATFORM account, not the business that
+                                             * owns a customer's phone number, so it is now the LAST resort rather
+                                             * than the first. When the match is still ambiguous it says so, with
+                                             * every candidate, instead of picking silently.
+                                             */
+                                            const nonSuperAdmin = ownerProfiles.filter((p: any) => p.role !== 'super_admin');
+                                            const selectedProfile =
+                                                nonSuperAdmin.find((p: any) => p.role === 'admin') ||
+                                                nonSuperAdmin.find((p: any) => !!p.facebook_token) ||
+                                                nonSuperAdmin[0] ||
+                                                ownerProfiles[0];
+
+                                            if (ownerProfiles.length > 1) {
+                                                console.warn(
+                                                    `[Webhook] phone_number_id ${wabaPhoneId} matches ${ownerProfiles.length} profiles ` +
+                                                        `(${ownerProfiles.map((p: any) => `${String(p.id).slice(0, 8)}:${p.role}`).join(', ')}). ` +
+                                                        `Using ${String(selectedProfile.id).slice(0, 8)} (${selectedProfile.role}). ` +
+                                                        `A customer's number should belong to exactly one business — fix the profile data if this is wrong.`,
+                                                );
+                                            }
                                             
                                             ownerUserId = selectedProfile.id;
                                             ownerWaToken = selectedProfile.whatsapp_access_token || selectedProfile.facebook_token || process.env.DEV_WHATSAPP_ACCESS_TOKEN || null;
