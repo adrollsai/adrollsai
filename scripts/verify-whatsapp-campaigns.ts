@@ -417,6 +417,7 @@ head('6b. A failure says why, in words, without being hovered over');
   check('the screen shows a "why they failed" panel', /Why .* message.* failed/.test(panel));
   check('each failed row carries its reason, not just a tooltip', /line-clamp-2/.test(panel));
   check('and the panel can filter the list to just those rows', /setStatsFilterStatus\('failed'\)/.test(panel));
+  check('a stalled campaign says so instead of looking busy', /stalledForMinutes/.test(route) && /has not moved for/.test(panel));
 }
 
 /* ── 7. the template placeholders ─────────────────────────────────────────────────────────────── */

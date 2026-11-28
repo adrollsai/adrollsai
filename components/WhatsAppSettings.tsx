@@ -2179,6 +2179,25 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50/30">
+              {/**
+               * A STALLED CAMPAIGN MUST LOOK STALLED.
+               *
+               * The queue count dropping to a standstill looked exactly like a campaign that was busy.
+               * Measured once: 936 recipients queued, last progress 17 minutes earlier, and the screen
+               * said nothing — the owner's only clue was that the numbers had stopped moving.
+               */}
+              {(statsData as any)?.stalledForMinutes >= 5 && (statsData?.stats?.pending || 0) > 0 && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3">
+                  <p className="text-xs font-black text-amber-900">
+                    Not sending: the queue has not moved for {(statsData as any).stalledForMinutes} minutes
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-semibold text-amber-800">
+                    {statsData?.stats?.pending?.toLocaleString()} recipient(s) are still waiting. Press{' '}
+                    <strong>Resume</strong> to push the queue now — the sender is restarted automatically, and the
+                    reasons for anything already refused are below.
+                  </p>
+                </div>
+              )}
               {loadingStats ? (
                 <div className="py-20 text-center text-xs font-bold text-slate-400 flex flex-col items-center justify-center gap-2">
                   <Loader2 size={28} className="animate-spin text-indigo-600" />

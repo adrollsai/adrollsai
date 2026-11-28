@@ -277,6 +277,20 @@ export async function GET(req: Request) {
                     blocked_count: counts.blocked,
                     pause_reason: broadcast.pause_reason ?? null,
                 },
+                /**
+                 * IS THIS CAMPAIGN ACTUALLY MOVING?
+                 *
+                 * A campaign with a queue and an old `last_progress_at` is stalled, and the screen used
+                 * to look identical to one that was simply busy — the owner's only clue was that the
+                 * numbers had stopped changing. Measured on production: a campaign sat for 17 minutes
+                 * with 936 recipients queued after one 400-recipient slice, and nothing said so.
+                 */
+                stalledForMinutes:
+                    pending > 0 && broadcast.last_progress_at
+                        ? Math.max(0, Math.round((Date.now() - Date.parse(broadcast.last_progress_at)) / 60_000))
+                        : pending > 0
+                            ? Math.max(0, Math.round((Date.now() - Date.parse(broadcast.created_at ?? new Date().toISOString())) / 60_000))
+                            : 0,
                 legacy,
                 stats: {
                     total,
