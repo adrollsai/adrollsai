@@ -553,21 +553,54 @@ export async function POST(req: Request) {
         const stillToDo = counts.pending + counts.processing
         const madeProgress = sentCount + failedCount + retriedCount > 0
         const drained = stillToDo === 0
+        let nextSliceQueued = false
+
+        /**
+         * ASK FOR THE NEXT SLICE — THROUGH A QUEUE, NOT A FIRE-AND-FORGET FETCH.
+         *
+         * One invocation sends BATCH_LIMIT (400) recipients. A campaign of 1,336 needs four, and
+         * nothing chained them: measured on production, a campaign sent 400 and then sat with 936 in
+         * `pending` for hours.
+         *
+         * The first attempt at chaining called `fetch` to itself and did not return the promise. That
+         * works once and then silently stops: a serverless function is frozen the moment its response
+         * is sent, so the un-awaited request is killed mid-flight — which is exactly what the drain
+         * showed (400, then 400, then nothing, with 136 left).
+         *
+         * So the next slice goes through QStash, which is what it is for: the message is accepted by
+         * Upstash before this function returns, and Upstash calls the worker again. Without QStash
+         * configured it falls back to an awaited fetch with a short timeout, which at least gives the
+         * request a chance to be delivered.
+         */
         if (!drained && madeProgress) {
+            const workerUrl = `${new URL(req.url).origin}/api/whatsapp/broadcasts/worker`
+            const cronSecret = process.env.CRON_SECRET || ''
+            const qstashToken = process.env.QSTASH_TOKEN
             try {
-                const selfUrl = new URL(req.url)
-                void fetch(`${selfUrl.origin}/api/whatsapp/broadcasts/worker`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        ...(process.env.CRON_SECRET ? { authorization: `Bearer ${process.env.CRON_SECRET}` } : {}),
-                    },
-                    body: JSON.stringify({ broadcastId }),
-                }).catch((chainErr) => {
-                    console.warn('[BROADCAST WORKER] could not chain the next slice (the cron will pick it up):', chainErr)
-                })
-            } catch {
-                /* the reconciler is the safety net */
+                if (qstashToken) {
+                    const res = await fetch(`https://qstash.upstash.io/v2/publish/${workerUrl}`, {
+                        method: 'POST',
+                        headers: {
+                            Authorization: `Bearer ${qstashToken}`,
+                            'Content-Type': 'application/json',
+                            ...(cronSecret ? { 'Upstash-Forward-Authorization': `Bearer ${cronSecret}` } : {}),
+                        },
+                        body: JSON.stringify({ broadcastId }),
+                    })
+                    nextSliceQueued = res.ok
+                    if (!res.ok) console.warn('[BROADCAST WORKER] QStash refused the next slice:', res.status, await res.text().catch(() => ''))
+                } else {
+                    await fetch(workerUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(cronSecret ? { authorization: `Bearer ${cronSecret}` } : {}),
+                        },
+                        body: JSON.stringify({ broadcastId }),
+                    }).then(() => { nextSliceQueued = true }).catch(() => {})
+                }
+            } catch (chainErr) {
+                console.warn('[BROADCAST WORKER] could not queue the next slice (the cron will pick it up):', chainErr)
             }
         }
 
@@ -579,7 +612,7 @@ export async function POST(req: Request) {
             failed: failedCount,
             retried: retriedCount,
             remainingPending: stillToDo,
-            nextSliceRequested: !drained && madeProgress,
+            nextSliceRequested: nextSliceQueued,
             totals: counts,
         })
 

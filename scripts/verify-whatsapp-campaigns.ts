@@ -534,7 +534,7 @@ head('8. One resolver, used by the preview and the launch');
    * next one itself.
    */
   const workerSource = fs.readFileSync('app/api/whatsapp/broadcasts/worker/route.ts', 'utf8');
-  check('a slice that made progress requests the next one', /nextSliceRequested: !drained && madeProgress/.test(workerSource));
+  check('a slice that made progress requests the next one', /nextSliceRequested: nextSliceQueued/.test(workerSource) && /qstash\.upstash\.io\/v2\/publish/.test(workerSource));
   check('and it stops chaining when the queue is only waiting out a backoff', /const madeProgress = sentCount \+ failedCount \+ retriedCount > 0/.test(workerSource));
   check('the batch size is explicit, so the chain has a unit', /const BATCH_LIMIT = \d+/.test(workerSource), /BATCH_LIMIT = (\d+)/.exec(workerSource)?.[1]);
 
