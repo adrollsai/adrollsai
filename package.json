@@ -93,6 +93,7 @@
     "verify:ai-voice-gate": "esbuild scripts/verify-ai-voice-gate.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-aivg.cjs --log-level=warning && node .tmp-verify-aivg.cjs",
     "verify:agent-discipline": "esbuild scripts/verify-agent-discipline.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vad.cjs --log-level=warning && node .tmp-verify-vad.cjs",
     "verify:surface-parity": "esbuild scripts/verify-surface-parity.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vsp.cjs --log-level=warning && node .tmp-verify-vsp.cjs",
+    "verify:weekly-window": "esbuild scripts/verify-weekly-window.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vww.cjs --log-level=warning && node .tmp-verify-vww.cjs",
     "verify:tenant-isolation": "esbuild scripts/verify-tenant-isolation.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vti.cjs --log-level=warning && node .tmp-verify-vti.cjs",
     "verify:lead-forms": "esbuild scripts/verify-lead-forms.ts --bundle --platform=node --format=cjs --packages=external --outfile=.tmp-verify-vlf.cjs --log-level=warning && node .tmp-verify-vlf.cjs",
     "verify:industry-neutral": "esbuild scripts/verify-industry-neutral.ts --bundle --platform=node --format=cjs --outfile=.tmp-neutral.cjs --log-level=warning && node .tmp-neutral.cjs",

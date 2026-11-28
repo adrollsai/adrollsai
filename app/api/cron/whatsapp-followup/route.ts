@@ -148,8 +148,21 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
         }
 
         const isForce = url.searchParams.get('force') === 'true'
-        const istDay = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short' }).format(new Date())
+        const istNow = new Date()
+        const istDay = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short' }).format(istNow)
         const isSaturday = istDay === 'Sat'
+        /**
+         * NINE IN THE MORNING, IN THE BUSINESS'S OWN DAY.
+         *
+         * The check-in is a Saturday message to real prospects, so it has a time of day, not just a day.
+         * This cron fires every fifteen minutes; without an hour gate the first tick after midnight IST
+         * sent it — which is how an owner received one at 00:04. A message that lands at 9am reads like
+         * a business starting its weekend; one at midnight reads like a system malfunction.
+         */
+        const istHour = Number(
+            new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(istNow),
+        )
+        const WEEKLY_SEND_HOUR_IST = Number(process.env.WEEKLY_CHECKIN_HOUR_IST || 9)
 
         if (!isSaturday && !isForce) {
             console.log(`[WhatsApp Weekly Followup Cron] Today is ${istDay} (Not Saturday). Weekly followups run strictly on Saturdays. Skipping.`)
@@ -158,6 +171,19 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
                 message: `Today is ${istDay}. Weekly followups are scheduled strictly for Saturdays.`,
                 isSaturday: false,
                 journey: journeyResult
+            })
+        }
+
+        if (!isForce && istHour !== WEEKLY_SEND_HOUR_IST) {
+            console.log(
+                `[WhatsApp Weekly Followup Cron] It is ${String(istHour).padStart(2, '0')}:xx IST — the check-in goes out at ` +
+                    `${String(WEEKLY_SEND_HOUR_IST).padStart(2, '0')}:00 IST. Skipping this tick.`,
+            )
+            return NextResponse.json({
+                success: true,
+                message: `Waiting for ${WEEKLY_SEND_HOUR_IST}:00 IST (now ${istHour}:xx IST).`,
+                skipped: 'wrong_hour',
+                journey: journeyResult,
             })
         }
 
@@ -180,13 +206,33 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
         const now = Date.now()
         const SIX_DAYS_MS = 6 * 24 * 60 * 60 * 1000 // Minimum 6 days spacing to prevent duplicate Saturday dispatches
 
-        // 1. Fetch leads across all accounts (excluding Lost, Won, and Not Interested categories)
+        /**
+         * ONGOING LEADS ONLY — NOT FRESH, NOT LOST.
+         *
+         * The check-in is a re-engagement message: "here is what we have been working on". It only makes
+         * sense to somebody already in the pipeline. A lead that arrived three hours ago has not been
+         * touched yet, and messaging them a week-one check-in before anyone has spoken to them is the
+         * fastest way to look automated. A closed/lost lead has said no, twice.
+         *
+         * So the audience is the middle: anything with a stage that is neither a FRESH stage (nobody has
+         * worked it yet) nor a CLOSED/LOST stage. Both lists are checked here AND on each row below,
+         * because `pipeline_stage` can be null while `status` carries the same information.
+         */
+        const FRESH_STAGES = ['New', 'New Lead', 'Fresh', 'Unassigned', 'Enquiry'];
+        const CLOSED_STAGES = [
+            'Won', 'Deal/Token', 'Deal / Token Paid', 'Lost', 'Lost/NI', 'Not Interested',
+            'Dealer', 'Already Purchased', 'Unqualified',
+        ];
+
+        // 1. Fetch leads across all accounts, excluding the fresh and the closed
         const { data: leads, error: leadsErr } = await supabaseAdmin
             .from('leads')
             .select('id, user_id, name, phone, email, booked_time, pipeline_stage, status, custom_fields, created_at')
             .not('phone', 'is', null)
             .is('booked_time', null)
-            .not('pipeline_stage', 'in', '("Won", "Deal/Token", "Deal / Token Paid", "Lost", "Lost/NI", "Not Interested", "Dealer", "Already Purchased", "Unqualified")')
+            .not('pipeline_stage', 'in', `("${CLOSED_STAGES.join('", "')}")`)
+            .not('pipeline_stage', 'in', `("${FRESH_STAGES.join('", "')}")`)
+            .not('status', 'in', `("${FRESH_STAGES.join('", "')}")`)
             .order('created_at', { ascending: false })
             .limit(500)
 
@@ -219,6 +265,29 @@ async function handleWhatsappWeeklyFollowups(request: Request) {
                     lead.pipeline_stage === 'Not Interested'
 
                 if (isLostOrNotInterested) {
+                    skippedCount++
+                    continue
+                }
+
+                /**
+                 * THE ROW-LEVEL HALF OF "ONGOING ONLY".
+                 *
+                 * The query already excludes the fresh and closed stages, but `pipeline_stage` is null on
+                 * plenty of rows while `status` carries the stage, and a stage can be spelled differently
+                 * per tenant ("new lead" / "New Lead"). Deciding it again here costs nothing and is the
+                 * difference between a re-engagement message and messaging a stranger who filled a form
+                 * an hour ago.
+                 */
+                const stageOf = String(lead.pipeline_stage || lead.status || '').trim().toLowerCase()
+                if (!stageOf) {
+                    skippedCount++
+                    continue
+                }
+                if (FRESH_STAGES.some((s) => s.toLowerCase() === stageOf)) {
+                    skippedCount++
+                    continue
+                }
+                if (CLOSED_STAGES.some((s) => s.toLowerCase() === stageOf)) {
                     skippedCount++
                     continue
                 }
