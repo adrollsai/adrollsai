@@ -18,6 +18,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { readForms } from '@/lib/forms/lead-forms';
+import { scanAll } from '@/lib/supabase/paged';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,15 +49,27 @@ export async function GET(req: Request) {
     userId = impersonate;
   }
 
-  // Read one page of the account's leads and count in memory: the numbers that matter here are per-stage
-  // and per-form, and a head-count per value would be a dozen round trips instead of one read.
-  const { data: leads, error } = await db
-    .from('leads')
-    .select('pipeline_stage, status, csv_audience, phone, whatsapp_enabled, opted_out')
-    .eq('user_id', userId)
-    .limit(5_000);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  /**
+   * Read EVERY lead, not the first page.
+   *
+   * This used `.limit(5_000)`. PostgREST's max-rows is 1000 and it answers 200 regardless, so on a
+   * real account the composer was counting one page and offering the owner a set of audiences built
+   * from a tenth of their book — measured live: 1,000 rows read, the newer audience buckets present
+   * and the older ones (including the registration form) simply missing, so they could not be
+   * broadcast to at all. Same fault as the WhatsApp campaign runner and `org_lead_report`; same fix.
+   */
+  const scan = await scanAll<any>(
+    () =>
+      db
+        .from('leads')
+        .select('pipeline_stage, status, csv_audience, phone, whatsapp_enabled, opted_out')
+        .eq('user_id', userId),
+    { cap: 60_000 },
+  );
+  if (scan.error && scan.rows.length === 0) {
+    return NextResponse.json({ error: scan.error }, { status: 500 });
+  }
+  const leads = scan.rows;
 
   const categories = new Map<string, { count: number; reachable: number }>();
   const forms = new Map<string, { count: number; reachable: number }>();
@@ -79,8 +92,18 @@ export async function GET(req: Request) {
       categories.set(stage, entry);
     }
 
-    const slug = String(lead.csv_audience || '').trim();
-    if (slug) {
+    /**
+     * `csv_audience` IS A COMMA LIST, NOT ONE VALUE.
+     *
+     * Everywhere else in this codebase reads it that way (`groupsOf`, `matchesAudienceTarget`,
+     * the broadcast resolver, the voice campaign filter). Counting the whole string as one name is
+     * what made a person who registered while already on an imported list show up as an audience
+     * called "dussehra, test" — matching neither the webinar nor the list they were on, so both
+     * looked smaller than they were.
+     */
+    for (const part of String(lead.csv_audience || '').split(',')) {
+      const slug = part.trim();
+      if (!slug) continue;
       const entry = forms.get(slug) || { count: 0, reachable: 0 };
       entry.count++;
       if (reachable) entry.reachable++;
@@ -114,6 +137,6 @@ export async function GET(req: Request) {
         ...v,
       }))
       .sort((a, b) => Number(b.isRegistrationForm) - Number(a.isRegistrationForm) || b.count - a.count),
-    truncated: (leads?.length || 0) >= 5_000,
+    truncated: scan.capped,
   });
 }

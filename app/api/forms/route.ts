@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { readForms, normaliseFormInput, type LeadFormDefinition } from '@/lib/forms/lead-forms';
+import { countBySlug, fetchRegistrationLeads } from '@/lib/forms/registrations';
 import { randomUUID } from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -32,23 +33,32 @@ export async function GET() {
 
   const forms = readForms(profile.business_info);
 
-  // How many registrations each form has actually produced, counted from leads rather than a cached
-  // counter — a number nobody can reconcile with the CRM is worse than no number.
-  const counts: Record<string, number> = {};
+  /**
+   * How many people each form has actually brought in, counted from leads rather than a cached
+   * counter — a number nobody can reconcile with the CRM is worse than no number.
+   *
+   * Counted on MEMBERSHIP, not equality. A person already on another list who registers gains this
+   * form's slug alongside the list they were on (`"dussehra, test"`), which is how every other
+   * audience in this codebase reads `csv_audience`. Counting `csv_audience = <slug>` exactly is what
+   * made a real registration show as "0 registered".
+   *
+   * A count that cannot be read is `null`, not 0: the card shows a dash, because "we could not count"
+   * and "nobody registered" are different facts and only one of them is good news.
+   */
+  let registrations: Record<string, number | null> = {};
   try {
-    const { data: rows } = await supabase
-      .from('leads')
-      .select('csv_audience')
-      .eq('user_id', user.id)
-      .in('csv_audience', forms.map((f) => f.slug));
-    for (const r of (rows as any[]) || []) {
-      const slug = String(r.csv_audience || '');
-      if (slug) counts[slug] = (counts[slug] || 0) + 1;
+    const scan = await fetchRegistrationLeads(supabase, user.id, forms.map((f) => f.slug));
+    const counts = countBySlug(scan.rows, forms);
+    const unreadable = Boolean(scan.error) && scan.rows.length === 0;
+    for (const form of forms) {
+      registrations[form.slug] = unreadable ? null : counts[form.slug] ?? 0;
     }
-  } catch { /* a count is cosmetic; the forms must still load */ }
+  } catch {
+    registrations = Object.fromEntries(forms.map((f) => [f.slug, null]));
+  }
 
   return NextResponse.json({
-    forms: forms.map((f) => ({ ...f, registrations: counts[f.slug] || 0 })),
+    forms: forms.map((f) => ({ ...f, registrations: registrations[f.slug] ?? null })),
   });
 }
 

@@ -9,6 +9,7 @@
  */
 import * as React from 'react';
 import { Plus, Copy, Check, Loader2, Trash2, ExternalLink, Users, Link2, ClipboardList } from 'lucide-react';
+import RegistrantsModal from './RegistrantsModal';
 
 interface FormField {
   key: string;
@@ -30,7 +31,8 @@ interface LeadForm {
   successTitle?: string;
   successMessage?: string;
   isActive: boolean;
-  registrations: number;
+  /** How many people registered. `null` means the count could not be read — shown as "—", never as 0. */
+  registrations: number | null;
   createdAt: string;
 }
 
@@ -58,6 +60,8 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
     successMessage: string;
   }>(null);
   const [copied, setCopied] = React.useState<string>('');
+  /** Which form's registrant list is open. Null when the modal is closed. */
+  const [viewing, setViewing] = React.useState<LeadForm | null>(null);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -165,7 +169,8 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
   };
 
   const remove = async (form: LeadForm) => {
-    if (!window.confirm(`Archive "${form.title}"? The registration link stops working, but the ${form.registrations} lead(s) it brought in stay in your CRM.`)) return;
+    const kept = form.registrations === null ? 'the leads it brought in' : `${form.registrations} lead(s) it brought in`;
+    if (!window.confirm(`Archive "${form.title}"? The registration link stops working, but ${kept} stay in your CRM.`)) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/forms/${form.id}`, { method: 'DELETE' });
@@ -380,11 +385,23 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
                   /register/{f.slug} · {f.fields.length} question{f.fields.length === 1 ? '' : 's'}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5">
+              {/**
+               * THE COUNT IS THE WAY IN.
+               *
+               * "4 registered" answers a question nobody asked; the owner's question is "who are they
+               * and can I reach them". This was a static chip, so the number was a dead end — the list
+               * of people it counted was only reachable by going to the CRM and guessing the filter.
+               */}
+              <button
+                type="button"
+                onClick={() => setViewing(f)}
+                className="flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 hover:bg-slate-100 transition"
+                title="See who registered"
+              >
                 <Users size={13} className="text-slate-500" />
-                <span className="text-xs font-bold text-slate-800">{f.registrations}</span>
+                <span className="text-xs font-bold text-slate-800">{f.registrations === null ? '—' : f.registrations}</span>
                 <span className="text-[11px] text-slate-500">registered</span>
-              </div>
+              </button>
               <div className="flex items-center gap-1">
                 <button onClick={() => copyLink(f.slug)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Copy registration link">
                   {copied === f.slug ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
@@ -415,6 +432,19 @@ export default function FormsManager({ accent = '#1d4ed8' }: { accent?: string }
             </li>
           ))}
         </ul>
+      )}
+
+      {viewing && (
+        <RegistrantsModal
+          formId={viewing.id}
+          formTitle={viewing.title}
+          accent={accent}
+          onClose={() => {
+            setViewing(null);
+            // The list is the truth: if it disagrees with the number on the card, the number refreshes.
+            void load();
+          }}
+        />
       )}
     </div>
   );

@@ -27,6 +27,7 @@ import {
   type LeadFormField,
 } from '../lib/forms/lead-forms';
 import { collectAnswers } from '../lib/forms/record-registration';
+import { countBySlug, registeredSlugs, registrantsFor } from '../lib/forms/registrations';
 
 let pass = 0;
 let fail = 0;
@@ -134,13 +135,106 @@ head('4. A submission maps onto the lead fields the CRM and audience tools use')
 head('5. The registration becomes a lead the audience tools can see');
 
 {
-  const record = fs.readFileSync('lib/forms/record-registration.ts', 'utf8');
+  /**
+   * Comments are stripped before scanning. The ban below is about behaviour, and the comment that
+   * explains why the old line was wrong has to be able to QUOTE the old line — otherwise the
+   * reasoning gets deleted to satisfy a check.
+   */
+  const record = fs
+    .readFileSync('lib/forms/record-registration.ts', 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
   check('source is set from the form title', /source: `Form: \$\{form\.title\}`/.test(record));
   check('csv_audience is set to the form slug', /csv_audience: form\.slug/.test(record), 'this is the audience the broadcast composer filters on');
   check('the answers and the field order are stored', /registration_answers/.test(record) && /form_field_order/.test(record));
   check('a repeat registration merges instead of creating a twin', /ilike\('phone'/.test(record) && /merged: true/.test(record));
   check('a blank value never overwrites what the lead already had', /if \(name && !existing\.name\)/.test(record));
   check('a Meta-ad lead is not re-labelled by a form', /if \(!existing\.source\) payload\.source/.test(record));
+
+  /**
+   * THE BUG THIS PINS. A returning enquirer — the commonest registrant, because a webinar is
+   * announced to people the business already has — used to keep their old `csv_audience` and the
+   * registration was dropped from every audience. The owner registered himself and the card kept
+   * saying "0 registered".
+   */
+  check(
+    'a returning enquirer GAINS the form\'s audience instead of keeping only their old list',
+    /tagForGroup\(/.test(record),
+    'csv_audience is a comma list of lists; a registration appends to it',
+  );
+  check(
+    'the old "only when they had no list at all" rule is gone',
+    !/if \(!existing\.csv_audience\)/.test(record),
+    'that line is what silently dropped every repeat registration',
+  );
+  check(
+    'and the membership is written both ways, so group filters see it too',
+    /audience_groups/.test(record),
+    '`groupsOf` reads csv_audience AND custom_fields.audience_groups',
+  );
+}
+
+head('5b. Counting and listing registrations, on membership');
+
+{
+  const forms: any[] = [
+    { id: 'f1', slug: 'test', title: 'Test', fields: [{ key: 'name', label: 'Full name', type: 'text' }], isActive: true },
+    { id: 'f2', slug: 'webinar', title: 'Webinar', fields: [{ key: 'name', label: 'Full name', type: 'text' }], isActive: true },
+  ];
+  const slugList = forms.map((form) => form.slug);
+
+  check(
+    'a person on another list who registered counts for the form',
+    registeredSlugs({ form_slug: 'test', form_slugs_seen: ['test'] }, 'dussehra, test', slugList).includes('test'),
+    'this is the exact row that showed as 0 in production',
+  );
+  check(
+    'an imported list is not mistaken for a registration',
+    !registeredSlugs({}, 'dussehra', slugList).includes('dussehra'),
+    'csv_audience carries list names too',
+  );
+  check(
+    'someone who registered twice is counted for both forms',
+    registeredSlugs({ form_slugs_seen: ['test', 'webinar'] }, 'test, webinar', slugList).length === 2,
+  );
+
+  const rows = [
+    { id: 'l1', name: 'Rahul', phone: '+91999', csv_audience: 'dussehra, test', custom_fields: JSON.stringify({ form_slugs_seen: ['test'], registration_answers: { name: 'Rahul', city: 'Mohali' }, registered_at: '2026-11-28T08:00:00Z' }) },
+    { id: 'l2', name: 'Asha', phone: '+91888', csv_audience: 'test', custom_fields: JSON.stringify({ form_slugs_seen: ['test'], registration_answers: { name: 'Asha' }, registered_at: '2026-11-27T08:00:00Z' }) },
+    { id: 'l3', name: 'Not registered', phone: '+91777', csv_audience: 'dussehra', custom_fields: '{}' },
+    { id: 'l4', name: 'Webinar only', phone: '+91666', csv_audience: 'webinar', custom_fields: JSON.stringify({ form_slugs_seen: ['webinar'] }) },
+  ];
+  const counts = countBySlug(rows, forms);
+  check('the count sees both registrants', counts.test === 2, JSON.stringify(counts));
+  check('and does not count somebody merely on the imported list', counts.test !== 3, JSON.stringify(counts));
+  check('a different form counts its own people', counts.webinar === 1, JSON.stringify(counts));
+
+  const people = registrantsFor(rows, forms[0], slugList);
+  check('the list returns people, not a number', people.length === 2 && people[0].leadId === 'l1', people.map((p) => p.name).join(','));
+  check('newest registration first', people[0].name === 'Rahul' && people[1].name === 'Asha', people.map((p) => p.name).join(','));
+  check('the answers come back in the form\'s own order', people[0].answers[0].label === 'Full name', JSON.stringify(people[0].answers));
+  check('an answer the form does not ask for is not shown as a column', !people[0].answers.some((a) => a.label === 'city'), JSON.stringify(people[0].answers.map((a) => a.label)));
+  check('the phone and email travel with the person', people[1].phone === '+91888', people[1].phone);
+
+  const route = fs.readFileSync('app/api/forms/[id]/registrations/route.ts', 'utf8');
+  check('the list endpoint scopes the read to the caller', /fetchRegistrationLeads\(supabase, user\.id/.test(route));
+  check('and matches the form id against the caller\'s OWN forms first', /forms\.find\(\(entry\) => entry\.id === id\)/.test(route) && /status: 404/.test(route));
+  check('a long list is paged and says how many there are', /hasMore/.test(route) && /total: all\.length/.test(route));
+  check('the endpoint refuses an unauthenticated caller', /status: 401/.test(route));
+
+  const listRoute = fs.readFileSync('app/api/forms/route.ts', 'utf8');
+  check(
+    'the card counts by membership, not by an exact csv match',
+    /countBySlug\(/.test(listRoute) && !/\.in\('csv_audience'/.test(listRoute),
+    'an exact match is what reported 0 for a real registration',
+  );
+  check('an uncountable form shows "—" rather than a confident 0', /registrations\[form\.slug\] = unreadable \? null/.test(listRoute));
+
+  const ui = fs.readFileSync('components/forms/FormsManager.tsx', 'utf8');
+  const modal = fs.readFileSync('components/forms/RegistrantsModal.tsx', 'utf8');
+  check('the count is a button that opens the list', /setViewing\(f\)/.test(ui) && /RegistrantsModal/.test(ui));
+  check('the list shows who, how to reach them, and when', /person\.phone/.test(modal) && /person\.email/.test(modal) && /when\(person\.registeredAt\)/.test(modal));
+  check('and links each registrant to their CRM record', /\/dashboard\/crm\/\$\{person\.leadId\}/.test(modal));
 }
 
 head('6. The public endpoint leaks nothing and refuses closed forms');

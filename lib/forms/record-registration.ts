@@ -11,6 +11,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validateAnswer, type LeadFormDefinition } from './lead-forms';
+import { tagForGroup } from '@/lib/audiences/filters';
 
 export interface SubmissionResult {
   ok: boolean;
@@ -111,27 +112,48 @@ export async function recordRegistration(
       ? (() => { try { return JSON.parse(existing.custom_fields || '{}'); } catch { return {}; } })()
       : (existing.custom_fields || {});
     const mergedAnswers = { ...(cf.registration_answers || {}), ...answers };
+    const mergedFields: Record<string, unknown> = {
+      ...cf,
+      ...formCustomFields,
+      registration_answers: mergedAnswers,
+      // Keep the FIRST webinar that brought them in, and remember every form they have registered for.
+      first_form_slug: cf.first_form_slug || form.slug,
+      first_form_title: cf.first_form_title || form.title,
+      form_slugs_seen: Array.from(new Set([...(Array.isArray(cf.form_slugs_seen) ? cf.form_slugs_seen : []), form.slug])),
+      registrations_count: Number(cf.registrations_count || 0) + 1,
+    };
+
+    /**
+     * THE AUDIENCE IS APPENDED, NOT SKIPPED.
+     *
+     * This used to be `if (!existing.csv_audience) payload.csv_audience = form.slug`, and that one
+     * line made the registration invisible: a returning enquirer — the commonest registrant, because
+     * a webinar is announced to people the business already has — kept their old list, so the form's
+     * count stayed at 0, the webinar audience did not contain them, and a broadcast to "everyone who
+     * registered" skipped exactly the people who had registered.
+     *
+     * `csv_audience` is a COMMA LIST of the lists a person belongs to (`tagForGroup`,
+     * `matchesAudienceTarget`, the broadcast resolver and the voice campaign filter all split on
+     * commas), so the correct move is the one every other audience uses: append this form's slug and
+     * leave the lists they already had alone.
+     */
+    const tagged = tagForGroup(
+      { id: existing.id, csv_audience: existing.csv_audience, custom_fields: mergedFields },
+      form.slug,
+    );
+
     const payload: Record<string, unknown> = {
-      custom_fields: {
-        ...cf,
-        ...formCustomFields,
-        registration_answers: mergedAnswers,
-        // Keep the FIRST webinar that brought them in, and remember every form they have registered for.
-        first_form_slug: cf.first_form_slug || form.slug,
-        first_form_title: cf.first_form_title || form.title,
-        form_slugs_seen: Array.from(new Set([...(Array.isArray(cf.form_slugs_seen) ? cf.form_slugs_seen : []), form.slug])),
-        registrations_count: Number(cf.registrations_count || 0) + 1,
-      },
+      custom_fields: tagged ? tagged.custom_fields : mergedFields,
       updated_at: nowIso,
       last_activity_at: nowIso,
     };
+    if (tagged) payload.csv_audience = tagged.csv_audience;
     // Never overwrite a value the lead already has with a blank.
     if (name && !existing.name) payload.name = name;
     if (email && !existing.email) payload.email = email;
     if (phone && !existing.phone) payload.phone = phone;
     // A form registration must not silently re-label a lead that came from a Meta ad.
     if (!existing.source) payload.source = `Form: ${form.title}`;
-    if (!existing.csv_audience) payload.csv_audience = form.slug;
 
     const { error } = await db.from('leads').update(payload).eq('id', existing.id);
     if (error) return { ok: false, problems: [error.message] };
@@ -153,7 +175,13 @@ export async function recordRegistration(
       created_at: nowIso,
       updated_at: nowIso,
       last_activity_at: nowIso,
-      custom_fields: { ...formCustomFields, is_form_registration: true, registrations_count: 1 },
+      custom_fields: {
+        ...formCustomFields,
+        // The same membership written the other way, which is how `groupsOf` reads it back.
+        audience_groups: [form.slug],
+        is_form_registration: true,
+        registrations_count: 1,
+      },
     })
     .select('id')
     .single();
