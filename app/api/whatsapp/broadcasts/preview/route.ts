@@ -31,7 +31,20 @@ export async function POST(req: Request) {
             impersonateId
         } = body
 
-        const targetUserId = impersonateId || user.id
+        /**
+         * IMPERSONATION IS A PERMISSION, NOT A PARAMETER. Taking `impersonateId` straight out of the
+         * request body and using it as the audience scope let any signed-in user preview — and
+         * therefore enumerate — another account's leads. Same authorisation rule as everywhere else.
+         */
+        let targetUserId = user.id
+        if (impersonateId && impersonateId !== 'null' && impersonateId !== 'undefined' && impersonateId !== user.id) {
+            const { canActForUser } = await import('@/utils/route-auth')
+            if (!(await canActForUser(user.id, String(impersonateId)))) {
+                console.warn(`[Broadcast preview] refused impersonation of ${impersonateId} by ${user.id}`)
+                return NextResponse.json({ error: 'Forbidden: you cannot view this account.' }, { status: 403 })
+            }
+            targetUserId = String(impersonateId)
+        }
 
         // Fetch user leads with batch pagination
         const { count: totalLeadsCount } = await supabaseAdmin

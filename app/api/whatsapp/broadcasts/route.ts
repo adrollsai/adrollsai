@@ -19,7 +19,24 @@ export async function GET(req: Request) {
         const { searchParams } = new URL(req.url)
         const impersonateId = searchParams.get('impersonate')
         const broadcastId = searchParams.get('broadcastId')
-        const targetUserId = impersonateId || user.id
+
+        /**
+         * IMPERSONATION IS A PERMISSION, NOT A PARAMETER.
+         *
+         * This was `const targetUserId = impersonateId || user.id` — a raw query parameter straight
+         * into `eq('user_id', …)`, with no role check and no membership check. Any signed-in user could
+         * read another account's broadcasts, their recipients and their delivery counts by changing one
+         * query string. Authorised with the same rule the rest of the product uses.
+         */
+        let targetUserId = user.id
+        if (impersonateId && impersonateId !== 'null' && impersonateId !== 'undefined' && impersonateId !== user.id) {
+            const { canActForUser } = await import('@/utils/route-auth')
+            if (!(await canActForUser(user.id, impersonateId))) {
+                console.warn(`[API Broadcasts] refused impersonation of ${impersonateId} by ${user.id}`)
+                return NextResponse.json({ error: 'Forbidden: you cannot view this account.' }, { status: 403 })
+            }
+            targetUserId = impersonateId
+        }
 
         // If specific broadcastId stats requested
         if (broadcastId) {

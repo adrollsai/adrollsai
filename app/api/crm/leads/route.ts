@@ -73,6 +73,20 @@ export async function GET(req: Request) {
 
     let targetOwnerId = user.id
     if (impersonateId && impersonateId !== 'null' && impersonateId !== 'undefined' && impersonateId !== user.id) {
+      /**
+       * IMPERSONATION IS A PERMISSION, NOT A PARAMETER.
+       *
+       * This used to take `?impersonate=<any uuid>` and return that account's leads — no role check and
+       * no membership check. Any signed-in user could page through any other tenant's whole lead book by
+       * changing one query string. The rest of the product already encodes the rule in `canActForUser`:
+       * the same user, or a super admin, or an admin/agency acting for an account inside their own
+       * workspace. The same rule applies here rather than a new one.
+       */
+      const { canActForUser } = await import('@/utils/route-auth')
+      if (!(await canActForUser(user.id, impersonateId))) {
+        console.warn(`[API CRM Leads] refused impersonation of ${impersonateId} by ${user.id}`)
+        return NextResponse.json({ error: 'Forbidden: you cannot view this account.' }, { status: 403 })
+      }
       targetOwnerId = impersonateId
     } else if (isTeamUser && (profile?.parent_id || profile?.agency_id)) {
       targetOwnerId = profile.parent_id || profile.agency_id || user.id

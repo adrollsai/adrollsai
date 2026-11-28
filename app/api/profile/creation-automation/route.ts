@@ -20,6 +20,27 @@ function parseConfigurations(config: any): any {
   }
 }
 
+/**
+ * WHO THIS REQUEST ACTS FOR.
+ *
+ * `?impersonate=<any uuid>` used to be taken at face value on both the GET and the PATCH, so any
+ * signed-in user could read and change another account's creation automation. It now goes through the
+ * one authorisation rule the rest of the product uses — same user, super admin, or an admin/agency
+ * acting for an account inside its own workspace — and throws a 403 otherwise.
+ */
+class ForbiddenAccount extends Error {}
+async function resolveEffectiveUser(callerId: string, impersonateId: string | null): Promise<string> {
+  if (!impersonateId || impersonateId === 'null' || impersonateId === 'undefined' || impersonateId === callerId) {
+    return callerId;
+  }
+  const { canActForUser } = await import('@/utils/route-auth');
+  if (!(await canActForUser(callerId, impersonateId))) {
+    console.warn(`[creation-automation] refused impersonation of ${impersonateId} by ${callerId}`);
+    throw new ForbiddenAccount('Forbidden: you cannot view this account.');
+  }
+  return impersonateId;
+}
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -45,7 +66,18 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const effectiveUserId = impersonateId || user.id;
+    /**
+     * IMPERSONATION IS A PERMISSION, NOT A PARAMETER — see `resolveEffectiveUser` above.
+     */
+    let effectiveUserId: string;
+    try {
+      effectiveUserId = await resolveEffectiveUser(user.id, impersonateId);
+    } catch (guard) {
+      if (guard instanceof ForbiddenAccount) {
+        return NextResponse.json({ error: guard.message }, { status: 403 });
+      }
+      throw guard;
+    }
 
     // 1. Fetch profile context
     const { data: profile } = await supabaseAdmin
@@ -309,7 +341,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const effectiveUserId = impersonateId || user.id;
+    // The same authorisation as the GET: a PATCH is the more dangerous half, not the lesser one.
+    let effectiveUserId: string;
+    try {
+      effectiveUserId = await resolveEffectiveUser(user.id, impersonateId);
+    } catch (guard) {
+      if (guard instanceof ForbiddenAccount) {
+        return NextResponse.json({ error: guard.message }, { status: 403 });
+      }
+      throw guard;
+    }
     const body = await request.json();
     const { action } = body;
 

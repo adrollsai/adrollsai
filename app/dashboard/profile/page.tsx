@@ -55,6 +55,7 @@ import {
 import { createClient } from '@/utils/supabase/client'
 import WhatsAppSettings from '@/components/WhatsAppSettings'
 import FormsManager from '@/components/forms/FormsManager'
+import SettingsIndex, { buildSettingsCategories } from '@/components/profile/SettingsIndex'
 import VoiceAgentSettings from '@/components/VoiceAgentSettings'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -305,23 +306,23 @@ export default function ProfilePage() {
   // --- STATE ---
   const [loading, setLoading] = useState(true)
   const initialSection = (searchParams.get('section') || searchParams.get('tab')) as any
-  const [activeSection, setActiveSection] = useState<'main' | 'whatsapp' | 'voice' | 'calendar' | 'flagged' | 'legal'>(() => {
-    if (initialSection && ['whatsapp', 'voice', 'calendar', 'flagged', 'legal'].includes(initialSection)) {
-      return initialSection
+  const [activeSection, setActiveSection] = useState<'main' | 'whatsapp' | 'forms' | 'voice' | 'calendar' | 'flagged' | 'legal'>(() => {
+    if (initialSection && ['whatsapp', 'forms', 'voice', 'calendar', 'flagged', 'legal'].includes(initialSection)) {
+      return initialSection as any
     }
     return 'main'
   })
 
   useEffect(() => {
     const sec = (searchParams.get('section') || searchParams.get('tab')) as any
-    if (sec && ['whatsapp', 'voice', 'calendar', 'flagged', 'legal'].includes(sec)) {
+    if (sec && ['whatsapp', 'forms', 'voice', 'calendar', 'flagged', 'legal'].includes(sec)) {
       setActiveSection(sec)
     } else if (!sec) {
       setActiveSection('main')
     }
   }, [searchParams])
 
-  const navigateToSection = (section: 'main' | 'whatsapp' | 'voice' | 'calendar' | 'flagged' | 'legal' | 'history') => {
+  const navigateToSection = (section: 'main' | 'whatsapp' | 'forms' | 'voice' | 'calendar' | 'flagged' | 'legal' | 'history') => {
     if (section === 'history') {
       router.push(`/dashboard/profile/history${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
       return
@@ -1866,19 +1867,23 @@ export default function ProfilePage() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
 
         <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-8 ml-1">
-          {activeSection === 'whatsapp' ? 'WhatsApp Automation' : activeSection === 'voice' ? 'Voice Agent' : activeSection === 'calendar' ? 'Calendar Settings' : activeSection === 'flagged' ? 'Flagged Questions' : activeSection === 'legal' ? 'Terms & Privacy Compliance' : 'Workspace Settings'}
+          {activeSection === 'whatsapp' ? 'WhatsApp Automation' : activeSection === 'forms' ? 'Forms & Registrations' : activeSection === 'voice' ? 'Voice Agent' : activeSection === 'calendar' ? 'Calendar Settings' : activeSection === 'flagged' ? 'Flagged Questions' : activeSection === 'legal' ? 'Terms & Privacy Compliance' : 'Workspace Settings'}
         </h1>
 
         {/*
-          FORMS & REGISTRATIONS — the webinar funnel's front door.
-          It sits on the main workspace page because making the form and copying the link is what an
-          owner comes here to do before a session. Every registration is written as a lead tagged with
-          the form, so it appears in the WhatsApp broadcast audience picker and in automations with
-          nothing else to switch on.
+          THE SETTINGS MAP — categorised and collapsible, and the way into every settings page,
+          including Forms & Registrations, which now has its own page rather than a card bolted onto
+          the settings list.
         */}
         {(!activeSection || activeSection === 'main') ? (
           <div className="mb-6">
-            <FormsManager accent={formData?.color || '#1d4ed8'} />
+            <SettingsIndex
+              categories={buildSettingsCategories({ flaggedCount })}
+              role={authRole || role || null}
+              impersonateId={impersonateId}
+              onSection={(section) => navigateToSection(section as any)}
+              onNavigate={(href) => router.push(`${href}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)}
+            />
           </div>
         ) : null}
 
@@ -1887,6 +1892,22 @@ export default function ProfilePage() {
             userId={targetUserId || userId || ''} 
             onBack={() => navigateToSection('main')} 
           />
+        ) : activeSection === 'forms' ? (
+          /*
+            FORMS & REGISTRATIONS HAS ITS OWN PAGE.
+            It is a destination like every other settings option, not a card in the middle of the list.
+            Every registration it takes is written as a lead tagged with the form, so it appears in the
+            WhatsApp broadcast audience picker and in automations with nothing else to switch on.
+          */
+          <div className="space-y-4">
+            <button
+              onClick={() => navigateToSection('main')}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 uppercase tracking-widest cursor-pointer"
+            >
+              ← Back to settings
+            </button>
+            <FormsManager accent={formData?.color || '#1d4ed8'} />
+          </div>
         ) : activeSection === 'voice' ? (
           <VoiceAgentSettings 
             userId={targetUserId || userId || ''} 

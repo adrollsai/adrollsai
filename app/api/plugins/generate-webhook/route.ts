@@ -12,7 +12,19 @@ export async function POST(request: Request) {
         }
 
         const body = await request.json()
-        const targetUserId = body.targetUserId || user.id
+        /**
+         * IMPERSONATION IS A PERMISSION, NOT A PARAMETER. `body.targetUserId` was used as the account
+         * whose webhook tokens get read and rotated — so any signed-in user could rewrite another
+         * account's inbound webhook credentials by posting a different uuid.
+         */
+        let targetUserId = user.id
+        if (body.targetUserId && body.targetUserId !== user.id) {
+            const { canActForUser } = await import('@/utils/route-auth')
+            if (!(await canActForUser(user.id, String(body.targetUserId)))) {
+                return NextResponse.json({ error: 'Forbidden: you cannot act for this account.' }, { status: 403 })
+            }
+            targetUserId = String(body.targetUserId)
+        }
         const regenerate = body.regenerate === true
         const service = body.service || '99acres' // '99acres' | 'housing' | 'magicbricks'
 

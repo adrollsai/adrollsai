@@ -37,6 +37,17 @@ export async function GET(req: Request) {
         // Determine target workspace owner ID
         let targetOwnerId = user.id
         if (impersonateId && impersonateId !== 'null' && impersonateId !== 'undefined' && impersonateId !== user.id) {
+            /**
+             * IMPERSONATION IS A PERMISSION, NOT A PARAMETER. `?impersonate=<any uuid>` used to switch
+             * this endpoint's whole data scope with no check at all, so any signed-in user could read
+             * another account's lead, call and spend numbers. Same rule as everywhere else:
+             * `canActForUser`.
+             */
+            const { canActForUser } = await import('@/utils/route-auth')
+            if (!(await canActForUser(user.id, impersonateId))) {
+                console.warn(`[API Analytics] refused impersonation of ${impersonateId} by ${user.id}`)
+                return NextResponse.json({ error: 'Forbidden: you cannot view this account.' }, { status: 403 })
+            }
             targetOwnerId = impersonateId
         } else if (myProfile?.parent_id) {
             targetOwnerId = myProfile.parent_id
