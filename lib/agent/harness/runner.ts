@@ -40,6 +40,7 @@ import { buildDiscoverableTools, discoveryPromptSection } from './tool-proxy';
 import { project, itemsToModelMessages } from './projection';
 import { isCancelRequested, nextBackoffMs, saveCheckpoint, type HarnessRun } from './runs';
 import { wrapToolsWithIdempotency, countToolOccurrences, UnsafeToRetryError } from './idempotency';
+import { createTurnGuard } from './turn-guard';
 import { maybeCompact } from './compaction';
 import { startUsageMeter, settleUsage } from '../usage';
 import { AGENT_MODEL } from '../models';
@@ -379,8 +380,32 @@ export async function openRunTurn(
     },
   });
 
+  /**
+   * THE GUARD SITS INSIDE THE LEDGER, so every path — an inline hot tool and a `call_tool` proxy
+   * hop alike — is trimmed and rate-limited. It refuses a third identical call and counts failed
+   * schema probes; see lib/agent/harness/turn-guard.ts for why these are code and not prose.
+   */
+  const turnGuard = createTurnGuard();
+  const guardedTools: Record<string, any> = {};
+  for (const [name, def] of Object.entries(wrappedTools as Record<string, any>)) {
+    const original = (def as any)?.execute;
+    if (typeof original !== 'function') {
+      guardedTools[name] = def;
+      continue;
+    }
+    guardedTools[name] = {
+      ...(def as any),
+      execute: async (args: any, options?: any) => {
+        const refusal = turnGuard.before(name, args);
+        if (refusal) return refusal;
+        const output = await original(args, options);
+        return turnGuard.after(name, args, output);
+      },
+    };
+  }
+
   // Only a handful of schemas travel with each request; the rest are found on demand.
-  const discovery = buildDiscoverableTools(wrappedTools as Record<string, any>);
+  const discovery = buildDiscoverableTools(guardedTools as Record<string, any>);
   const tools = discovery.tools;
   console.error(
     '[Harness runner] TOOL SURFACE ' +
@@ -650,6 +675,30 @@ export async function openRunTurn(
     }
   };
 
+  /**
+   * THE TOOLBOX OPENS AS IT IS USED.
+   *
+   * `activeTools` is filtered BEFORE the request is built, so a tool named there is the only kind
+   * whose schema is sent — and a tool the model has already reached through `call_tool` becomes
+   * directly available from the next step on. That kills the measured pattern of asking
+   * `find_tools` where a tool it had used thirty seconds earlier lives: the second use becomes one
+   * call instead of three. The set only ever grows, so nothing the model learned to use disappears
+   * mid-turn, and nothing it has not touched costs a schema.
+   */
+  const computeActiveTools = (): string[] => {
+    const promoted: string[] = [];
+    for (const name of discovery.used) {
+      if (!discovery.tools[name] && guardedTools[name]) {
+        discovery.tools[name] = guardedTools[name];
+        promoted.push(name);
+      }
+    }
+    if (promoted.length) {
+      console.log(`[Harness runner] toolbox grew: ${promoted.join(', ')} now inline for this turn`);
+    }
+    return Object.keys(discovery.tools);
+  };
+
   const result = streamText({
     model,
     // Reasoning tokens count against this budget. Left undeclared it falls back to a provider
@@ -728,7 +777,9 @@ export async function openRunTurn(
         : stepMessages;
       await saveCheckpoint(supabase, run.id, withSteering, sliceNumber);
       timing.boundary += Date.now() - boundaryStartedAt;
-      return steered.length ? { messages: withSteering } : {};
+      return steered.length
+        ? { messages: withSteering, activeTools: computeActiveTools() }
+        : { activeTools: computeActiveTools() };
     },
     onFinish: async (event: any) => {
       try {

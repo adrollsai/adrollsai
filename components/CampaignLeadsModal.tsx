@@ -175,12 +175,27 @@ export default function CampaignLeadsModal({
       const from = pageNum * PAGE_SIZE
       const to = from + PAGE_SIZE - 1
 
+      /**
+       * A CAMPAIGN'S LEADS BELONG TO ONE ACCOUNT, AND THIS QUERY DID NOT SAY SO.
+       *
+       * It filtered on `campaign_id` alone. Measured on production: Meta campaign
+       * 120253889380430153 held 10 leads under Nobogent and 5 under a completely different
+       * business, and the panel showed all 15 — so the same person appeared TWICE in "15 CRM
+       * Leads", which is what the owner saw as duplicate leads. Two faults in one line: a display
+       * that double-counts, and one tenant's campaign leads being shown inside another tenant.
+       *
+       * The scope is the account this modal was opened for, exactly as the team list already uses.
+       */
+      const scopeUserId = targetUserId || (await supabase.auth.getUser()).data.user?.id || null
+
       // Match conditions for this campaign:
       // 1. Direct campaign_id match OR matching form_name / ad_name containing campaign.name
       let query = supabase
         .from('leads')
         .select('id, name, phone, email, status, pipeline_stage, assigned_to, created_at, notes, campaign_id, form_name, ad_name, custom_fields, user_id', { count: 'exact' })
         .order('created_at', { ascending: false })
+
+      if (scopeUserId) query = query.eq('user_id', scopeUserId)
 
       if (campaign.id) {
         query = query.eq('campaign_id', campaign.id)
@@ -206,12 +221,18 @@ export default function CampaignLeadsModal({
 
       if (isInitial && finalData.length === 0 && campaign.name) {
         const safeName = campaign.name.replace(/[,&%]/g, ' ').replace(/\s+/g, ' ').trim()
-        const { data: fallbackData, count: fallbackCount } = await supabase
+        let fallbackQuery = supabase
           .from('leads')
           .select('id, name, phone, email, status, pipeline_stage, assigned_to, created_at, notes, campaign_id, form_name, ad_name, custom_fields, user_id', { count: 'exact' })
           .or(`form_name.ilike.%${safeName}%,ad_name.ilike.%${safeName}%,notes.ilike.%${safeName}%`)
           .range(from, to)
           .order('created_at', { ascending: false })
+
+        // The same tenant scope as the primary query. A fallback that searched every account would
+        // reintroduce the exact leak this panel was just fixed for.
+        if (scopeUserId) fallbackQuery = fallbackQuery.eq('user_id', scopeUserId)
+
+        const { data: fallbackData, count: fallbackCount } = await fallbackQuery
 
         if (fallbackData && fallbackData.length > 0) {
           finalData = fallbackData

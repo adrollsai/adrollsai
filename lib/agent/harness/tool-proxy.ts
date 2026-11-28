@@ -85,6 +85,15 @@ export interface DiscoveryResult {
   discoverable: number;
   inlineSchemaChars: number;
   fullSchemaChars: number;
+  /**
+   * Tools the model has already reached through `call_tool` this turn.
+   *
+   * A tool it has used once is a tool it will use again — the measured case was a session that ran
+   * `find_tools` for `build_ad_creative_prompt` a second time, having called it thirty seconds
+   * earlier. The runner promotes these into the inline set on the next step, so the second use
+   * costs one call instead of three (find, call, call).
+   */
+  used: Set<string>;
 }
 
 /**
@@ -102,6 +111,9 @@ export function buildDiscoverableTools(
   for (const name of hotNames) inline[name] = registry[name];
 
   const names = Object.keys(registry);
+
+  // Tools this turn has already reached through the proxy; the runner promotes these inline.
+  const used = new Set<string>();
 
   // Counted across the life of this discovery surface, i.e. one turn/slice.
   let misses = 0;
@@ -266,6 +278,7 @@ export function buildDiscoverableTools(
 
       try {
         const result = await target.execute(parsedArgs, options);
+        used.add(name);
         return { tool: name, ok: true, result };
       } catch (err: any) {
         return { tool: name, ok: false, error: String(err?.message ?? err) };
@@ -281,6 +294,7 @@ export function buildDiscoverableTools(
     discoverable: names.length - hotNames.length,
     inlineSchemaChars,
     fullSchemaChars,
+    used,
   };
 }
 

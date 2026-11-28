@@ -61,7 +61,7 @@ function textOf(message: any): string {
 
 async function summarise(transcript: string): Promise<string> {
   const model = await getAgentModel();
-  const { text } = await generateText({
+  const { text, usage } = await generateText({
     model,
     prompt:
       'Compress the following agent task transcript into a compact working brief for the same agent, which will ' +
@@ -70,6 +70,11 @@ async function summarise(transcript: string): Promise<string> {
       'Drop pleasantries and repetition. Use terse bullet points. Do not invent anything.\n\n' +
       transcript.slice(0, 120_000),
   });
+  // Compaction is a model call the turn pays for; it belongs on the meter with everything else.
+  try {
+    const { meterOf } = await import('../usage');
+    meterOf()?.addModelUsage('deepseek-flash', usage);
+  } catch { /* metering must never break a compaction */ }
   const summary = (text || '').trim();
   return summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS)}…` : summary;
 }

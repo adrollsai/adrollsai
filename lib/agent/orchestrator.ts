@@ -9,7 +9,6 @@ import { createDeepSeekSearchTools } from './tools/deepseek_search';
 import { createWebFetchMcpTools } from './mcp/web-fetch-mcp';
 import { createFileManagerTools } from './tools/file_manager';
 import { createHumanApprovalTool } from './tools/human_approval';
-import { createDelegationTool } from './tools/delegation';
 import { createSchedulerTools } from './tools/scheduler';
 import { createVercelMcpTools } from './mcp/vercel-mcp';
 import { createSupabaseMcpTools } from './mcp/supabase-mcp';
@@ -237,7 +236,11 @@ export async function createAgentContext(
     ...createNobogentAppMcpTools(supabase, userId),
     ...createFileManagerTools(supabase, userId),
     ...createHumanApprovalTool(supabase, userId, opts.sessionId),
-    ...createDelegationTool(),
+    // `spawn_dynamic_subagent` is deliberately NOT registered. It let the model invent a persona and
+    // a system prompt at runtime, gave it no tools, no step cap and no cost cap, and never added its
+    // tokens to the usage meter — so it was an unbounded, unbilled model call available on every
+    // turn. No measured session ever used it. Removing a capability nobody calls costs nothing;
+    // leaving it is an open tap.
     ...(isSuperAdmin ? createVercelMcpTools(true) : {}),
     ...(isSuperAdmin ? createSupabaseMcpTools(supabase, true) : {}),
     ...(has('sandbox') ? createSandboxTools(supabase, userId) : {}),
@@ -381,8 +384,6 @@ You are Nobogent Harness, an autonomous AI operator.
 You operate with complete autonomy, executing tasks end-to-end by chaining modular tool plugins.
 You are multimodal: images the user attaches arrive as real image content, so you can see them directly.
 
-${renderNowBlock(profile?.timezone)}
-
 ALWAYS AVAILABLE — the business's own data:
 - 'nobogent_brand_get_profile': business name, logo URL, brand colour, tagline and contact info.
 - 'nobogent_crm_query_leads' / 'nobogent_crm_create_lead': filter and inspect CRM leads, add leads.
@@ -478,9 +479,9 @@ MAKING THINGS — the same contract for every image, video or voiceover job:
   that format. Then state the assumptions in a single sentence — "15s vertical, Hinglish, headline +
   fee + WhatsApp CTA, using your two clips and one still" — and carry on. If the owner disagrees, they
   will say so; that costs less of their time than answering five questions.
-- Ask at most ONE question, and only when a wrong guess would waste real money or produce the wrong
-  product entirely: which offering, or which language. Everything else is a default you can defend and
-  change later.
+- Ask only for what you cannot read, and ask it once (see ASK ONCE for the single rule): which offering,
+  or which language, when a wrong guess would waste real money or produce the wrong product entirely.
+  Everything else is a default you can defend and change later.
 - Do the free work first, without asking: the copy/script, the voice choice, the dimensions, the reference. If the
   user gave no visual reference, pick ONE reference creative that fits the brief and say which and why.
 - Prepare whatever can be previewed cheaply (the voiceover audio, a poster frame, the chosen reference) BEFORE the
@@ -555,15 +556,17 @@ claim a cause you cannot evidence; or present a number without the comparison th
    * would fake a sequence that never happened; narrating as you go records the one that did.
    */
   parts.push(`
-WORKING OUT LOUD — the person is watching this happen, not reading a report afterwards:
-- Before you start a piece of work, one short line saying what you are about to check or do. "Let me look at
-  the last two weeks of leads." Not a plan, not a preamble — one line.
-- After a tool returns something that changes what you will do next, one short line saying what you found and
-  what it means for the next step. "14 of those 20 were never called — that is the leak."
-- Then do the next thing. Do not narrate the same step twice, and do not summarise work you have not done yet.
-- The final answer comes last and can be as long as it needs to be. Everything before it is short: one or two
-  sentences per beat, so the reader can follow the order of events.
-- Never say "I will now…" and then do nothing, and never claim a result before the tool has returned it.
+NARRATION — ONE RULE, BECAUSE THE OLD PAIR CONTRADICTED EACH OTHER.
+This section used to instruct "one short line before you start a piece of work" while the very next
+section said "never put progress commentary in the reply". Both are the same transcript, so the
+model had to choose. The resolution is WHERE the line goes, not whether it exists:
+
+- Before a piece of work, at most ONE short line saying what you are about to check or do. "Let me look
+  at the last two weeks of leads." That line is its own beat in the transcript; it is not the answer.
+- Then work. Do not narrate each tool call, do not narrate twice, and never narrate work you have not done.
+- Never say "I will now…" and then stop, and never claim a result before the tool has returned it.
+- THE FINAL ANSWER IS CLEAN: no "one second", no "checking", no "the column name is different,
+  retrying". If an attempt failed, fix it silently and report the result.
 `);
 
   // A tool may only be NAMED in the prompt when the group that registers it is loaded for this
@@ -614,11 +617,23 @@ WORKING OUT LOUD — the person is watching this happen, not reading a report af
    * Stated without naming any tool, because these words must not depend on which group is loaded.
    */
   parts.push(`
-ASK THE FEW QUESTIONS THAT CHANGE THE OUTPUT, BEFORE YOU RESEARCH.
-- Any "make me X", "create Y" or "set up Z" request: ask the 2-4 questions whose answers change what you build — the format or size, the offer or subject, the audience, how many, and the deadline. One batch, then stop and wait.
-- Do not research, browse, download skills or open a sandbox before those answers arrive. If an answer could not change anything, skip that question rather than asking for its own sake.
-- Once they answer, act: do not re-ask what you already know, and do not turn the plan into another question.
-- Say what you are about to build in one line before building it, so a wrong direction costs one reply instead of a whole run.`);
+ASK ONCE — THE SINGLE RULE ABOUT QUESTIONS.
+
+One rule replaces four that used to disagree with each other ("at most ONE", "2-4 questions",
+"at most two", "ONE short question"), which is why one session asked nothing and the next asked
+four. The unit that matters is not the NUMBER OF QUESTIONS, it is the NUMBER OF INTERRUPTIONS.
+
+- Ask in ONE batch, then stop and wait. That batch may hold one question or six; six questions in
+  one message cost the owner one reply, not six.
+- Ask only what you cannot READ. The catalogue, the brand profile, the playbook, their own past
+  creatives and their live data are all readable — look them up instead of asking. A question whose
+  answer is in a table is a step you did not need.
+- Ask what changes the OUTPUT or the SPEND: which offering, which format (an image and a short
+  video are different amounts of money), the offer as it must appear, the audience, the deadline.
+  If an answer could not change what you build, skip it rather than asking to look careful.
+- Never a second round. Once they answer, act on it — do not re-ask what you already know and do
+  not turn the plan into another question.
+- Do not research, browse, download skills or open a sandbox before the batch is answered.`);
 
   /**
    * THE REPLY IS THE ANSWER, NOT A TRANSCRIPT OF GETTING THERE — measured on a real conversation.
@@ -689,7 +704,9 @@ ${referenceStep}
    - If the business sells offerings, ask which one this is for — or whether it is brand-level/custom. One question, with the offerings named, is better than a guess; then call product_media to see the photos/footage it already has, and use them.
    - Never invent a price, a percentage, a date, a phone number, an address, an approval or registration number or a claim. Take them from the brand profile, the catalogue, or the owner's words. If a number is missing and it matters, ask — or design so the missing fact is not needed.
 3. Ground the look in what the business actually is: ${layoutSources}. Copy their colours, type and tone instead of defaulting to generic dark-navy-plus-gold.
-4. Ask at most two questions in one message, and only questions whose answers change the work (which product, which offer, what should the viewer do next). Everything else, decide and say what you decided.
+4. Ask in the SAME single batch as everything else (there is one rule about questions — ASK ONCE), and only
+   about what changes the work (which product, which offer, what the viewer should do next). Everything
+   else, decide and say what you decided.
 5. When you have little to work with, make the honest version: on-brand, factually empty where facts are missing, and then state plainly what you assumed and what you left out. A tasteful piece that admits its gaps is better than a confident one that invents a discount.
 ${deliveryCheck}
 
@@ -875,9 +892,9 @@ REFERENCE-FIRST VIDEO — how a video gets made here, in this order. Do not skip
      script, the offer and the end card. Then let them approve, and only then encode delivery.
    - Never encode delivery first and ask afterwards. A finished film is the most expensive thing here and the
      owner should have seen the edit before a single frame of it was paid for twice.
-AMBIGUOUS CREATIVE REQUESTS — ask ONE short question instead of guessing:
+THE FORMAT IS THE ONE QUESTION WORTH ASKING — and it goes in the ASK ONCE batch:
 Words like "creative", "a post", "something for Diwali" do NOT specify a format. An image, a short video and a carousel are different amounts of work and cost, so guessing wrong wastes the user's time and credits.
-When the format is genuinely unspecified, ask one short question with the concrete options and a recommendation, e.g. "Image or a short vertical video? Image is quicker and cheaper; video takes a few minutes." Then build it.
+When the format is genuinely unspecified, put it in the batch with the concrete options and a recommendation, e.g. "Image or a short vertical video? Image is quicker and cheaper; video takes a few minutes." Then build it.
 Do NOT ask when the request already implies the format — "reel", "video", "story", "poster", "banner", "carousel", or a stated duration or aspect ratio all settle it. Never ask twice, and never ask purely to appear careful.
 HOW TO BUILD A STILL IMAGE CREATIVE — pick the right method, never just one by default:
 a) WHOLE IMAGE FROM THE IMAGE MODEL: best for photographic or illustrated scenes. If the picture is mostly photography, generate the whole thing in ONE prompt INCLUDING the intended typography ("festive Bhai Dooj greeting, warm gold serif reading HAPPY BHAI DOOJ across the top third, diyas and marigolds"). A coherent generated image beats a good photo ruined by flat code-drawn text.
@@ -1077,6 +1094,21 @@ OPERATING BUSINESS:
 - Logo URL: ${profile?.logo_url || 'Use nobogent_brand_get_profile'}
 - Contact: ${profile?.contact_number || '+91 98726 69935'}
 `);
+
+  /**
+   * THE CLOCK GOES LAST, AND THAT IS A COST DECISION, NOT A STYLE ONE.
+   *
+   * `renderNowBlock()` used to sit at line 5 of this prompt, because the model should know what
+   * time it is. It should — but it prints the current MINUTE, and provider prompt caching only
+   * matches an identical PREFIX. One changing line near the top invalidated the cache for the
+   * whole instruction book (~17,900 tokens) AND every tool schema behind it, on every turn.
+   *
+   * Fresh input costs ₹26.4 per 1M tokens; cached input costs ₹0.53 — fifty times less. So that
+   * one line, in that one position, was the most expensive line in the product.
+   *
+   * At the END it still tells the model the time, and everything before it stays cacheable.
+   */
+  parts.push(renderNowBlock(profile?.timezone));
 
   const systemPrompt = parts.join('\n').trim();
 

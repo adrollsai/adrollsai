@@ -234,7 +234,7 @@ export async function planBusinessWork(opts: {
   const copywriting = (vendoredSkill('landing-copywriting')?.content ?? '').slice(0, 4000);
   const metaAds = (vendoredSkill('meta-ads-creative')?.content ?? '').slice(0, 3000);
 
-  const { text } = await generateText({
+  const { text, usage } = await generateText({
     model: opts.model,
     maxOutputTokens: opts.maxOutputTokens ?? 9000,
     system: [
@@ -273,6 +273,19 @@ export async function planBusinessWork(opts: {
       'SUCCESS METRIC: the number that would tell us this worked',
     ].join('\n'),
   });
+
+  /**
+   * THIS CALL IS METERED, AND IT WAS NOT.
+   *
+   * The planner is a nested `generateText` with `maxOutputTokens: 9000`, and the prompt tells the
+   * agent to call it FIRST for any marketing request. Its tokens never reached the usage meter, so
+   * a per-request planning pass of a few thousand tokens was pure cost with nothing on the invoice —
+   * and nothing in the UI could show it. Charged at the same 2x margin as everything else now.
+   */
+  try {
+    const { meterOf } = await import('../usage');
+    meterOf()?.addModelUsage('deepseek-flash', usage);
+  } catch { /* metering must never break planning */ }
 
   const raw = String(text ?? '').trim();
   const block = (name: string) =>

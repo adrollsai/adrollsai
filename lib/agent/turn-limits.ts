@@ -94,7 +94,7 @@ export const TURN_BUDGET_MS = resolveTurnBudgetMs();
 
 /** Model steps allowed in one turn (was 10 — far too low for real tasks). */
 export const MAX_STEPS_PER_TURN = Number(
-  (process.env.AGENT_MAX_STEPS || '').replace(/^["']|["']$/g, '').trim() || 150
+  (process.env.AGENT_MAX_STEPS || '').replace(/^["']|["']$/g, '').trim() || 30
 );
 
 /**
