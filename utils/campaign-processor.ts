@@ -923,11 +923,26 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
             : `${campaignSubject} - ${businessName} - ${dateStr} - ${randSuffix}`;
         const campaignName = payload.campaign_name || payload.campaignName || defaultAiCampaignName;
 
+        /**
+         * THE ONLY TWO LAUNCH STATES, AND HOW TO TEST ONE WITHOUT SPENDING.
+         *
+         * Everything this processor creates used to be hardcoded `status: 'ACTIVE'` at all
+         * three levels, which meant the launcher could not be exercised end-to-end against a
+         * real ad account without going live: the only way to find out whether a launch works
+         * was to launch it. So an explicit `status: 'PAUSED'` in the payload is now honoured
+         * from campaign through ad set to ad.
+         *
+         * PAUSED IS NOT THE DEFAULT, on purpose — a launch the owner approved should launch.
+         * This exists so `npm run accept:ads-launcher` can drive the REAL pipeline on a real
+         * account, pause-delivered, and then archive it.
+         */
+        const launchStatus = String((payload as any).status || '').toUpperCase() === 'PAUSED' ? 'PAUSED' : 'ACTIVE';
+
         const campaignPayload = buildCampaignPayload({
             name: campaignName,
             plan: advantage,
             dailyBudget,
-            status: 'ACTIVE',
+            status: launchStatus,
             accessToken: facebookToken,
         });
 
@@ -1186,7 +1201,7 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
                 ...(customAudienceIds?.length > 0 ? { custom_audiences: customAudienceIds.map((id: string) => ({ id })) } : {})
             },
             start_time: startTime,
-            status: 'ACTIVE',
+            status: launchStatus,
             access_token: facebookToken,
         };
 
@@ -1352,7 +1367,7 @@ export async function runCampaignJob(jobId: string, incomingPayload?: any): Prom
                 name: defaultAdName,
                 adset_id: adSetId,
                 creative: { creative_id: creativeData.id },
-                status: 'ACTIVE',
+                status: launchStatus,
                 access_token: facebookToken,
             };
 

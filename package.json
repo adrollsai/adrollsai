@@ -205,6 +205,7 @@
     "diagnose:pwa": "node scripts/diagnose-pwa.mjs",
     "verify:flow-creation": "esbuild scripts/verify-flow-creation.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-flow-create.mjs --log-level=warning && node .tmp-flow-create.mjs",
     "accept:behaviour": "esbuild scripts/accept-behaviour-via-agent.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-accept-behaviour.mjs --log-level=warning && node .tmp-accept-behaviour.mjs",
+    "accept:ads-launcher": "esbuild scripts/accept-ads-launcher.ts --bundle --platform=node --format=cjs --packages=external --alias:@=./ --outfile=.tmp-accept-ads.cjs --log-level=warning && node .tmp-accept-ads.cjs",
     "accept:parity": "esbuild scripts/accept-agent-parity.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-accept-parity.mjs --log-level=warning && node .tmp-accept-parity.mjs",
     "accept:agent-capabilities": "esbuild scripts/accept-agent-capabilities.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-accept-agent-caps.mjs --log-level=warning && node .tmp-accept-agent-caps.mjs",
     "accept:catalog": "esbuild scripts/accept-catalog.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-accept-catalog.mjs --log-level=warning && node .tmp-accept-catalog.mjs",

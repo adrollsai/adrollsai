@@ -479,6 +479,17 @@ export function buildCampaignJobPayload(ctx: LaunchContext, req: LaunchRequest, 
     existingLeadFormId: null,
     droppedPins: [],
     leadFormFields: fields,
+    /**
+     * "CREATE IT PAUSED SO I CAN REVIEW IT FIRST" — AN OPTION NOBODY HONOURED.
+     *
+     * `startPaused` is declared on LaunchRequest, offered by the agent's launch tool
+     * ("Create the campaign paused so the owner can review it first"), collected by the
+     * launchpad, and passed in here — where it was read by nobody. Every launch went live
+     * regardless, so an owner who explicitly asked for a reviewable campaign got one
+     * spending their money. The processor honours `status: 'PAUSED'` at all three levels;
+     * this is the line that hands it over.
+     */
+    ...(request.startPaused === true ? { status: 'PAUSED' } : {}),
   };
 }
 
