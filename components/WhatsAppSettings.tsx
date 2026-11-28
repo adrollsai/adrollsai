@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { 
   MessageCircle, 
   CalendarClock, 
@@ -162,6 +162,8 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
   }, [userId])
   const [statsSearchQuery, setStatsSearchQuery] = useState('')
   const [statsFilterStatus, setStatsFilterStatus] = useState<'all' | 'clicked' | 'sent' | 'replied' | 'pending' | 'failed'>('all')
+  /** Campaigns this screen has already restarted once, so an auto-heal cannot loop. */
+  const healingRef = useRef<Set<string>>(new Set())
   const [resumingBroadcast, setResumingBroadcast] = useState(false)
 
   const fetchBroadcastStats = async (broadcastId: string, silent = false) => {
@@ -176,6 +178,40 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
       const data = await res.json()
       if (data.success) {
         setStatsData(data)
+        /**
+         * SELF-HEALING: A CAMPAIGN THAT HAS STOPPED RESTARTS ITSELF WHEN YOU LOOK AT IT.
+         *
+         * The sender works through the queue on its own, but a run can be lost — a deploy in the
+         * middle, a platform hiccup — and then the campaign sits still until somebody notices. Asking
+         * the owner to press a button for that is asking them to babysit a job they already gave.
+         *
+         * So: if the queue has not moved for five minutes while messages remain, one restart request is
+         * sent automatically (the sender claims rows atomically, so a restart can never double-send).
+         * Once per campaign per minute, and never for a paused campaign — that one is waiting for a
+         * decision, not for a nudge.
+         */
+        const stalled = Number(data?.stalledForMinutes ?? 0)
+        const pendingLeft = Number(data?.stats?.pending ?? 0)
+        if (
+          String(data?.broadcast?.status) === 'processing' &&
+          pendingLeft > 0 &&
+          stalled >= 5 &&
+          !healingRef.current.has(broadcastId)
+        ) {
+          healingRef.current.add(broadcastId)
+          toast.loading(`Restarting the sender — ${pendingLeft.toLocaleString()} still to go`, { id: `heal-${broadcastId}` })
+          void fetch('/api/whatsapp/broadcasts/worker', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ broadcastId }),
+          })
+            .then(() => toast.success('Sender restarted — the queue is moving again', { id: `heal-${broadcastId}` }))
+            .catch(() => toast.error('Could not restart the sender automatically', { id: `heal-${broadcastId}` }))
+            .finally(() => {
+              // Allow another attempt if it stalls again later.
+              setTimeout(() => healingRef.current.delete(broadcastId), 60_000)
+            })
+        }
       } else if (!silent) {
         toast.error('Failed to load campaign stats: ' + (data.error || ''))
       }
@@ -2007,20 +2043,35 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                               <BarChart2 size={12} className="text-indigo-600" /> View Live Stats
                             </button>
 
-                            {((b.status === 'processing' || b.status === 'paused') || (stats.pending || 0) + ((stats as any).blocked || 0) > 0) && (
+                            {/**
+                             * NO ONE SHOULD HAVE TO PRESS "SEND THE REST".
+                             *
+                             * A campaign that is simply working through its queue used to show a
+                             * "Dispatch Remaining (936)" button, which made an automatic job look like a
+                             * manual one — and taught the owner to babysit it. The queue drains on its
+                             * own now (the sender requests the next slice as it finishes one), so this
+                             * control only appears when the campaign actually STOPPED and needs a
+                             * decision: it was paused with a reason, or Meta blocked the remainder.
+                             */}
+                            {b.status === 'paused' && (
                               <button
-                                onClick={() => handleBroadcastAction(b.id, b.status === 'paused' ? 'resume' : 'resume')}
+                                onClick={() => handleBroadcastAction(b.id, 'resume')}
                                 disabled={resumingBroadcast}
                                 className="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-black px-3 py-1.5 rounded-full transition-all flex items-center gap-1 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
-                                title={
-                                  b.status === 'paused'
-                                    ? 'Put the remaining recipients back in the queue and start sending'
-                                    : 'Send the remaining queue now instead of waiting for the scheduler'
-                                }
+                                title="Put the remaining and previously blocked recipients back in the queue and start sending"
                               >
                                 <Send size={11} className={resumingBroadcast ? 'animate-spin' : ''} />
-                                {b.status === 'paused' ? 'Resume' : 'Dispatch Remaining'} ({Math.max(0, stats.total - stats.sent - (stats.failed || 0) - ((stats as any).blocked || 0))})
+                                Resume sending ({Math.max(0, (stats.pending || 0) + ((stats as any).blocked || 0))})
                               </button>
+                            )}
+
+                            {b.status === 'processing' && (stats.pending || 0) > 0 && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1.5 rounded-full"
+                                title="The sender works through the queue on its own; no action is needed"
+                              >
+                                <Loader2 size={11} className="animate-spin" /> sending {stats.pending} remaining
+                              </span>
                             )}
 
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
@@ -2130,17 +2181,30 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
               <div className="flex items-center gap-2">
                 {/* The four things that can be done to a campaign that has stopped. Each one reports
                     exactly what it changed, so "Resume" cannot be mistaken for "Resent". */}
+                {/**
+                  * A WORKING CAMPAIGN SAYS SO; IT DOES NOT ASK TO BE PUSHED.
+                  *
+                  * The owner's rule: "if I said send to 1,000, just do it". A queue that is draining says
+                  * that it is draining. Resume appears only when the campaign actually STOPPED — paused
+                  * with a reason, or Meta blocked the remainder — because then there is a decision to make.
+                  */}
                 {statsData?.broadcast?.status === 'processing' && (
                   <button
                     onClick={() => handleBroadcastAction(selectedStatsBroadcast.id, 'pause')}
                     disabled={resumingBroadcast}
                     className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
-                    title="Stop sending; the queue is kept so it can be resumed"
+                    title="Stop sending; the queue is kept and can be resumed"
                   >
                     Pause
                   </button>
                 )}
-                {(statsData?.stats?.pending > 0 || statsData?.broadcast?.status === 'paused') && (
+                {statsData?.broadcast?.status === 'processing' && (statsData?.stats?.pending || 0) > 0 && (
+                  <span className="px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-full text-xs font-bold flex items-center gap-1.5">
+                    <Loader2 size={13} className="animate-spin" />
+                    sending {(statsData?.stats?.pending || 0).toLocaleString()} on its own
+                  </span>
+                )}
+                {statsData?.broadcast?.status === 'paused' && (
                   <button
                     onClick={() => handleBroadcastAction(selectedStatsBroadcast.id, 'resume')}
                     disabled={resumingBroadcast}
@@ -2155,7 +2219,7 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                     ) : (
                       <>
                         <Send size={13} />
-                        <span>Resume ({(statsData?.stats?.pending || 0) + (statsData?.stats?.blocked || 0)})</span>
+                        <span>Resume sending ({(statsData?.stats?.pending || 0) + (statsData?.stats?.blocked || 0)})</span>
                       </>
                     )}
                   </button>

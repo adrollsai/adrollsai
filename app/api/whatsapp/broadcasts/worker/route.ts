@@ -586,6 +586,8 @@ export async function POST(req: Request) {
         const madeProgress = sentCount + failedCount + retriedCount > 0
         const drained = stillToDo === 0
         let nextSliceQueued = false
+        let chainTarget = ''
+        let chainResult = ''
 
         /**
          * ASK FOR THE NEXT SLICE — THROUGH A QUEUE, NOT A FIRE-AND-FORGET FETCH.
@@ -605,9 +607,19 @@ export async function POST(req: Request) {
          * request a chance to be delivered.
          */
         if (!drained && madeProgress) {
-            const workerUrl = `${new URL(req.url).origin}/api/whatsapp/broadcasts/worker`
+            /**
+             * THE CHAIN MUST GO TO THE APP'S OWN URL, NOT WHATEVER `req.url` SAYS.
+             *
+             * The first attempt published to `new URL(req.url).origin`. When the request arrives through
+             * QStash or a proxy, that origin is not guaranteed to be the public app URL, and the publish
+             * then failed silently — the drain test stopped at 400 of 1,200 with one chain completed and
+             * no second one. `NEXT_PUBLIC_APP_URL` is the canonical address and is set in production.
+             */
+            const origin = (process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin).replace(/\/$/, '')
+            const workerUrl = `${origin}/api/whatsapp/broadcasts/worker`
             const cronSecret = process.env.CRON_SECRET || ''
             const qstashToken = process.env.QSTASH_TOKEN
+            chainTarget = workerUrl
             try {
                 if (qstashToken) {
                     const res = await fetch(`https://qstash.upstash.io/v2/publish/${workerUrl}`, {
@@ -619,19 +631,25 @@ export async function POST(req: Request) {
                         },
                         body: JSON.stringify({ broadcastId }),
                     })
+                    const text = await res.text().catch(() => '')
                     nextSliceQueued = res.ok
-                    if (!res.ok) console.warn('[BROADCAST WORKER] QStash refused the next slice:', res.status, await res.text().catch(() => ''))
+                    chainResult = `${res.status} ${text.slice(0, 120)}`
+                    if (!res.ok) console.warn('[BROADCAST WORKER] QStash refused the next slice:', res.status, text)
+                    else console.log('[BROADCAST WORKER] next slice queued:', text.slice(0, 120))
                 } else {
-                    await fetch(workerUrl, {
+                    const res = await fetch(workerUrl, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             ...(cronSecret ? { authorization: `Bearer ${cronSecret}` } : {}),
                         },
                         body: JSON.stringify({ broadcastId }),
-                    }).then(() => { nextSliceQueued = true }).catch(() => {})
+                    })
+                    nextSliceQueued = res.ok
+                    chainResult = `direct ${res.status}`
                 }
-            } catch (chainErr) {
+            } catch (chainErr: any) {
+                chainResult = `failed: ${String(chainErr?.message ?? chainErr)}`
                 console.warn('[BROADCAST WORKER] could not queue the next slice (the cron will pick it up):', chainErr)
             }
         }
@@ -645,6 +663,7 @@ export async function POST(req: Request) {
             retried: retriedCount,
             remainingPending: stillToDo,
             nextSliceRequested: nextSliceQueued,
+            chain: { target: chainTarget, result: chainResult },
             /** Which header media went out, and where it came from — so a wrong picture is visible. */
             headerMedia: headerFormat ? { url: resolvedHeaderUrl, source: headerSource } : null,
             totals: counts,
