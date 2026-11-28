@@ -536,6 +536,41 @@ export async function POST(req: Request) {
                 .eq('id', broadcastId)
         }
 
+        /**
+         * KEEP GOING WHILE THERE IS ANYTHING LEFT.
+         *
+         * One invocation sends BATCH_LIMIT (400) recipients. A campaign of 1,336 therefore needs four
+         * invocations, and nothing chained them: the launch kicked the worker once, the slice finished
+         * cleanly at 400, and the remaining 936 sat in `pending` — the exact "it stopped here and is not
+         * sending more" a real campaign showed. The safety net is the 10-minute reconciler, which means
+         * a 1,336-person campaign would take 40 minutes and a 16,000-person one seven hours, with every
+         * gap looking like a stall.
+         *
+         * So a slice that made progress and left work behind asks for the next slice immediately.
+         * Chaining only when something was sent or attempted means a queue that is purely waiting out a
+         * per-recipient backoff stops chaining instead of spinning.
+         */
+        const stillToDo = counts.pending + counts.processing
+        const madeProgress = sentCount + failedCount + retriedCount > 0
+        const drained = stillToDo === 0
+        if (!drained && madeProgress) {
+            try {
+                const selfUrl = new URL(req.url)
+                void fetch(`${selfUrl.origin}/api/whatsapp/broadcasts/worker`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(process.env.CRON_SECRET ? { authorization: `Bearer ${process.env.CRON_SECRET}` } : {}),
+                    },
+                    body: JSON.stringify({ broadcastId }),
+                }).catch((chainErr) => {
+                    console.warn('[BROADCAST WORKER] could not chain the next slice (the cron will pick it up):', chainErr)
+                })
+            } catch {
+                /* the reconciler is the safety net */
+            }
+        }
+
         return NextResponse.json({
             success: true,
             broadcastId,
@@ -543,7 +578,8 @@ export async function POST(req: Request) {
             sent: sentCount,
             failed: failedCount,
             retried: retriedCount,
-            remainingPending: counts.pending + counts.processing,
+            remainingPending: stillToDo,
+            nextSliceRequested: !drained && madeProgress,
             totals: counts,
         })
 

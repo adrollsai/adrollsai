@@ -525,6 +525,19 @@ head('8. One resolver, used by the preview and the launch');
   check('and rows abandoned by a dead worker go back in the queue', /status: 'pending', updated_at/.test(cron) && /STALE_PROCESSING_MINUTES/.test(cron));
   check('a campaign with rows still in flight is not settled', /in\('status', \['pending', 'processing'\]\)/.test(cron));
 
+  /**
+   * A campaign must drain without a human pressing Resume.
+   *
+   * One worker invocation sends 400 recipients. Measured on production: a 1,336-person campaign sent
+   * 400 and then stopped — the remaining 936 sat in `pending` for hours because nothing requested the
+   * next slice and the reconciler had not picked it up. A slice that made progress now asks for the
+   * next one itself.
+   */
+  const workerSource = fs.readFileSync('app/api/whatsapp/broadcasts/worker/route.ts', 'utf8');
+  check('a slice that made progress requests the next one', /nextSliceRequested: !drained && madeProgress/.test(workerSource));
+  check('and it stops chaining when the queue is only waiting out a backoff', /const madeProgress = sentCount \+ failedCount \+ retriedCount > 0/.test(workerSource));
+  check('the batch size is explicit, so the chain has a unit', /const BATCH_LIMIT = \d+/.test(workerSource), /BATCH_LIMIT = (\d+)/.exec(workerSource)?.[1]);
+
   const tabs = page.slice(page.indexOf("{(['broadcasts', 'templates'] as const).map"), page.indexOf("{(['broadcasts', 'templates'] as const).map") + 400);
   check('the tab bar offers campaigns and templates only', /'broadcasts'/.test(tabs) && /'templates'/.test(tabs), tabs.split('\n')[0]);
   check('Drips are gone from this screen', !/"Drips"/.test(page) && !/Follow-up Drip Campaigns/.test(page));
