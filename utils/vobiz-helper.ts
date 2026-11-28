@@ -552,6 +552,35 @@ export async function triggerVobizOutboundCall(
 
     console.log(`[VOBIZ HELPER] Initiating outbound call to ${cleanPhone} from ${callerId} (User: ${profileId})...`)
 
+    /**
+     * THE AI MUST BE ABLE TO SPEAK BEFORE THE PHONE RINGS.
+     *
+     * Gemini's credits ran out and the dialler kept dialling: the prospect answered, Vobiz started
+     * billing, and the bridge could not produce a single word. Telephony money was spent to deliver
+     * silence. The AI is the entire reason for the call, so its credit state is now a precondition
+     * of placing one — checked here, immediately before the carrier request that actually costs
+     * money, in addition to the tenant's own credit check further up.
+     */
+    try {
+        const { assertAiVoiceReady } = await import('@/lib/voice/gemini-credit-gate')
+        const aiReady = await assertAiVoiceReady()
+        if (!aiReady.ok) {
+            console.warn(`[VOBIZ HELPER] Dial blocked (${aiReady.source}): ${aiReady.reason}`)
+            if (leadId) {
+                try {
+                    await supabaseAdmin
+                        .from('leads')
+                        .update({ voice_call_status: 'not_called' })
+                        .eq('id', leadId)
+                } catch { /* the refusal matters more than the status write */ }
+            }
+            return { success: false, error: aiReady.reason }
+        }
+    } catch (gateErr: any) {
+        // A failure inside the gate itself must not become a silent no-dialling outage.
+        console.warn(`[VOBIZ HELPER] AI readiness check errored, proceeding: ${gateErr?.message || gateErr}`)
+    }
+
     try {
         // The number and the account that authorises it must never disagree: an explicit channel wins,
         // then a caller-supplied number keeps the credentials it came with, and a rotated DID is dialled

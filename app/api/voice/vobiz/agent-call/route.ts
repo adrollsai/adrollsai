@@ -305,6 +305,20 @@ Output JSON ONLY with the following schema:
 
         console.log(`[AGENT CALL API] Initiating Vobiz call: ${effectiveCallerId} -> ${cleanTo} (Session: ${effectiveSessionId}, Auth: ${effectiveAuthId})`)
 
+        /**
+         * THIS ROUTE DIALS VOBIA DIRECTLY, so it does not pass through the credit check in
+         * `triggerVobizOutboundCall` and needs its own. Same reason: the AI is the whole point of
+         * the call, and a call placed while Gemini has no credit bills the carrier for silence.
+         */
+        {
+            const { assertAiVoiceReady } = await import('@/lib/voice/gemini-credit-gate')
+            const aiReady = await assertAiVoiceReady()
+            if (!aiReady.ok) {
+                console.warn(`[AGENT CALL API] Dial blocked (${aiReady.source}): ${aiReady.reason}`)
+                return NextResponse.json({ error: aiReady.reason, aiVoiceReady: false }, { status: 503 })
+            }
+        }
+
         const vobizRes = await fetch(vobizUrl, {
             method: 'POST',
             headers: {

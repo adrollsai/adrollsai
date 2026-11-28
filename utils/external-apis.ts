@@ -3,6 +3,7 @@ import { generateText } from 'ai';
 import { google } from '@ai-sdk/google';
 import { MEDIA_MODELS } from '../lib/agent/media-models';
 import { DEFAULT_IMAGE_RATIO, providerImageRequest } from '../lib/agent/media-ratios';
+import { markGeminiOutOfCredit } from '../lib/voice/gemini-credit-gate';
 
 /**
  * Read the Kie key lazily, per call.
@@ -1023,6 +1024,16 @@ export async function callGeminiWithUsageOriginal(prompt: string, imageUrls?: st
 
     } catch (e: any) {
         console.error("[Gemini Native Error]", e);
+        /**
+         * TEACH THE DIAL GATE FROM A REAL FAILURE.
+         *
+         * A 402 from any Gemini caller is proof the wallet is empty, and it is free evidence —
+         * far better than waiting for the next phone call to discover it. The gate refuses to
+         * place outbound calls while this is true.
+         */
+        try {
+            markGeminiOutOfCredit(String(e?.message || e));
+        } catch { /* the gate is optional to this module */ }
         throw new Error(`Gemini Native Error: ${e.message}`);
     }
 }
