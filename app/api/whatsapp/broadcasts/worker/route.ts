@@ -12,6 +12,7 @@ import {
     refreshBroadcastStats,
 } from '@/lib/whatsapp/broadcast-progress'
 import { normaliseWhatsAppPhone } from '@/lib/whatsapp/audience'
+import { fieldForPlaceholder, readVariableMappings, resolveVariableValue } from '@/lib/whatsapp/template-variables'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300 // Max 5 minutes for serverless processing
@@ -169,6 +170,13 @@ export async function POST(req: Request) {
         const metaUrl = `https://graph.facebook.com/v20.0/${phoneId}/messages`
         const templateName = broadcast.template_name
 
+        /**
+         * The placeholder mapping the owner chose when the campaign was built. Stored on the campaign
+         * (migration 22) rather than assumed, and empty for campaigns created before that column —
+         * which then fall back to the historical name / project / business defaults.
+         */
+        const variableMappings = readVariableMappings((broadcast as any).variable_mappings)
+
         // Fetch template details to get exact language, header format, and parameter count
         let templateLanguageCode = 'en_US'
         let templateVarCount = 0
@@ -293,11 +301,24 @@ export async function POST(req: Request) {
                 const property = (properties || []).find((p: any) => p.id === lead?.property_id)
                 const propertyTitle = property ? property.title : 'Premium Listings'
 
+                /**
+                 * THE PLACEHOLDERS, FILLED FROM THE MAPPING THE OWNER CHOSE.
+                 *
+                 * This used to be positional and hardcoded: {{1}} name, {{2}} project, {{3}} business.
+                 * The composer offered a mapping control that was never stored, so a template whose
+                 * {{2}} was an offer or a price went out with the project title in that slot on every
+                 * single message. `fieldForPlaceholder` reads the campaign's stored mapping and falls
+                 * back to the old defaults for campaigns written before the column existed.
+                 */
                 let bodyParameters: any[] = []
                 if (templateVarCount > 0) {
                     for (let i = 1; i <= templateVarCount; i++) {
-                        let val = i === 1 ? (lead?.name || 'Valued Customer') : i === 2 ? propertyTitle : businessName
-                        val = val.replace(/[\u3164\u200B-\u200D\uFEFF]/g, '').trim() || 'Valued Customer'
+                        const field = fieldForPlaceholder(variableMappings, i)
+                        const val = resolveVariableValue(field, {
+                            lead: lead ?? null,
+                            propertyTitle,
+                            businessName,
+                        })
                         bodyParameters.push({ type: 'text', text: val })
                     }
                 }

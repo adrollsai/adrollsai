@@ -39,6 +39,7 @@ import {
 import { toast } from 'sonner';
 import WhatsAppLivePreview from '@/components/WhatsAppLivePreview';
 import WhatsAppTemplateMediaPicker from '@/components/WhatsAppTemplateMediaPicker';
+import { LEGACY_VARIABLE_DEFAULTS, TEMPLATE_VARIABLE_FIELDS } from '@/lib/whatsapp/template-variables';
 
 /* ── shapes shared with the server ─────────────────────────────────────────────────────────────── */
 
@@ -186,6 +187,12 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
   const [templateName, setTemplateName] = React.useState('');
   const [headerMediaUrl, setHeaderMediaUrl] = React.useState('');
   const [scheduledAt, setScheduledAt] = React.useState('');
+  /**
+   * What each template placeholder is filled with. This choice is now stored on the campaign
+   * (migration 22) and read by the worker; before that it was collected here and thrown away, so a
+   * template whose {{2}} was an offer went out with the project title in that slot on every message.
+   */
+  const [variableMappings, setVariableMappings] = React.useState<Record<string, string>>({});
 
   /** Picked values per rule kind. */
   const [picked, setPicked] = React.useState<Record<RuleKind, string[]>>({
@@ -355,6 +362,19 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
     return body?.text || 'Hello {{1}}, here is an update from {{3}}.';
   }, [templates, templateName]);
 
+  /** The placeholders this template actually asks for, in order. */
+  const placeholders = React.useMemo(() => {
+    const found: number[] = [];
+    const pattern = /\{\{(\d+)\}\}/g;
+    let hit: RegExpExecArray | null = pattern.exec(bodyText);
+    while (hit) {
+      const value = Number(hit[1]);
+      if (Number.isFinite(value)) found.push(value);
+      hit = pattern.exec(bodyText);
+    }
+    return Array.from(new Set(found)).sort((a, b) => a - b);
+  }, [bodyText]);
+
   const launch = async () => {
     setLaunchError('');
     if (!templateName) {
@@ -379,6 +399,7 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
           templateName,
           headerMediaUrl: headerMediaUrl || undefined,
           scheduledAt: scheduledAt || undefined,
+          variableMappings,
           audience: audienceBody,
           impersonateId: userId,
         }),
@@ -528,7 +549,7 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
               </div>
             )}
             {templateName && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                 <WhatsAppLivePreview
                   headerType={headerType === 'IMAGE' || headerType === 'VIDEO' || headerType === 'DOCUMENT' ? headerType : 'TEXT'}
                   headerMediaUrl={headerMediaUrl}
@@ -537,9 +558,39 @@ export default function BroadcastComposerModal({ userId, templates, onClose, onL
                   samplePropertyTitle="your project"
                   sampleBusinessName="your business"
                 />
-                <p className="mt-2 text-[10px] text-slate-500 font-semibold">
-                  Placeholders fill from each person&apos;s record: {'{{1}}'} name, {'{{2}}'} project, {'{{3}}'} your business name.
-                </p>
+                {placeholders.length > 0 && (
+                  <div className="pt-1 space-y-1.5">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      What each blank in this template should say
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {placeholders.map((index) => (
+                        <label key={index} className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5 shrink-0">
+                            {`{{${index}}}`}
+                          </span>
+                          <select
+                            value={variableMappings[String(index)] ?? LEGACY_VARIABLE_DEFAULTS[String(index)] ?? 'business_name'}
+                            onChange={(event) =>
+                              setVariableMappings((current) => ({ ...current, [String(index)]: event.target.value }))
+                            }
+                            className="flex-1 min-w-0 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold outline-none cursor-pointer"
+                          >
+                            {TEMPLATE_VARIABLE_FIELDS.map((field) => (
+                              <option key={field.value} value={field.value}>
+                                {field.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-semibold">
+                      Each person&apos;s own record fills the blank. A field that is empty falls back to your business
+                      name, so the message never arrives with a gap.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

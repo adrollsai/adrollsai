@@ -312,9 +312,81 @@ head('6. A delivered message stays delivered when the person taps a button');
   check('three clicked recipients read as three delivered, not as none', clickedOnly.sent === 3 && clickedOnly.total === 3, `${clickedOnly.sent}/${clickedOnly.total}`);
 }
 
-/* ── 7. the wiring ───────────────────────────────────────────────────────────────────────────── */
+/* ── 7. the template placeholders ─────────────────────────────────────────────────────────────── */
 
-head('7. One resolver, used by the preview and the launch');
+head('7. The template placeholders say what the owner chose');
+
+{
+  const {
+    LEGACY_VARIABLE_DEFAULTS,
+    TEMPLATE_VARIABLE_FIELDS,
+    fieldForPlaceholder,
+    readVariableMappings,
+    resolveVariableValue,
+    variableMappingsForWrite,
+  } = await import('../lib/whatsapp/template-variables');
+
+  const context = {
+    lead: {
+      name: 'Rahul Sharma',
+      phone: '9876543210',
+      email: 'rahul@example.com',
+      csv_audience: 'dussehra, test',
+      pipeline_stage: 'Contacted',
+    },
+    propertyTitle: 'The Marq — Sector 82',
+    businessName: 'Nobogent',
+  };
+
+  check(
+    'the fields the composer offers are the fields the worker can fill',
+    TEMPLATE_VARIABLE_FIELDS.length === 7,
+    TEMPLATE_VARIABLE_FIELDS.map((field) => field.value).join(','),
+  );
+  check('a name fills from the lead', resolveVariableValue('name', context) === 'Rahul Sharma');
+  check('a project title fills from the campaign', resolveVariableValue('property_title', context) === 'The Marq — Sector 82');
+  check('a business name fills from the account', resolveVariableValue('business_name', context) === 'Nobogent');
+  check('a phone fills from the lead', resolveVariableValue('phone', context) === '9876543210');
+  check('a stage fills from the lead', resolveVariableValue('pipeline_stage', context) === 'Contacted');
+  check(
+    'an audience tag takes the first list, not the whole comma string',
+    resolveVariableValue('csv_audience', context) === 'dussehra',
+    resolveVariableValue('csv_audience', context),
+  );
+  check(
+    'an empty field falls back to the business name, never a blank parameter',
+    resolveVariableValue('email', { lead: { name: 'No Email' }, businessName: 'Nobogent' }) === 'Nobogent',
+  );
+
+  const chosen = readVariableMappings({ '1': 'name', '2': 'csv_audience' });
+  check('a stored mapping is read back', chosen['2'] === 'csv_audience', JSON.stringify(chosen));
+  check('placeholder 1 uses the mapping', fieldForPlaceholder(chosen, 1) === 'name');
+  check('placeholder 2 uses the mapping rather than the old positional default', fieldForPlaceholder(chosen, 2) === 'csv_audience');
+  check('an unmapped placeholder keeps the historical default', fieldForPlaceholder(chosen, 3) === LEGACY_VARIABLE_DEFAULTS['3'], fieldForPlaceholder(chosen, 3));
+  check('a field the worker does not know is ignored, not stored', readVariableMappings({ '1': 'password' })['1'] === undefined);
+  check('junk is ignored', Object.keys(readVariableMappings('not json')).length === 0);
+  check('a JSON string is accepted (the column arrives either way)', readVariableMappings('{"1":"phone"}')['1'] === 'phone');
+  check('nothing chosen writes nothing', variableMappingsForWrite({}) === null);
+  check('a real choice is written', variableMappingsForWrite({ '2': 'property_title' })?.['2'] === 'property_title');
+
+  const worker = fs.readFileSync('app/api/whatsapp/broadcasts/worker/route.ts', 'utf8');
+  const create = fs.readFileSync('app/api/whatsapp/broadcasts/route.ts', 'utf8');
+  const composer = fs.readFileSync('components/whatsapp/BroadcastComposerModal.tsx', 'utf8');
+  const migration = fs.readFileSync('sql/migrations/22_broadcast_variable_mappings.sql', 'utf8');
+
+  check('the worker reads the stored mapping', /readVariableMappings\(\(broadcast as any\)\.variable_mappings\)/.test(worker));
+  check('and fills each placeholder from it', /fieldForPlaceholder\(variableMappings, i\)/.test(worker));
+  check('the old positional guess is gone', !/i === 1 \? \(lead\?\.name/.test(worker));
+  check('the launch stores the mapping', /variable_mappings: mappingsForWrite/.test(create));
+  check('and still creates the campaign on a database without the column', /insert\(baseRow\)/.test(create));
+  check('the composer asks for the mapping', /variableMappings/.test(composer) && /TEMPLATE_VARIABLE_FIELDS/.test(composer));
+  check('with a select per placeholder the template actually contains', /placeholders\.map/.test(composer));
+  check('the migration exists and adds the column', /ADD COLUMN IF NOT EXISTS variable_mappings JSONB/.test(migration));
+}
+
+/* ── 8. the wiring ───────────────────────────────────────────────────────────────────────────── */
+
+head('8. One resolver, used by the preview and the launch');
 
 {
   const preview = fs.readFileSync('app/api/whatsapp/broadcasts/preview/route.ts', 'utf8');
@@ -340,6 +412,11 @@ head('7. One resolver, used by the preview and the launch');
   check('the catalogue offers the account\'s REAL stages', /stages: toList\(stages\)/.test(catalogue));
   check('every option says how many of those people can actually be messaged', /reachable/.test(catalogue));
   check('there is a live person search for hand-picking', /digits\.length >= 3/.test(catalogue));
+
+  const cron = fs.readFileSync('app/api/cron/whatsapp-broadcasts/route.ts', 'utf8');
+  check('a campaign with nothing left to send is judged, not assumed delivered', /finalStatusFor\(counts\)/.test(cron));
+  check('and rows abandoned by a dead worker go back in the queue', /status: 'pending', updated_at/.test(cron) && /STALE_PROCESSING_MINUTES/.test(cron));
+  check('a campaign with rows still in flight is not settled', /in\('status', \['pending', 'processing'\]\)/.test(cron));
 
   const tabs = page.slice(page.indexOf("{(['broadcasts', 'templates'] as const).map"), page.indexOf("{(['broadcasts', 'templates'] as const).map") + 400);
   check('the tab bar offers campaigns and templates only', /'broadcasts'/.test(tabs) && /'templates'/.test(tabs), tabs.split('\n')[0]);

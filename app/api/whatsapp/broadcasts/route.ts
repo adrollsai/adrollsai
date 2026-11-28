@@ -424,24 +424,44 @@ export async function POST(req: Request) {
             console.warn('[BROADCAST API] launching despite health blockers (force=true):', health.blockers)
         }
 
-        // Create the broadcast record with fallback
+        /**
+         * Create the campaign, recording what each placeholder means.
+         *
+         * The mapping used to be read from the request and dropped on the floor: nothing stored it, so
+         * the worker filled {{1}}, {{2}}, {{3}} positionally and a template whose second placeholder
+         * was an offer sent the project title instead. Migration 22 added `variable_mappings`; a
+         * database that has not run it yet is handled by retrying without the column, because a
+         * missing optional column must not stop a campaign from being created.
+         */
+        const { variableMappingsForWrite } = await import('@/lib/whatsapp/template-variables')
+        const mappingsForWrite = variableMappingsForWrite(variableMappings)
+        const baseRow: Record<string, any> = {
+            user_id: targetUserId,
+            title: effectiveTitle,
+            template_name: templateName,
+            recipient_stage: audienceLabel,
+            recipient_property_id: recipientPropertyId || null,
+            recipient_csv_audience: recipientCsvAudience || null,
+            scheduled_at: scheduledAt || null,
+            status: scheduledAt ? 'pending' : 'processing',
+            created_at: new Date().toISOString(),
+        }
+
         let broadcast: any = null
-        const { data: bData, error: cErr } = await supabase
+        let { data: bData, error: cErr } = await supabase
             .from('whatsapp_broadcasts')
-            .insert({
-                user_id: targetUserId,
-                title: effectiveTitle,
-                template_name: templateName,
-                recipient_stage: audienceLabel,
-                recipient_property_id: recipientPropertyId || null,
-                recipient_csv_audience: recipientCsvAudience || null,
-                scheduled_at: scheduledAt || null,
-                status: scheduledAt ? 'pending' : 'processing',
-                created_at: new Date().toISOString()
-            })
+            .insert({ ...baseRow, ...(mappingsForWrite ? { variable_mappings: mappingsForWrite } : {}) })
             .select()
             .single()
 
+        // Older database: no `variable_mappings` (or no `recipient_csv_audience`) yet.
+        if (cErr) {
+            ;({ data: bData, error: cErr } = await supabase
+                .from('whatsapp_broadcasts')
+                .insert(baseRow)
+                .select()
+                .single())
+        }
         if (cErr) {
             const { data: bDataFallback, error: cErrFallback } = await supabase
                 .from('whatsapp_broadcasts')

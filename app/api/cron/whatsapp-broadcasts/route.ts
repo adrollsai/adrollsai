@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js'
+import { exactCounts, finalStatusFor, refreshBroadcastStats } from '@/lib/whatsapp/broadcast-progress'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -10,6 +11,15 @@ const supabaseAdmin = createSupabaseAdmin(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
 )
+
+/**
+ * How long a row may sit in `processing` before it is assumed abandoned.
+ *
+ * The worker claims a slice by flipping rows to `processing`; if that request dies mid-flight (a
+ * timeout, a deploy, a 300-second cut) those rows belong to nobody. Nothing re-queued them: the
+ * worker only claims `pending`, and the reconciler below treated "no pending rows" as "finished".
+ */
+const STALE_PROCESSING_MINUTES = 15
 
 export async function GET(req: Request) {
     return handleReconciliation(req)
@@ -59,22 +69,58 @@ async function handleReconciliation(req: Request) {
         const results = []
 
         for (const broadcast of activeBroadcasts) {
-            // Check if there are pending recipients
+            /**
+             * RECLAIM WHAT A DEAD WORKER LEFT BEHIND.
+             *
+             * A row claimed as `processing` by a request that then died belongs to nobody: the worker
+             * only claims `pending`, so it would never be retried, and this reconciler used to count
+             * only `pending` and declare the campaign finished. Both are fixed here — first the stale
+             * claims go back in the queue, then the campaign is judged on what actually happened.
+             */
+            const staleBefore = new Date(Date.now() - STALE_PROCESSING_MINUTES * 60_000).toISOString()
+            const { data: reclaimed } = await supabaseAdmin
+                .from('whatsapp_broadcast_recipients')
+                .update({ status: 'pending', updated_at: new Date().toISOString() })
+                .eq('broadcast_id', broadcast.id)
+                .eq('status', 'processing')
+                .lt('updated_at', staleBefore)
+                .select('id')
+
             const { count: pendingCount } = await supabaseAdmin
                 .from('whatsapp_broadcast_recipients')
                 .select('id', { count: 'exact', head: true })
                 .eq('broadcast_id', broadcast.id)
-                .eq('status', 'pending')
+                .in('status', ['pending', 'processing'])
 
             if (!pendingCount || pendingCount === 0) {
-                // All recipients finished, mark sent
+                /**
+                 * NOTHING LEFT TO SEND — but "nothing left" is not the same as "delivered".
+                 *
+                 * This used to mark the campaign `sent` whenever no rows were pending, so a campaign
+                 * whose every message was refused (the 131042 payment case) was filed as a success.
+                 * `finalStatusFor` is the rule the worker already uses: delivered / partial / failed.
+                 */
+                const counts = await refreshBroadcastStats(supabaseAdmin, broadcast.id)
                 await supabaseAdmin
                     .from('whatsapp_broadcasts')
-                    .update({ status: 'sent', sent_at: new Date().toISOString() })
+                    .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString() })
                     .eq('id', broadcast.id)
 
-                results.push({ broadcastId: broadcast.id, title: broadcast.title, action: 'marked_sent' })
+                results.push({
+                    broadcastId: broadcast.id,
+                    title: broadcast.title,
+                    action: 'settled',
+                    status: finalStatusFor(counts),
+                    delivered: counts.sent,
+                    failed: counts.failed,
+                    blocked: counts.blocked,
+                    reclaimed: (reclaimed ?? []).length,
+                })
                 continue
+            }
+
+            if ((reclaimed ?? []).length) {
+                console.log(`[BROADCAST RECONCILER CRON] ${broadcast.id}: reclaimed ${(reclaimed ?? []).length} abandoned row(s)`)
             }
 
             console.log(`[BROADCAST RECONCILER CRON] Found ${pendingCount} pending recipients for broadcast ${broadcast.id} (${broadcast.title}). Triggering worker...`)
