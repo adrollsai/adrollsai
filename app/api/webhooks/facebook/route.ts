@@ -1661,19 +1661,32 @@ export async function POST(request: Request) {
                                         }
                                     }
 
-                                    // Fallback: check across all leads by phone if still not resolved
+                                    /**
+                                     * FALLBACK WITHIN THE ACCOUNT — NEVER ACROSS ACCOUNTS.
+                                     *
+                                     * This used to be labelled "check across all leads by phone" and did
+                                     * exactly that: no `user_id` filter. So a WhatsApp message arriving on
+                                     * ONE business's number could match a lead belonging to a DIFFERENT
+                                     * business, and every later update in this handler (assignment, source,
+                                     * campaign_id, meta_ad_origin) would then be applied to that foreign
+                                     * lead. Two tenants' data, joined by a phone number.
+                                     *
+                                     * The intent was to catch a lead stored in a different FORMAT, which is
+                                     * still worth doing — but only inside the account that owns this number.
+                                     */
                                     if (!latestLead && cleanFrom.replace(/\D/g, '').slice(-10).length >= 10) {
-                                        const { data: leadAnyTenant } = await supabaseAdmin
+                                        const { data: leadSameTenant } = await supabaseAdmin
                                             .from('leads')
                                             .select('id, name, phone, status, custom_fields, booked_time, pipeline_stage, assigned_to, ad_name, campaign_id, source, facebook_lead_id, form_id, form_name, voice_call_status, voice_call_scheduled_at')
+                                            .eq('user_id', ownerUserId)
                                             .ilike('phone', `%${cleanFrom.replace(/\D/g, '').slice(-10)}%`)
                                             .order('created_at', { ascending: false, nullsFirst: false })
                                             .limit(1)
                                             .maybeSingle();
 
-                                        if (leadAnyTenant) {
-                                            latestLead = leadAnyTenant;
-                                            console.log(`[Flow] Matched lead across accounts by phone: ${latestLead.name} (${latestLead.phone}), assigned_to: ${latestLead.assigned_to || 'none'}`);
+                                        if (leadSameTenant) {
+                                            latestLead = leadSameTenant;
+                                            console.log(`[Flow] Matched lead in this account by phone: ${latestLead.name} (${latestLead.phone}), assigned_to: ${latestLead.assigned_to || 'none'}`);
                                         }
                                     }
 
@@ -4039,6 +4052,20 @@ RULES:
 
           let name = '', phone = '', email = ''
           const customFields: Record<string, any> = {}
+          /**
+           * THE FORM'S OWN QUESTION ORDER, STORED AS AN ARRAY BECAUSE jsonb WILL NOT KEEP IT.
+           *
+           * Answers are written into `custom_fields` as keys. Postgres stores that as jsonb,
+           * which does NOT preserve insertion order — it re-orders keys its own way, and the
+           * order can differ per row once merges and re-submissions have touched the object.
+           * The lead page then rendered answers with `Object.entries(custom_fields)`, so the
+           * SAME form produced a different question order on different leads: #1 Team size on
+           * one, #1 Market on another, same five questions, same answers, different layout.
+           *
+           * Meta gives `field_data` in the form's true order. An array keeps that order through
+           * jsonb untouched, so the page can sort by it.
+           */
+          const formFieldOrder: string[] = []
           let firstName = '', lastName = ''
           fbLead.field_data?.forEach((field: any) => {
             if (!field.name || !field.values || field.values.length === 0) return;
@@ -4046,6 +4073,8 @@ RULES:
             const fieldName = field.name.toLowerCase().trim()
             const fieldValue = (typeof field.values[0] === 'string' ? field.values[0] : String(field.values[0] || '')).trim()
             if (!fieldValue) return
+
+            if (!formFieldOrder.includes(fieldName)) formFieldOrder.push(fieldName)
 
             if (
               fieldName.includes('full_name') || 
@@ -4512,6 +4541,8 @@ RULES:
               ...cf,
               ...(customFields || {}),
               all_facebook_lead_ids: updatedAllIds,
+              // A re-submission carries the form's order again; keep the latest one.
+              ...(formFieldOrder.length ? { form_field_order: formFieldOrder } : {}),
               is_instant_form: true,
               qualification_completed: true,
               is_reopened: true,
@@ -4672,7 +4703,14 @@ RULES:
             facebook_created_at: fbLead.created_time,
             form_id: fbLead.form_id,
             form_name: formName,
-            custom_fields: { ...(customFields || {}), is_instant_form: true, qualification_completed: true, all_facebook_lead_ids: leadgen_id ? [String(leadgen_id)] : [] },
+            custom_fields: {
+              ...(customFields || {}),
+              is_instant_form: true,
+              qualification_completed: true,
+              all_facebook_lead_ids: leadgen_id ? [String(leadgen_id)] : [],
+              // The form's question order, so the lead page can render it the same way every time.
+              ...(formFieldOrder.length ? { form_field_order: formFieldOrder } : {}),
+            },
             pipeline_stage: 'New Lead',
             status: 'New Lead',
             ad_name: adCampaignString,

@@ -11,6 +11,8 @@ import { isAvailable, setSessionStatus, appendEvents } from '@/lib/agent/harness
 import { createEvent } from '@/lib/agent/harness/events';
 import { enqueueRun, runsAvailableCheck, listRunsForSession } from '@/lib/agent/harness/runs';
 import { persistStep, persistTurnError, maybeAutoTitle } from '@/lib/agent/harness/persist';
+import { buildDiscoverableTools, discoveryPromptSection } from '@/lib/agent/harness/tool-proxy';
+import { createTurnGuard } from '@/lib/agent/harness/turn-guard';
 import { extractImageAttachments, loadImageParts } from '@/lib/agent/harness/attachments';
 import {
   turnStopConditions,
@@ -396,15 +398,49 @@ export async function POST(req: Request) {
       }
     };
 
+    /**
+     * THE SAME LEAN SURFACE AS THE LIVE RUNNER — THIS ROUTE WAS THE ONLY PLACE THAT PAID FOR ALL OF IT.
+     *
+     * Measured: `createAgentContext` returns 36–114 tools on an ordinary request, and their JSON
+     * schemas are ~8–40k tokens. The live path (`/api/agent/v2/runs/stream` → runner) has always sent
+     * only a hot subset plus `find_tools`/`call_tool`, because discovery was applied THERE and not
+     * here. So a turn that fell back to this route sent every schema, on every step — the exact cost
+     * the rest of the work removed everywhere else.
+     *
+     * Both paths now present the same surface, and the same turn guard bounds the results and refuses
+     * loops, so a fallback turn cannot behave like a different, more expensive agent.
+     */
+    const turnGuard = createTurnGuard();
+    const guarded: Record<string, any> = {};
+    for (const [name, def] of Object.entries(tools as Record<string, any>)) {
+      const original = (def as any)?.execute;
+      if (typeof original !== 'function') { guarded[name] = def; continue; }
+      guarded[name] = {
+        ...(def as any),
+        execute: async (args: any, options?: any) => {
+          const refusal = turnGuard.before(name, args);
+          if (refusal) return refusal;
+          return turnGuard.after(name, args, await original(args, options));
+        },
+      };
+    }
+    const discovery = buildDiscoverableTools(guarded);
+    const leanTools = discovery.tools;
+    const leanSystemPrompt = `${systemPrompt}\n\n${discoveryPromptSection()}`;
+    console.log(
+      `[Nobo Agent] tool surface: ${discovery.exposed.length} inline, ${discovery.discoverable} discoverable ` +
+        `(was ${Object.keys(tools).length} inline)`,
+    );
+
     let result;
     const turnStartedAt = Date.now();
     try {
       result = streamText({
         model,
-        system: systemPrompt,
+        system: leanSystemPrompt,
         messages: modelMessages,
         stopWhen: turnStopConditions(turnStartedAt, 'Nobo Agent', stopTracker),
-        tools,
+        tools: leanTools,
         onStepFinish,
         onFinish,
         onAbort,
@@ -413,10 +449,10 @@ export async function POST(req: Request) {
       console.warn('[Nobo Agent] Primary model failed, falling back to Gemini Flash:', modelErr?.message);
       result = streamText({
         model: google('gemini-2.5-flash'),
-        system: systemPrompt,
+        system: leanSystemPrompt,
         messages: modelMessages,
         stopWhen: turnStopConditions(turnStartedAt, 'Nobo Agent', stopTracker),
-        tools,
+        tools: leanTools,
         onStepFinish,
         onFinish,
         onAbort,
