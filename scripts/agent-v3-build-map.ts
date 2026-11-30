@@ -257,6 +257,48 @@ function main() {
 
   // ── schema.md ──
   const s: string[] = ['# The database', '', `${tables.length} tables, generated from \`supabase/database.types.ts\`.`, '', 'Read this before guessing a table or column name. The SQL read tool is scoped to the', 'calling tenant by row-level security, so these are the shapes you will actually see.', ''];
+  /**
+   * COLUMNS WHOSE CONTENTS ARE INVISIBLE FROM THEIR NAMES.
+   *
+   * `database.types.ts` says `configurations: string`. It does not say that the string is a JSON blob
+   * whose `tags` array holds the INTERNAL PROJECT NAMES — the single most useful thing in this
+   * catalogue, and the one thing no column name hints at.
+   *
+   * Measured cost of leaving it out: an owner asked for "a creative for Gulnar Serene". The agent
+   * searched `title` and `description`, found nothing, wrote five near-identical search scripts and
+   * told the customer their project was not in the catalogue. It was — with a Meta campaign running.
+   * The name had been inside `configurations` the whole time.
+   *
+   * Everything here is read by every agent on every run, so each line has to earn its place.
+   */
+  const JSON_COLUMNS: Array<{ table: string; column: string; note: string }> = [
+    {
+      table: 'properties',
+      column: 'configurations',
+      note:
+        'JSON. `configurations.tags` is an ARRAY OF THE INTERNAL PROJECT NAMES ("Gulnaar Serene", "Gulnaar Zenium") — ' +
+        'this is where a project is actually named, because `title` is generic ("4+1BHK Luxury Apartment") and there is ' +
+        'no tags column at all. Owners misspell them, so match loosely: lib/catalog/find-product.ts. ' +
+        '`internal_tags` and `auto_gen_settings` also live in here.',
+    },
+    {
+      table: 'leads',
+      column: 'custom_fields',
+      note:
+        'JSON stored as TEXT — it is a string, never an object. Parse it, or use readJsonObject from ' +
+        'lib/flows/json-column.ts. Holds the qualification answers, next-action details, call bookkeeping and last_write_id.',
+    },
+    {
+      table: 'automations',
+      column: 'description',
+      note: 'JSON stored as TEXT: the whole flow graph. Never hand-write it — build it with buildFlow (lib/agent/tools/flows.ts).',
+    },
+  ];
+  if (JSON_COLUMNS.some((j) => tables.some((t) => t.name === j.table))) {
+    s.push('## Columns that hold JSON', '');
+    for (const j of JSON_COLUMNS) s.push(`- \`${j.table}.${j.column}\` — ${j.note}`);
+    s.push('');
+  }
   for (const t of tables) {
     s.push(`## \`${t.name}\``, '', t.columns.join(' · ') || '_(no columns)_');
     if (t.joins.length) s.push('', `joins: ${t.joins.join(', ')}`);

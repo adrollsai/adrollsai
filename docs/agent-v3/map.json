@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T06:01:08.608Z",
+  "generatedAt": "2026-11-30T14:40:58.276Z",
   "tables": [
     {
       "name": "ads",
@@ -860,6 +860,14 @@
       "methods": [
         "GET"
       ],
+      "path": "/api/agent/capability-gaps",
+      "summary": "Per-account counts, so a platform admin can see whether one tenant is hitting everything.",
+      "file": "app/api/agent/capability-gaps/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
       "path": "/api/agent/ceo/findings",
       "summary": "Filed where the owner will read it, as an ordinary agent event so it shows in the",
       "file": "app/api/agent/ceo/findings/route.ts"
@@ -1515,7 +1523,7 @@
         "POST"
       ],
       "path": "/api/cron/harness-runner",
-      "summary": "Housekeeping: dead-letter over-deadline runs and abandoned ones first.",
+      "summary": "",
       "file": "app/api/cron/harness-runner/route.ts"
     },
     {
@@ -1566,7 +1574,7 @@
         "POST"
       ],
       "path": "/api/cron/recording-sweep",
-      "summary": "Collect recordings the hangup callback could not.",
+      "summary": "",
       "file": "app/api/cron/recording-sweep/route.ts"
     },
     {
@@ -2944,6 +2952,59 @@
         "GET",
         "POST"
       ],
+      "path": "/api/voice/sarvam/config",
+      "summary": "The stored webhook config is what makes deliveries HMAC-signed.",
+      "file": "app/api/voice/sarvam/config/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/voice/sarvam/numbers",
+      "summary": "",
+      "file": "app/api/voice/sarvam/numbers/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/sarvam/status",
+      "summary": "A live health check for the Sarvam connection, for the admin panel.",
+      "file": "app/api/voice/sarvam/status/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/sarvam/test-call",
+      "summary": "",
+      "file": "app/api/voice/sarvam/test-call/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/sarvam/webhook",
+      "summary": "Raw bytes first: the signature is over the body as sent, not over re-serialised JSON.",
+      "file": "app/api/voice/sarvam/webhook/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/sarvam/webhook-config",
+      "summary": "Sarvam never returns the secret again — only the create response carries it.",
+      "file": "app/api/voice/sarvam/webhook-config/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
       "path": "/api/voice/settings",
       "summary": "Separate Twilio International number vs Vobiz Indian DID",
       "file": "app/api/voice/settings/route.ts"
@@ -3054,7 +3115,7 @@
         "POST"
       ],
       "path": "/api/voice/vobiz/xml",
-      "summary": "URL searchParams fallback",
+      "summary": "",
       "file": "app/api/voice/vobiz/xml/route.ts"
     },
     {
@@ -3341,6 +3402,11 @@
       "lines": 721
     },
     {
+      "path": "lib/ads/attribution.ts",
+      "summary": "What a campaign actually earned.",
+      "lines": 201
+    },
+    {
       "path": "lib/ads/campaign-plan.ts",
       "summary": "The one place that decides what a launched campaign actually IS.",
       "lines": 383
@@ -3416,14 +3482,14 @@
       "lines": 183
     },
     {
+      "path": "lib/agent/approval-notify.ts",
+      "summary": "The session id is ours, but it lands in a URL: never interpolate it unescaped.",
+      "lines": 154
+    },
+    {
       "path": "lib/agent/approval-outcome.ts",
       "summary": "What \"approved\" means, and what the API is allowed to say about it.",
       "lines": 95
-    },
-    {
-      "path": "lib/agent/approval-whatsapp.ts",
-      "summary": "Numbers are stored as typed (\"+91 98726 69935\"), so a plain string match never",
-      "lines": 190
     },
     {
       "path": "lib/agent/attachment-inventory.ts",
@@ -3441,14 +3507,19 @@
       "lines": 157
     },
     {
+      "path": "lib/agent/capability-gap.ts",
+      "summary": "Scheduled now so an ops board can sort by recency without joining created_at.",
+      "lines": 161
+    },
+    {
       "path": "lib/agent/ceo-findings.ts",
       "summary": "The CEO's daily findings: what the numbers say, what it means, and what we would do about it — reported, never done.",
-      "lines": 828
+      "lines": 976
     },
     {
       "path": "lib/agent/ceo-fix.ts",
       "summary": "THE CEO'S FIXES, DONE WITHOUT THE AGENT.",
-      "lines": 601
+      "lines": 696
     },
     {
       "path": "lib/agent/ceo-metrics.ts",
@@ -3541,24 +3612,29 @@
       "lines": 183
     },
     {
+      "path": "lib/agent/engine/attachment-kinds.ts",
+      "summary": "How to open an attached file, decided by what it IS rather than by what it is called.",
+      "lines": 76
+    },
+    {
       "path": "lib/agent/engine/attachments.ts",
       "summary": "Reading the attachment markers out of a user message.",
-      "lines": 61
+      "lines": 103
     },
     {
       "path": "lib/agent/engine/e2b-executor.ts",
       "summary": "The E2B adapter for the v3 verbs.",
-      "lines": 805
+      "lines": 891
     },
     {
       "path": "lib/agent/engine/loop.ts",
       "summary": "The v3 loop.",
-      "lines": 561
+      "lines": 618
     },
     {
       "path": "lib/agent/engine/prompt.ts",
-      "summary": "The v3 system prompt.",
-      "lines": 172
+      "summary": "",
+      "lines": 222
     },
     {
       "path": "lib/agent/engine/proof.ts",
@@ -3573,12 +3649,12 @@
     {
       "path": "lib/agent/engine/session.ts",
       "summary": "Composes the v3 engine into a turn the app can actually run.",
-      "lines": 647
+      "lines": 664
     },
     {
       "path": "lib/agent/engine/verbs.ts",
       "summary": "The eight verbs.",
-      "lines": 473
+      "lines": 501
     },
     {
       "path": "lib/agent/engine/whatsapp.ts",
@@ -3588,7 +3664,7 @@
     {
       "path": "lib/agent/engine/worker.ts",
       "summary": "The durable worker's view of the v3 engine.",
-      "lines": 200
+      "lines": 237
     },
     {
       "path": "lib/agent/engine/workspace.ts",
@@ -3808,7 +3884,7 @@
     {
       "path": "lib/agent/review-gate.ts",
       "summary": "The review gate: a tool that spends money or reaches a customer cannot run unreviewed.",
-      "lines": 781
+      "lines": 806
     },
     {
       "path": "lib/agent/routine-executor.ts",
@@ -3823,7 +3899,7 @@
     {
       "path": "lib/agent/routines.ts",
       "summary": "---------------------------------------------------------------- time helpers",
-      "lines": 790
+      "lines": 816
     },
     {
       "path": "lib/agent/sandbox.ts",
@@ -4178,7 +4254,7 @@
     {
       "path": "lib/agent/tools/flows.ts",
       "summary": "Authoring an automation flow, which the agent could not do at all.",
-      "lines": 737
+      "lines": 806
     },
     {
       "path": "lib/agent/tools/http.ts",
@@ -4478,7 +4554,7 @@
     {
       "path": "lib/automation/call-log-sync.ts",
       "summary": "Keeping `call_logs` and `leads` in agreement about a recording.",
-      "lines": 130
+      "lines": 261
     },
     {
       "path": "lib/automation/call-queue.ts",
@@ -4691,6 +4767,11 @@
       "lines": 108
     },
     {
+      "path": "lib/catalog/find-product.ts",
+      "summary": "FIND THE THING THE OWNER JUST NAMED.",
+      "lines": 243
+    },
+    {
       "path": "lib/catalog/product-media.ts",
       "summary": "A product's own media: what a business can attach to an offering, and how the agent sees it.",
       "lines": 218
@@ -4783,7 +4864,7 @@
     {
       "path": "lib/flows/branching.ts",
       "summary": "Branching in flows: a condition evaluated at STEP TIME, and the branch it does not take skipped.",
-      "lines": 285
+      "lines": 258
     },
     {
       "path": "lib/flows/canvas-translation.ts",
@@ -4793,7 +4874,7 @@
     {
       "path": "lib/flows/capabilities.ts",
       "summary": "The foundation: what each trigger actually hands you, and what each action actually needs.",
-      "lines": 192
+      "lines": 225
     },
     {
       "path": "lib/flows/conflicts.ts",
@@ -4808,12 +4889,12 @@
     {
       "path": "lib/flows/dry-run.ts",
       "summary": "A WhatsApp message needs a number exactly as much as a call does — this is the check that",
-      "lines": 151
+      "lines": 167
     },
     {
       "path": "lib/flows/engine.ts",
       "summary": "Flow execution engine: branch-aware traversal and condition evaluation.",
-      "lines": 334
+      "lines": 448
     },
     {
       "path": "lib/flows/ingress.ts",
@@ -4823,37 +4904,42 @@
     {
       "path": "lib/flows/internal.ts",
       "summary": "An agent name is not an id.",
-      "lines": 77
+      "lines": 234
+    },
+    {
+      "path": "lib/flows/json-column.ts",
+      "summary": "Reading a JSON-shaped TEXT column.",
+      "lines": 48
     },
     {
       "path": "lib/flows/queue-step.ts",
-      "summary": "A queue write that fails must fail the step, not be swallowed: a step marked \"done\" whose",
-      "lines": 90
+      "summary": "",
+      "lines": 202
     },
     {
       "path": "lib/flows/scheduling.ts",
       "summary": "Durable waiting, safe sending.",
-      "lines": 307
+      "lines": 351
     },
     {
       "path": "lib/flows/schema.ts",
       "summary": "Single source of truth for what a flow node is and whether anything runs it.",
-      "lines": 232
+      "lines": 250
     },
     {
       "path": "lib/flows/sequence.ts",
       "summary": "Sequences: when this happens, send that — now, then again later, or relative to an appointment.",
-      "lines": 208
+      "lines": 210
     },
     {
       "path": "lib/flows/start.ts",
       "summary": "",
-      "lines": 444
+      "lines": 664
     },
     {
       "path": "lib/flows/store.ts",
       "summary": "`payload` is read here because a step's branch gates live in it: without the payload a",
-      "lines": 221
+      "lines": 240
     },
     {
       "path": "lib/forms/lead-forms.ts",
@@ -4871,9 +4957,19 @@
       "lines": 176
     },
     {
+      "path": "lib/inbound/caller-intake.ts",
+      "summary": "An Indian mobile starts 6-9.",
+      "lines": 264
+    },
+    {
+      "path": "lib/inbound/overflow.ts",
+      "summary": "The first button's label is decided in exactly one place for the whole product, so the",
+      "lines": 859
+    },
+    {
       "path": "lib/inbound/receptionist.ts",
-      "summary": "A carrier may hand us the number as a SIP URI, with a trunk prefix, or with a leading 0 for a",
-      "lines": 653
+      "summary": "",
+      "lines": 911
     },
     {
       "path": "lib/leads/import-spreadsheet.ts",
@@ -4961,6 +5057,66 @@
       "lines": 196
     },
     {
+      "path": "lib/voice/sarvam/admin.ts",
+      "summary": "",
+      "lines": 80
+    },
+    {
+      "path": "lib/voice/sarvam/analytics.ts",
+      "summary": "2 s, then 5 s — enough for a just-ended call to be finalised upstream.",
+      "lines": 121
+    },
+    {
+      "path": "lib/voice/sarvam/client.ts",
+      "summary": "",
+      "lines": 466
+    },
+    {
+      "path": "lib/voice/sarvam/config.ts",
+      "summary": "Ours are lowercase English names; theirs are capitalised.",
+      "lines": 261
+    },
+    {
+      "path": "lib/voice/sarvam/dial.ts",
+      "summary": "",
+      "lines": 307
+    },
+    {
+      "path": "lib/voice/sarvam/index.ts",
+      "summary": "Sarvam Voice Agents (Samvaad) — one entry point for the rest of the app.",
+      "lines": 61
+    },
+    {
+      "path": "lib/voice/sarvam/languages.ts",
+      "summary": "How Sarvam binds a VOICE to a LANGUAGE — and why a call that sounds great in Hindi can sound robotic the moment the caller switches to Punjabi.",
+      "lines": 176
+    },
+    {
+      "path": "lib/voice/sarvam/payload.ts",
+      "summary": "",
+      "lines": 462
+    },
+    {
+      "path": "lib/voice/sarvam/recording-sweep.ts",
+      "summary": "Candidates: a Sarvam call that connected, has no recording yet, and still carries its",
+      "lines": 212
+    },
+    {
+      "path": "lib/voice/sarvam/signature.ts",
+      "summary": "Verifying that a webhook really came from Sarvam.",
+      "lines": 70
+    },
+    {
+      "path": "lib/voice/sarvam/types.ts",
+      "summary": "Sarvam Voice Agents (Samvaad) — shared types.",
+      "lines": 191
+    },
+    {
+      "path": "lib/webinar/sequence.ts",
+      "summary": "A webinar, as one object instead of five manual jobs.",
+      "lines": 189
+    },
+    {
       "path": "lib/whatsapp/audience.ts",
       "summary": "WHO A BROADCAST WILL ACTUALLY MESSAGE — one answer, computed one way.",
       "lines": 586
@@ -4972,8 +5128,8 @@
     },
     {
       "path": "lib/whatsapp/broadcasts.ts",
-      "summary": "A saved group is targeted the way the UI targets it: by tag, both storages.",
-      "lines": 249
+      "summary": "",
+      "lines": 303
     },
     {
       "path": "lib/whatsapp/health.ts",
@@ -5065,6 +5221,17 @@
     "REMOTION_AWS_REGION",
     "REMOTION_AWS_SITE_NAME",
     "REMOTION_RENDERER_URL",
+    "SARVAM_AGENT_NUMBER",
+    "SARVAM_API_KEY",
+    "SARVAM_APP_ID",
+    "SARVAM_APP_VERSION",
+    "SARVAM_CONNECTION_ID",
+    "SARVAM_LANGUAGE",
+    "SARVAM_ORG_ID",
+    "SARVAM_WEBHOOK_ID",
+    "SARVAM_WEBHOOK_SECRET",
+    "SARVAM_WEBHOOK_SIGNING_SECRET",
+    "SARVAM_WORKSPACE_ID",
     "SMTP_HOST",
     "SMTP_PASS",
     "SMTP_PORT",

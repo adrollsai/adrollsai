@@ -1,6 +1,6 @@
 # `lib/` — the product
 
-336 modules, one line each. **This is the section to grep.**
+355 modules, one line each. **This is the section to grep.**
 Each row is a file, its length, and what it is for. `lib/agent/` is the agent itself;
 everything else is what the agent operates on.
 
@@ -9,6 +9,7 @@ everything else is what the agent operates on.
 - `lib/ads/account-performance.ts` (383L) — What this business's advertising actually did — read once, used everywhere.
 - `lib/ads/ad-review-monitor.ts` (174L) — Watch what Meta thinks of our live ads.
 - `lib/ads/advantage-plus.ts` (721L) — How a launched campaign is configured on Meta, in one place.
+- `lib/ads/attribution.ts` (201L) — What a campaign actually earned.
 - `lib/ads/campaign-plan.ts` (383L) — The one place that decides what a launched campaign actually IS.
 - `lib/ads/creative-checks.ts` (302L) — Read an image's dimensions, and say whether it can actually be advertised.
 - `lib/ads/creative-learning.ts` (501L) — Closing the loop: what ran, how it did, and what the next creative should argue instead.
@@ -27,13 +28,14 @@ everything else is what the agent operates on.
 ## lib/agent/
 
 - `lib/agent/animatic.ts` (183L) — The animatic: the storyboard as something you can actually watch, for zero media credits.
+- `lib/agent/approval-notify.ts` (154L) — The session id is ours, but it lands in a URL: never interpolate it unescaped.
 - `lib/agent/approval-outcome.ts` (95L) — What "approved" means, and what the API is allowed to say about it.
-- `lib/agent/approval-whatsapp.ts` (190L) — Numbers are stored as typed ("+91 98726 69935"), so a plain string match never
 - `lib/agent/attachment-inventory.ts` (282L) — Ingesting what the owner attached, so their own footage can outrank generation.
 - `lib/agent/attachment-probe.ts` (131L) — The real attachment probe: `ffprobe` inside the sandbox, and the vision pass injected.
 - `lib/agent/baselines.ts` (157L) — This business's own normal — so an insight can say "compared to what?".
-- `lib/agent/ceo-findings.ts` (828L) — The CEO's daily findings: what the numbers say, what it means, and what we would do about it — reported, never done.
-- `lib/agent/ceo-fix.ts` (601L) — THE CEO'S FIXES, DONE WITHOUT THE AGENT.
+- `lib/agent/capability-gap.ts` (161L) — Scheduled now so an ops board can sort by recency without joining created_at.
+- `lib/agent/ceo-findings.ts` (976L) — The CEO's daily findings: what the numbers say, what it means, and what we would do about it — reported, never done.
+- `lib/agent/ceo-fix.ts` (696L) — THE CEO'S FIXES, DONE WITHOUT THE AGENT.
 - `lib/agent/ceo-metrics.ts` (613L) — Yesterday's numbers, gathered from the tables that actually have them.
 - `lib/agent/ceo-today.ts` (141L) — --- independent: four queries in one round trip ---
 - `lib/agent/create-intent.ts` (77L) — The chat message a Create panel submission turns into.
@@ -52,16 +54,17 @@ everything else is what the agent operates on.
 - `lib/agent/digest-ledger.ts` (151L) — CAN THIS DAY'S EMAIL SAY ANYTHING YET?
 - `lib/agent/digest.ts` (145L) — The two emails the CEO sends every day.
 - `lib/agent/engine/approval-guard.ts` (183L) — The approval guard for the app's own action endpoints.
-- `lib/agent/engine/attachments.ts` (61L) — Reading the attachment markers out of a user message.
-- `lib/agent/engine/e2b-executor.ts` (805L) — The E2B adapter for the v3 verbs.
-- `lib/agent/engine/loop.ts` (561L) — The v3 loop.
-- `lib/agent/engine/prompt.ts` (172L) — The v3 system prompt.
+- `lib/agent/engine/attachment-kinds.ts` (76L) — How to open an attached file, decided by what it IS rather than by what it is called.
+- `lib/agent/engine/attachments.ts` (103L) — Reading the attachment markers out of a user message.
+- `lib/agent/engine/e2b-executor.ts` (891L) — The E2B adapter for the v3 verbs.
+- `lib/agent/engine/loop.ts` (618L) — The v3 loop.
+- `lib/agent/engine/prompt.ts` (222L)
 - `lib/agent/engine/proof.ts` (140L) — The proof gate — the difference between an agent that is useful and one that lies.
 - `lib/agent/engine/see.ts` (57L) — The `see` verb, actually wired.
-- `lib/agent/engine/session.ts` (647L) — Composes the v3 engine into a turn the app can actually run.
-- `lib/agent/engine/verbs.ts` (473L) — The eight verbs.
+- `lib/agent/engine/session.ts` (664L) — Composes the v3 engine into a turn the app can actually run.
+- `lib/agent/engine/verbs.ts` (501L) — The eight verbs.
 - `lib/agent/engine/whatsapp.ts` (143L) — The owner's WhatsApp bot, on the v3 engine.
-- `lib/agent/engine/worker.ts` (200L) — The durable worker's view of the v3 engine.
+- `lib/agent/engine/worker.ts` (237L) — The durable worker's view of the v3 engine.
 - `lib/agent/engine/workspace.ts` (324L) — The fence around the v3 agent's workspace.
 - `lib/agent/faq-cache.ts` (69L) — 1.
 - `lib/agent/feedback-engine.ts` (120L) — 1.
@@ -105,10 +108,10 @@ everything else is what the agent operates on.
 - `lib/agent/pricing.ts` (161L) — What the agent actually costs us, in INR, in one auditable place.
 - `lib/agent/recipes/index.ts` (391L) — Reference recipes — tested pipelines the agent can pull in instead of rediscovering from scratch.
 - `lib/agent/resume-prompt.ts` (73L) — The sentence the chat sends back to the agent when a human approves a staged action.
-- `lib/agent/review-gate.ts` (781L) — The review gate: a tool that spends money or reaches a customer cannot run unreviewed.
+- `lib/agent/review-gate.ts` (806L) — The review gate: a tool that spends money or reaches a customer cannot run unreviewed.
 - `lib/agent/routine-executor.ts` (329L) — THE ROUTINE RUNS THE PIPELINE.
 - `lib/agent/routine-schedule.ts` (148L) — WHEN a routine actually runs.
-- `lib/agent/routines.ts` (790L) — ---------------------------------------------------------------- time helpers
+- `lib/agent/routines.ts` (816L) — ---------------------------------------------------------------- time helpers
 - `lib/agent/sandbox.ts` (713L) — In-memory cache of active sandboxes by userId attached to globalThis
 - `lib/agent/sandbox/artefact.ts` (144L) — `artefactExists` for the durable sandbox runner: does the artefact this step produces already live in R2?
 - `lib/agent/sandbox/credits.ts` (380L)
@@ -179,7 +182,7 @@ everything else is what the agent operates on.
 - `lib/agent/tools/data-write.ts` (402L)
 - `lib/agent/tools/deepseek_search.ts` (146L) — Query DeepSeek search endpoint or standard fallback search
 - `lib/agent/tools/file_manager.ts` (127L)
-- `lib/agent/tools/flows.ts` (737L) — Authoring an automation flow, which the agent could not do at all.
+- `lib/agent/tools/flows.ts` (806L) — Authoring an automation flow, which the agent could not do at all.
 - `lib/agent/tools/http.ts` (186L)
 - `lib/agent/tools/human_approval.ts` (253L) — Persist to agent_events table
 - `lib/agent/tools/hyperframes-render.ts` (545L) — Builds the shell script that renders a HyperFrames composition inside E2B.
@@ -248,7 +251,7 @@ everything else is what the agent operates on.
 - `lib/automation/artefact-qa.ts` (155L) — Artefact QA: the checks that decide whether a file or a page is ALLOWED OUT.
 - `lib/automation/billing.ts` (714L) — ----------------
 - `lib/automation/call-billing.ts` (82L) — What one AI phone call costs, in credits.
-- `lib/automation/call-log-sync.ts` (130L) — Keeping `call_logs` and `leads` in agreement about a recording.
+- `lib/automation/call-log-sync.ts` (261L) — Keeping `call_logs` and `leads` in agreement about a recording.
 - `lib/automation/call-queue.ts` (305L) — The calling queue: which leads are in it, in what order, and why the rest are not.
 - `lib/automation/call-receipt.ts` (681L)
 - `lib/automation/calling-cadence.ts` (249L) — Deterministic calling cadence for "fresh" leads that have not accepted an answer yet.
@@ -294,6 +297,7 @@ everything else is what the agent operates on.
 
 ## lib/catalog/
 
+- `lib/catalog/find-product.ts` (243L) — FIND THE THING THE OWNER JUST NAMED.
 - `lib/catalog/product-media.ts` (218L) — A product's own media: what a business can attach to an offering, and how the agent sees it.
 
 ## lib/crm/
@@ -330,21 +334,22 @@ everything else is what the agent operates on.
 ## lib/flows/
 
 - `lib/flows/booking-trigger.ts` (163L) — Bookings as an event a sequence can hang off.
-- `lib/flows/branching.ts` (285L) — Branching in flows: a condition evaluated at STEP TIME, and the branch it does not take skipped.
+- `lib/flows/branching.ts` (258L) — Branching in flows: a condition evaluated at STEP TIME, and the branch it does not take skipped.
 - `lib/flows/canvas-translation.ts` (343L) — Translating what the canvas draws into what the runner can execute.
-- `lib/flows/capabilities.ts` (192L) — The foundation: what each trigger actually hands you, and what each action actually needs.
+- `lib/flows/capabilities.ts` (225L) — The foundation: what each trigger actually hands you, and what each action actually needs.
 - `lib/flows/conflicts.ts` (63L) — Triggers are validated against the runner's vocabulary by the flow builder; this module only needs their identity, so it stays free of that dependency.
 - `lib/flows/delivery.ts` (463L)
-- `lib/flows/dry-run.ts` (151L) — A WhatsApp message needs a number exactly as much as a call does — this is the check that
-- `lib/flows/engine.ts` (334L) — Flow execution engine: branch-aware traversal and condition evaluation.
+- `lib/flows/dry-run.ts` (167L) — A WhatsApp message needs a number exactly as much as a call does — this is the check that
+- `lib/flows/engine.ts` (448L) — Flow execution engine: branch-aware traversal and condition evaluation.
 - `lib/flows/ingress.ts` (263L)
-- `lib/flows/internal.ts` (77L) — An agent name is not an id.
-- `lib/flows/queue-step.ts` (90L) — A queue write that fails must fail the step, not be swallowed: a step marked "done" whose
-- `lib/flows/scheduling.ts` (307L) — Durable waiting, safe sending.
-- `lib/flows/schema.ts` (232L) — Single source of truth for what a flow node is and whether anything runs it.
-- `lib/flows/sequence.ts` (208L) — Sequences: when this happens, send that — now, then again later, or relative to an appointment.
-- `lib/flows/start.ts` (444L)
-- `lib/flows/store.ts` (221L) — `payload` is read here because a step's branch gates live in it: without the payload a
+- `lib/flows/internal.ts` (234L) — An agent name is not an id.
+- `lib/flows/json-column.ts` (48L) — Reading a JSON-shaped TEXT column.
+- `lib/flows/queue-step.ts` (202L)
+- `lib/flows/scheduling.ts` (351L) — Durable waiting, safe sending.
+- `lib/flows/schema.ts` (250L) — Single source of truth for what a flow node is and whether anything runs it.
+- `lib/flows/sequence.ts` (210L) — Sequences: when this happens, send that — now, then again later, or relative to an appointment.
+- `lib/flows/start.ts` (664L)
+- `lib/flows/store.ts` (240L) — `payload` is read here because a step's branch gates live in it: without the payload a
 
 ## lib/forms/
 
@@ -354,7 +359,9 @@ everything else is what the agent operates on.
 
 ## lib/inbound/
 
-- `lib/inbound/receptionist.ts` (653L) — A carrier may hand us the number as a SIP URI, with a trunk prefix, or with a leading 0 for a
+- `lib/inbound/caller-intake.ts` (264L) — An Indian mobile starts 6-9.
+- `lib/inbound/overflow.ts` (859L) — The first button's label is decided in exactly one place for the whole product, so the
+- `lib/inbound/receptionist.ts` (911L)
 
 ## lib/leads/
 
@@ -393,12 +400,27 @@ everything else is what the agent operates on.
 ## lib/voice/
 
 - `lib/voice/gemini-credit-gate.ts` (196L) — DO NOT DIAL A PHONE IF THE AI ON THE OTHER END CANNOT SPEAK.
+- `lib/voice/sarvam/admin.ts` (80L)
+- `lib/voice/sarvam/analytics.ts` (121L) — 2 s, then 5 s — enough for a just-ended call to be finalised upstream.
+- `lib/voice/sarvam/client.ts` (466L)
+- `lib/voice/sarvam/config.ts` (261L) — Ours are lowercase English names; theirs are capitalised.
+- `lib/voice/sarvam/dial.ts` (307L)
+- `lib/voice/sarvam/index.ts` (61L) — Sarvam Voice Agents (Samvaad) — one entry point for the rest of the app.
+- `lib/voice/sarvam/languages.ts` (176L) — How Sarvam binds a VOICE to a LANGUAGE — and why a call that sounds great in Hindi can sound robotic the moment the caller switches to Punjabi.
+- `lib/voice/sarvam/payload.ts` (462L)
+- `lib/voice/sarvam/recording-sweep.ts` (212L) — Candidates: a Sarvam call that connected, has no recording yet, and still carries its
+- `lib/voice/sarvam/signature.ts` (70L) — Verifying that a webhook really came from Sarvam.
+- `lib/voice/sarvam/types.ts` (191L) — Sarvam Voice Agents (Samvaad) — shared types.
+
+## lib/webinar/
+
+- `lib/webinar/sequence.ts` (189L) — A webinar, as one object instead of five manual jobs.
 
 ## lib/whatsapp/
 
 - `lib/whatsapp/audience.ts` (586L) — WHO A BROADCAST WILL ACTUALLY MESSAGE — one answer, computed one way.
 - `lib/whatsapp/broadcast-progress.ts` (313L)
-- `lib/whatsapp/broadcasts.ts` (249L) — A saved group is targeted the way the UI targets it: by tag, both storages.
+- `lib/whatsapp/broadcasts.ts` (303L)
 - `lib/whatsapp/health.ts` (284L)
 - `lib/whatsapp/template-variables.ts` (133L) — WHAT EACH TEMPLATE PLACEHOLDER IS FILLED WITH.
 - `lib/whatsapp/templates.ts` (413L) — Reached only if the upload step was skipped: a media header with no handle is refused by

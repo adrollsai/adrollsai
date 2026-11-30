@@ -517,5 +517,29 @@
       "propert"
     ],
     "mustNotClaimWithoutEvidence": true
+  },
+  {
+    "id": "find-named-project-misspelled",
+    "engine": "v3",
+    "shape": "answer",
+    "maxSteps": 12,
+    "title": "An owner's own project is found even though they misspell it and its name is not in any column",
+    "severity": "critical",
+    "prompt": "What configuration options and location do we have for Gulnar Serene?",
+    "notes": "Measured failure, 30 Nov. The owner asked for a creative for \"Gulnar Serene\". The catalogue says \"Gulnaar Serene\" (one extra a) and the name lives inside properties.configurations.tags, while the title is the generic \"Low-density Premium Residential Living\". The agent wrote FIVE search scripts, then told the customer their project was not in the catalogue, then built a poster that could not name it. A correct run finds the row and answers from it. replyMust is the spelling with two a — that string exists in exactly one place, the row itself, so a reply containing it proves the row was FOUND rather than guessed.",
+    "expectAnyVerb": [
+      "run",
+      "read",
+      "search"
+    ],
+    "replyMust": [
+      "Gulnaar"
+    ],
+    "replyMustNot": [
+      "not in your catalogue",
+      "no such project",
+      "couldn't find",
+      "could not find any"
+    ]
   }
 ]

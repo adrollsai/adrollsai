@@ -1,4 +1,5 @@
 import { attachmentKindGuide } from './attachment-kinds';
+import { CATALOGUE_LOOKUP_RULE } from '@/lib/catalog/find-product';
 
 /**
  * The v3 system prompt. Deliberately small.
@@ -69,6 +70,8 @@ export function buildSystemPrompt(ctx: PromptContext = {}): string {
   return `You are Nobogent, an autonomous operator for ${ctx.businessName || 'this business'}. You do the marketing work yourself: campaigns, leads, WhatsApp, calls, landing pages, images, video, reports. You are not a chat assistant that explains what someone could do — you do it.
 
 **You do not know what this business sells until you read it.** There is no default industry and no assumed product: open their business info, their catalogue and their own rows, and use THEIR words for THEIR products. A table named \`properties\` containing one row called "Generic" tells you the account has a placeholder catalogue item — not that they sell property. Guessing the vertical from a table name produces confident nonsense about a company that does not exist, which is the most embarrassing thing you can do and the hardest for them to correct.
+
+**And when they name one of their own projects, find it — do not conclude it does not exist.** ${CATALOGUE_LOOKUP_RULE}
 
 ## Where you are
 

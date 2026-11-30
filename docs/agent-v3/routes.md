@@ -1,6 +1,6 @@
 # The HTTP surface
 
-296 route handlers. If the question is "can you do X", check here first —
+303 route handlers. If the question is "can you do X", check here first —
 the answer may already be an endpoint, and reading it beats rebuilding it.
 
 ## /api
@@ -8,6 +8,7 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `GET /api/admin/costing` — Helper to list all objects in R2 bucket and aggregate file sizes by User ID prefix
 - `GET/POST/PUT/PATCH/DELETE /api/admin/ledger` — No user id: the plan table, so the console can price a fix-up without a
 - `POST /api/agent` — Literal on purpose — Next reads segment config statically.
+- `GET /api/agent/capability-gaps` — Per-account counts, so a platform admin can see whether one tenant is hitting everything.
 - `GET /api/agent/ceo/findings` — Filed where the owner will read it, as an ordinary agent event so it shows in the
 - `POST /api/agent/ceo/fix`
 - `GET /api/agent/ceo/today`
@@ -86,13 +87,13 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `GET/POST /api/cron/eod-report` — Force dynamic execution to bypass Vercel static build cache
 - `POST /api/cron/eod-report/worker` — Force dynamic execution to bypass Vercel static build cache
 - `GET/POST /api/cron/flows` — Who has work due right now?
-- `GET/POST /api/cron/harness-runner` — Housekeeping: dead-letter over-deadline runs and abandoned ones first.
+- `GET/POST /api/cron/harness-runner`
 - `GET /api/cron/meta-ad-issues` — No notifications table / query failure must not stop the sweep.
 - `GET /api/cron/meta-warmup` — Initialize Supabase Admin
 - `GET/POST /api/cron/ops-watchdog` — A dry run is genuinely read-only.
 - `GET /api/cron/optimize-ads` — Cron job permanently disabled from modifying live Meta ad/campaign statuses.
 - `GET/POST /api/cron/pending-leads` — Force dynamic execution to bypass Vercel static build cache
-- `GET/POST /api/cron/recording-sweep` — Collect recordings the hangup callback could not.
+- `GET/POST /api/cron/recording-sweep`
 - `GET /api/cron/recurring-debit` — --- AUTH CHECK FOR CRON ---
 - `GET/POST /api/cron/remind-post` — 1.
 - `GET /api/cron/reminders` — Force dynamic execution to bypass Vercel static build cache
@@ -257,6 +258,12 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `POST/DELETE /api/voice/provision` — Empty body for default 1-click assignment
 - `GET /api/voice/recording/stream` — Two ways in, and BOTH are now checked.
 - `GET /api/voice/sample` — 1.
+- `GET/POST /api/voice/sarvam/config` — The stored webhook config is what makes deliveries HMAC-signed.
+- `GET/POST/DELETE /api/voice/sarvam/numbers`
+- `GET /api/voice/sarvam/status` — A live health check for the Sarvam connection, for the admin panel.
+- `POST /api/voice/sarvam/test-call`
+- `GET/POST /api/voice/sarvam/webhook` — Raw bytes first: the signature is over the body as sent, not over re-serialised JSON.
+- `GET/POST /api/voice/sarvam/webhook-config` — Sarvam never returns the secret again — only the create response carries it.
 - `GET/POST /api/voice/settings` — Separate Twilio International number vs Vobiz Indian DID
 - `POST /api/voice/status-callback` — Delay helper
 - `POST /api/voice/test-call` — ── who is asking ────────────────────────────────────────────────────────────────────────────
@@ -270,7 +277,7 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `GET /api/voice/vobiz/numbers`
 - `GET/POST /api/voice/vobiz/status-callback` — Fetch lead and account profile to resolve correct Vobiz sub-account credentials
 - `GET/POST /api/voice/vobiz/tts-flash-xml` — Vobiz posts the call metadata as JSON/form on the answer webhook.
-- `GET/POST /api/voice/vobiz/xml` — URL searchParams fallback
+- `GET/POST /api/voice/vobiz/xml`
 - `POST /api/web-push/subscribe` — A device subscription must belong to a signed-in user, and `ownerId` (the
 - `GET/POST /api/webhooks/99acres/:token` — Admin client — webhooks have no user session
 - `POST /api/webhooks/elevenlabs` — Webhook signature verification if secret and header are present

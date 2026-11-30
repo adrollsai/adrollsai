@@ -5,6 +5,12 @@
 Read this before guessing a table or column name. The SQL read tool is scoped to the
 calling tenant by row-level security, so these are the shapes you will actually see.
 
+## Columns that hold JSON
+
+- `properties.configurations` — JSON. `configurations.tags` is an ARRAY OF THE INTERNAL PROJECT NAMES ("Gulnaar Serene", "Gulnaar Zenium") — this is where a project is actually named, because `title` is generic ("4+1BHK Luxury Apartment") and there is no tags column at all. Owners misspell them, so match loosely: lib/catalog/find-product.ts. `internal_tags` and `auto_gen_settings` also live in here.
+- `leads.custom_fields` — JSON stored as TEXT — it is a string, never an object. Parse it, or use readJsonObject from lib/flows/json-column.ts. Holds the qualification answers, next-action details, call bookkeeping and last_write_id.
+- `automations.description` — JSON stored as TEXT: the whole flow graph. Never hand-write it — build it with buildFlow (lib/agent/tools/flows.ts).
+
 ## `ads`
 
 created_at · description · id · image_url · price · title
