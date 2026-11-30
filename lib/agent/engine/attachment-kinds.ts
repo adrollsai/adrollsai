@@ -55,10 +55,12 @@ export function attachmentKindGuide(
         '(`-vf "select=eq(n\\,0)+gt(scene\\,0.3)"`) if you need the edit points.\n' +
         '  2. `see` two or three of those frames and describe what is ACTUALLY in them: the shots, the on-screen ' +
         'text, the product, the people. For "make one like this" that is usually the whole brief.\n' +
-        '  3. `run` ffmpeg to extract the audio and transcribe it when the words matter.\n' +
-        'Report ONLY what you saw in those frames and that transcript. If the owner said "make one like this", ' +
-        'the frames ARE the brief: copy the structure you observed, say which parts came from their reference, ' +
-        'and never describe a video you have not looked at frame by frame.',
+        '  3. You CANNOT hear the audio. There is no transcription path in your workspace — ffmpeg can extract ' +
+        'the track but nothing there will turn it into words. If the spoken lines matter, say so plainly and ' +
+        'ask the owner for the script or the key line, rather than guessing at what was said.\n' +
+        'Report ONLY what you saw in those frames. If the owner said "make one like this", the frames ARE the ' +
+        'brief: copy the structure you observed, say which parts came from their reference, and never describe ' +
+        'a video you have not looked at frame by frame.',
     );
   }
   if (kinds.has('image')) {

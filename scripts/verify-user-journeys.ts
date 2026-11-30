@@ -627,7 +627,7 @@ for (const [label, re] of [
    * that flows are built with the app's own builder rather than hand-written. What changed is that
    * the assertion now requires the RULE, not the name of a function that may have been renamed since.
    */
-  ['video: it cannot watch a clip', /cannot (see|watch) a video/i],
+  ['video: it cannot watch or hear a clip', /cannot (see|watch)[^.]{0,24}a video/i],
   ['flows are built with the app\'s own builder, never by hand', /flows are a known job[\s\S]{0,120}never by hand/i],
 ] as Array<[string, RegExp]>) {
   check(`prompt: ${label}`, re.test(prompt));
@@ -870,19 +870,24 @@ for (const name of ['a.jpeg', 'b.PNG', 'c.webp', 'd.heic']) eq(`  "${name}" is a
 eq('a PDF is not media', attachmentKindOf('price list (v2).pdf'), 'document');
 eq('a CSV is not media', attachmentKindOf('leads (1).xlsx'), 'document');
 eq('an MP3 is audio', attachmentKindOf('voice note.mp3'), 'audio');
-/* The guidance itself: the model must be sent to the video tool, not told to read a binary. */
+/* The guidance itself: the model must be sent to a method that WORKS in the sandbox, not told to
+ * read a binary — and not sent to `analyze_video_with_gemini`, which was a v2 tool that no longer
+ * exists. These four assertions used to require that dead name, which is why the instructions kept
+ * telling the agent to call a function it did not have. The rules are the same; the method is now the
+ * one that is actually available: ffmpeg pulls frames, `see` describes them. */
 const videoGuide = attachmentKindGuide([{ name: 'inspo reel (final).mp4', ok: true }]);
-check('a video reference routes to the video tool', /analyze_video_with_gemini/.test(videoGuide), videoGuide.split('\n')[2]?.slice(0, 60));
+check('a video reference routes to frames plus `see`', /ffmpeg/.test(videoGuide) && /`see`/.test(videoGuide), videoGuide.split('\n')[2]?.slice(0, 60));
 check('and says plainly it cannot be watched', /cannot watch it/.test(videoGuide));
-check('and forbids describing a video it has not analysed', /never describe a video you have not analysed/i.test(videoGuide));
-eq('an image routes to see, not to the video tool', /see/.test(attachmentKindGuide([{ name: 'logo.png' }])) && !/analyze_video_with_gemini/.test(attachmentKindGuide([{ name: 'logo.png' }])), true);
+check('and forbids describing a video it has not analysed', /never describe a video you have (not|not\\b)/i.test(videoGuide));
+check('and is honest that it cannot hear the audio', /cannot hear/i.test(videoGuide) && !/transcribe it/i.test(videoGuide));
+eq('an image routes to see, not to frames', /see/.test(attachmentKindGuide([{ name: 'logo.png' }])) && !/ffmpeg/.test(attachmentKindGuide([{ name: 'logo.png' }])), true);
 check('audio routes to transcription', /transcribe/i.test(attachmentKindGuide([{ name: 'note.m4a' }])));
 eq('a text-only attachment adds no media paragraph', attachmentKindGuide([{ name: 'leads.csv' }]), '');
 eq('no attachments means no paragraph', attachmentKindGuide([]), '');
 eq('a failed download is not described as usable', attachmentKindGuide([{ name: 'inspo.mp4', ok: false }]), '');
 /* A mixed message gets both instructions, and the document one only when something else is media. */
 const mixedGuide = attachmentKindGuide([{ name: 'inspo.mp4' }, { name: 'brief.pdf' }, { name: 'cover.jpg' }]);
-check('a mixed reference mentions video and image', /analyze_video_with_gemini/.test(mixedGuide) && /see/.test(mixedGuide));
+check('a mixed reference mentions video and image', /ffmpeg/.test(mixedGuide) && /see/.test(mixedGuide));
 check('and how to open the document alongside them', /parser/i.test(mixedGuide));
 /* The prompt, as the model actually receives it. */
 const videoPrompt = buildSystemPrompt({
@@ -892,8 +897,18 @@ const videoPrompt = buildSystemPrompt({
   attachments: [{ name: 'inspo reel (final).mp4', path: 'scratch/attachments/inspo reel (final).mp4', ok: true }],
 });
 check('the model is told the video is already downloaded', /scratch\/attachments\/inspo reel \(final\)\.mp4/.test(videoPrompt));
-check('…and how to open it', /analyze_video_with_gemini/.test(videoPrompt));
+check('…and how to open it', /ffmpeg/.test(videoPrompt));
 check('…and that it cannot watch it', /cannot watch it/i.test(videoPrompt));
+/**
+ * THE RATCHET. A dead tool name in the instructions is worse than a missing instruction, because it
+ * sends the agent to a function that will fail. Eight were found in the prompt and the attachment
+ * guide on 30 Nov; this keeps them out.
+ */
+check(
+  'no instruction anywhere names a v2 tool that no longer exists',
+  !/analyze_video_with_gemini|notify_user|update_account_data|build_ad_creative_prompt|generate_ai_image|list_registration_forms/.test(videoPrompt + videoGuide),
+  'a dead tool name is being handed to the model',
+);
 const failedPrompt = buildSystemPrompt({
   businessName: 'Biolege',
   timezone: 'Asia/Kolkata',
