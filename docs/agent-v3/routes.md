@@ -1,6 +1,6 @@
 # The HTTP surface
 
-304 route handlers. If the question is "can you do X", check here first —
+305 route handlers. If the question is "can you do X", check here first —
 the answer may already be an endpoint, and reading it beats rebuilding it.
 
 ## /api
@@ -18,6 +18,7 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `GET/POST /api/agent/media`
 - `GET /api/agent/reference-templates`
 - `GET/POST /api/agent/routines`
+- `GET/POST /api/agent/runs/resume` — The session must be the caller's.
 - `GET/POST/PATCH/DELETE /api/agent/skills` — First real paragraph after the heading, stripped of prose padding.
 - `POST /api/agent/strategy`
 - `GET/POST /api/agent/transcribe` — gemini-2.0-flash is retired (HTTP 404: "no longer available"); this is

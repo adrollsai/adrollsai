@@ -18,7 +18,7 @@ everything else is what the agent operates on.
 - `lib/ads/graph-error.ts` (115L) — Turning Meta's Graph errors into something an agent — or a person — can act on.
 - `lib/ads/graph-version.ts` (29L) — One Graph API version for the ads surface.
 - `lib/ads/launch-idempotency.ts` (170L) — One click must not create two campaigns.
-- `lib/ads/launch-service.ts` (784L)
+- `lib/ads/launch-service.ts` (797L)
 - `lib/ads/launchpad.ts` (395L) — The ads launchpad, as a conversation.
 - `lib/ads/lead-form.ts` (120L) — Building the `questions` array for a Meta instant form.
 - `lib/ads/learning-phase.ts` (160L) — What stage of learning is this ad set actually in?
@@ -53,7 +53,7 @@ everything else is what the agent operates on.
 - `lib/agent/digest-batch.ts` (120L) — Who gets a CEO email on this run, and which email.
 - `lib/agent/digest-ledger.ts` (151L) — CAN THIS DAY'S EMAIL SAY ANYTHING YET?
 - `lib/agent/digest.ts` (145L) — The two emails the CEO sends every day.
-- `lib/agent/engine/approval-guard.ts` (183L) — The approval guard for the app's own action endpoints.
+- `lib/agent/engine/approval-guard.ts` (250L) — The approval guard for the app's own action endpoints.
 - `lib/agent/engine/attachment-kinds.ts` (84L) — How to open an attached file, decided by what it IS rather than by what it is called.
 - `lib/agent/engine/attachments.ts` (103L) — Reading the attachment markers out of a user message.
 - `lib/agent/engine/e2b-executor.ts` (891L) — The E2B adapter for the v3 verbs.
@@ -192,7 +192,7 @@ everything else is what the agent operates on.
 - `lib/agent/tools/media_studio.ts` (615L)
 - `lib/agent/tools/messaging.ts` (153L)
 - `lib/agent/tools/notifications.ts` (97L)
-- `lib/agent/tools/outbound.ts` (517L) — Real outbound: a WhatsApp template message and an AI voice call.
+- `lib/agent/tools/outbound.ts` (553L) — Real outbound: a WhatsApp template message and an AI voice call.
 - `lib/agent/tools/page-edit.ts` (250L)
 - `lib/agent/tools/pages.ts` (671L) — Generating a landing page, which the agent could not do at all.
 - `lib/agent/tools/pipeline.ts` (271L) — Defaults stay honest; a profile read failure must not stop the conversation.
@@ -420,7 +420,7 @@ everything else is what the agent operates on.
 
 - `lib/whatsapp/audience.ts` (586L) — WHO A BROADCAST WILL ACTUALLY MESSAGE — one answer, computed one way.
 - `lib/whatsapp/broadcast-progress.ts` (313L)
-- `lib/whatsapp/broadcasts.ts` (303L)
+- `lib/whatsapp/broadcasts.ts` (317L)
 - `lib/whatsapp/health.ts` (284L)
 - `lib/whatsapp/template-variables.ts` (133L) — WHAT EACH TEMPLATE PLACEHOLDER IS FILLED WITH.
 - `lib/whatsapp/templates.ts` (413L) — Reached only if the upload step was skipped: a media header with no handle is refused by

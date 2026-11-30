@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T19:02:53.246Z",
+  "generatedAt": "2026-11-30T19:28:22.701Z",
   "tables": [
     {
       "name": "ads",
@@ -937,6 +937,15 @@
       "path": "/api/agent/routines",
       "summary": "",
       "file": "app/api/agent/routines/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/runs/resume",
+      "summary": "The session must be the caller's.",
+      "file": "app/api/agent/runs/resume/route.ts"
     },
     {
       "methods": [
@@ -3458,7 +3467,7 @@
     {
       "path": "lib/ads/launch-service.ts",
       "summary": "",
-      "lines": 784
+      "lines": 797
     },
     {
       "path": "lib/ads/launchpad.ts",
@@ -3618,7 +3627,7 @@
     {
       "path": "lib/agent/engine/approval-guard.ts",
       "summary": "The approval guard for the app's own action endpoints.",
-      "lines": 183
+      "lines": 250
     },
     {
       "path": "lib/agent/engine/attachment-kinds.ts",
@@ -4313,7 +4322,7 @@
     {
       "path": "lib/agent/tools/outbound.ts",
       "summary": "Real outbound: a WhatsApp template message and an AI voice call.",
-      "lines": 517
+      "lines": 553
     },
     {
       "path": "lib/agent/tools/page-edit.ts",
@@ -5138,7 +5147,7 @@
     {
       "path": "lib/whatsapp/broadcasts.ts",
       "summary": "",
-      "lines": 303
+      "lines": 317
     },
     {
       "path": "lib/whatsapp/health.ts",

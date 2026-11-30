@@ -270,7 +270,8 @@
     "verify:call-history": "esbuild scripts/verify-call-history.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-verify-call-history.mjs --log-level=warning && node .tmp-verify-call-history.mjs",
     "verify:catalogue": "esbuild scripts/verify-catalogue.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-catalogue.mjs --log-level=warning && node .tmp-verify-catalogue.mjs",
     "verify:agent-media": "esbuild scripts/verify-agent-media.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-verify-agent-media.mjs --log-level=warning && node .tmp-verify-agent-media.mjs",
-    "verify:spend-gate": "esbuild scripts/verify-spend-gate.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-spend-gate.mjs --log-level=warning && node --env-file=.env.local .tmp-verify-spend-gate.mjs"
+    "verify:spend-gate": "esbuild scripts/verify-spend-gate.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-spend-gate.mjs --log-level=warning && node --env-file=.env.local .tmp-verify-spend-gate.mjs",
+    "verify:run-resume-route": "esbuild scripts/verify-run-resume-route.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-run-resume-route.mjs --log-level=warning && node .tmp-verify-run-resume-route.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",
