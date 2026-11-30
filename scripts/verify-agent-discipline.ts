@@ -18,14 +18,48 @@ import { budgetToolResult, callKey, createTurnGuard, looksFruitless } from '../l
 
 let pass = 0;
 let fail = 0;
+/** Set below, once we know whether the v2 runner this gate reads is still on disk. */
+let runnerGone = false;
 const check = (name: string, ok: boolean, detail = '') => {
   if (ok) { pass++; console.log(`PASS  ${name}${detail ? `  — ${detail}` : ''}`); }
-  else { fail++; console.log(`FAIL  ${name}${detail ? `  — ${detail}` : ''}`); }
+  else {
+    fail++;
+    const why = detail || (runnerGone ? 'reads lib/agent/harness/runner.ts, which no longer exists' : '');
+    console.log(`FAIL  ${name}${why ? `  — ${why}` : ''}`);
+  }
 };
 const head = (t: string) => console.log(`\n── ${t} ${'─'.repeat(Math.max(0, 56 - t.length))}`);
 
 const orchestrator = fs.readFileSync('lib/agent/orchestrator.ts', 'utf8');
-const runner = fs.readFileSync('lib/agent/harness/runner.ts', 'utf8');
+
+/**
+ * `lib/agent/harness/runner.ts` NO LONGER EXISTS, AND THIS GATE HAS TO SAY SO IN WORDS.
+ *
+ * It was deleted in 701dc928 when the v3 engine (`lib/agent/engine/`) replaced the v2 harness runner.
+ * Seven assertions below read its source text, so a bare `fs.readFileSync` now throws ENOENT and the
+ * gate dies with a Node stack trace — which reads like a broken script rather than what it is: a gate
+ * pointed at a file that was deliberately removed, and a real decision nobody has made yet.
+ *
+ * The decision, stated here so the next person does not have to rediscover it: `createTurnGuard`,
+ * `wrapToolsWithIdempotency` and `computeActiveTools` are now DEAD CODE — nothing in `lib/` or `app/`
+ * calls them; v3 enforces the same discipline structurally instead (`wanderNudge`'s repeat-call and
+ * empty-search brakes and the deadline brake in `lib/agent/engine/loop.ts`, and the proof gate in
+ * `lib/agent/engine/proof.ts`, all covered by `npm run verify:agent3`). So those seven assertions
+ * describe wiring that no longer runs; they should be repointed at the v3 equivalents or retired by
+ * someone who will check each one, and until that happens this gate reports the gap instead of
+ * crashing and instead of quietly passing.
+ */
+const RUNNER_PATH = 'lib/agent/harness/runner.ts';
+const runnerMissing = !fs.existsSync(RUNNER_PATH);
+runnerGone = runnerMissing;
+const runner = runnerMissing ? '' : fs.readFileSync(RUNNER_PATH, 'utf8');
+if (runnerMissing) {
+  console.log(`\n!! ${RUNNER_PATH} does not exist — the v2 harness runner was replaced by lib/agent/engine/.`);
+  console.log('   The assertions that read it are REPORTED AS FAILED below, not skipped: a gate that');
+  console.log('   silently skips is how "the agent is disciplined" gets asserted about dead code.\n');
+} else {
+  console.log(`\n(reading ${RUNNER_PATH} — the v2 harness runner is back; the seven runner assertions are live again)\n`);
+}
 
 head('1. The clock is not in the cacheable prefix');
 

@@ -273,8 +273,41 @@ async function handleDispatcher(request: Request) {
     const isPermanentDialFailure = (msg: string) =>
       /inactive|NO_PHONE_NUMBER_ASSIGNED|no .*number|SUBSCRIPTION_EXPIRED|Insufficient calling credits|TELEPHONY_URL_INVALID|NON_INDIAN_NUMBER|not owned/i.test(msg)
 
+    /**
+     * STOP DIALING BEFORE THE PLATFORM KILLS THIS FUNCTION.
+     *
+     * MEASURED, from the production runtime log of this route (30 Nov, every 5 minutes):
+     *
+     *     GET /api/cron/voice-caller   504   "Vercel Runtime Timeout Error: Task timed out after 60 seconds"
+     *
+     * ...with the log lines showing `Outbound call created successfully!` a dozen times, then nothing.
+     * `maxDuration` is 60s. A dial costs a bridge warmup, a Gemini prewarm and a Vobiz create — three
+     * to five seconds each — so the ceiling of 150 dials per invocation needs 8-12 minutes of work
+     * scheduled into one minute of runtime. The function was always going to be killed mid-loop.
+     *
+     * What that costs is not the dials that did place (Vobiz has them, they ring). It is everything
+     * after them: the 504 aborts the loop, so `voice_call_retry_count` is not incremented, the "30
+     * minute backoff on a transport failure" is not written, the daily-cap ledger row is skipped, and
+     * the run reports nothing at all. The next tick then re-selects the same leads, which is why the
+     * log is full of `Auto-recovering stale call stuck in calling status` — a call was created and the
+     * row that records it never committed.
+     *
+     * So the loop keeps its own clock and leaves the rest for the next tick. That is safe because
+     * `claim_calls` stamps `processing_lock_until = now() + 10 minutes`, so a claim this invocation
+     * does not use is released by itself rather than lost.
+     */
+    const dialStartedAt = Date.now()
+    const DIAL_BUDGET_MS = envCap('VOICE_DIAL_BUDGET_MS', 42_000)
+    let deferred = 0
+
     for (const row of claimed || []) {
       if (misconfiguredTenants.has(row.user_id)) continue
+      if (Date.now() - dialStartedAt > DIAL_BUDGET_MS) {
+        // Counted, not silently dropped: the caller must be able to see that the queue was bigger
+        // than one minute's worth of dials.
+        deferred++
+        continue
+      }
 
       // Guardrail: daily call cap, so autonomy cannot ring 200 people in a day.
       // `break` here used to stop the dial loop for EVERY tenant because one of them
@@ -361,7 +394,7 @@ async function handleDispatcher(request: Request) {
       }
     }
 
-    console.log(`[Voice Caller] candidates=${candidates?.length || 0} due=${dueIds.length} claimed=${claimed?.length || 0} dispatched=${dispatched} failed=${failed} skippedTenants=${misconfiguredTenants.size}`)
+    console.log(`[Voice Caller] candidates=${candidates?.length || 0} due=${dueIds.length} claimed=${claimed?.length || 0} dispatched=${dispatched} failed=${failed} deferred=${deferred} skippedTenants=${misconfiguredTenants.size} elapsedMs=${Date.now() - dialStartedAt}`)
 
     return NextResponse.json({
       success: true,
@@ -370,6 +403,12 @@ async function handleDispatcher(request: Request) {
       claimed: claimed?.length || 0,
       dispatched,
       failed,
+      /**
+       * Dials that were claimed but deliberately left for the next tick, because this invocation was
+       * about to hit its own runtime limit. A non-zero number here is normal under load; it is only a
+       * problem if it stays non-zero and `dispatched` stays zero.
+       */
+      deferred,
       campaignDispatches,
     })
   } catch (error: any) {

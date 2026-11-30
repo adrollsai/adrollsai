@@ -32,7 +32,20 @@ export const preferredRegion = 'sin1';
 const WORKER_BUDGET_MS = 1_740_000;
 /** One slice stops well before the worker does, so its checkpoint is safe. */
 const DEFAULT_SLICE_BUDGET_MS = 1_700_000;
-const DEFAULT_SLICE_MAX_STEPS = 30;
+/**
+ * THE CEILING THAT ACTUALLY BOUND THE AGENT.
+ *
+ * `runEngineTurn` takes `Math.min(shapeBudget, maxStepsPerSessionCap)`, and this slice limit is the
+ * cap. So for a long time the shape budgets in `lib/agent/engine/loop.ts` were decorative above 30:
+ * a poster job whose own budget said 25 (and which really needs ~90 calls) was cut at 30 steps no
+ * matter what any shape said, every single slice.
+ *
+ * 30 was chosen when a slice was assumed to be a short interaction. It is not: the slice budget on
+ * the line above is 28 MINUTES, so the step cap — not time — is the thing that ends a turn mid-job.
+ * Raised to match the largest shape budget, and env-tunable so an account that wants cheaper turns
+ * can lower it without a deploy.
+ */
+const DEFAULT_SLICE_MAX_STEPS = envInt('HARNESS_SLICE_MAX_STEPS', 60);
 const LEASE_SECONDS = 300;
 
 function envInt(name: string, fallback: number): number {

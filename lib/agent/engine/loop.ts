@@ -49,18 +49,46 @@ export const SHAPE_BUDGETS: Record<TaskShape, { maxSteps: number; budgetMs: numb
    * table, and at 10 steps the engine hit its cap mid-query and produced an honest "I won't quote a
    * count I haven't read". That sentence is the behaviour we want; needing it at all is a budget bug.
    *
-   * 14 still cannot wander — the deadline brake fires at 60% and 85%, and the shape exists to stop a
-   * one-line question becoming an expedition, not to make it impossible.
+   * LEFT AT 14 DELIBERATELY. `verify:agent3` pins this shape at 14 or less, because the whole point
+   * of the shape is that a one-line question cannot become an expedition. None of the evidence for
+   * raising budgets came from a lookup — it came from a build (95 calls) and a config job (97 calls),
+   * and those are budgeted as `make` and `campaign`. Raising this too would be a change made because
+   * I was in the file, not because anything measured asked for it.
    */
   look: { maxSteps: 14, budgetMs: 180_000 },
-  /** A question about the product or how something works. */
-  answer: { maxSteps: 12, budgetMs: 180_000 },
-  /** An image, a video, a page, a document. */
-  make: { maxSteps: 25, budgetMs: 600_000 },
+  /**
+   * A question about the product or how something works.
+   *
+   * 12 was the number until a real owner question was measured: "can you schedule AI call per day
+   * from the lead I provide / inside the CRM" classified here (see `classifyTask` — that is fixed
+   * too) and needed 97 calls. With the classifier corrected it lands in `campaign`, but a genuine
+   * "how does billing work" still needs: read the map, open two modules, then explain. 16 is that
+   * floor with room for one wrong turn.
+   */
+  answer: { maxSteps: 16, budgetMs: 180_000 },
+  /**
+   * An image, a video, a page, a document.
+   *
+   * WHY 60 AND NOT 25
+   * -----------------
+   * Measured on a real owner request ("make a creative like this", attached reference poster):
+   * **95 tool calls**, of which nine were lost to a workspace path bug and five to re-reading
+   * `map/MAP.md`. At a cap of 25 that task could not finish in one turn by construction, so it ran
+   * as four slices — and each slice boundary is a chance for the turn to end looking finished when
+   * it is not. The owner's complaint is not "it was expensive", it is "it went silent".
+   *
+   * The count is not the same as the wrongness the original comment feared. A task that is going
+   * badly does not reach step 40; it stalls at step 5 on a missing file or burns its budget on the
+   * same failing command, and the wander brake and the repeat-call brake below both fire long
+   * before this number. What the cap actually governs is how much LEGITIMATE iteration a build
+   * gets: design, render, look at it with `see`, fix the layout, render again. Twenty-five was
+   * three looks, and three looks is one draft.
+   */
+  make: { maxSteps: 60, budgetMs: 600_000 },
   /** A campaign, a broadcast, a calling run — anything with a gate in it. */
-  campaign: { maxSteps: 30, budgetMs: 900_000 },
+  campaign: { maxSteps: 60, budgetMs: 900_000 },
   /** Open-ended: "find out why X is happening". The only shape that gets room. */
-  investigate: { maxSteps: 35, budgetMs: 900_000 },
+  investigate: { maxSteps: 60, budgetMs: 900_000 },
 };
 
 /**
@@ -90,12 +118,41 @@ export function classifyTask(text: string): TaskShape {
   // 2. Anything that ends in money moving or people being contacted.
   if (/\b(launch|broadcast|campaign|ad ?set|boost|dial)\b/.test(t)) return 'campaign';
   if (/\b(budget|spend)\b/.test(t) && /\b(set|change|increase|raise|put|allocate|run)\b/.test(t)) return 'campaign';
+  /**
+   * SETTING A RECURRING JOB UP IS CONFIG WORK, NOT A QUESTION.
+   *
+   * "Can you schedule AI call per day from the lead I provide / inside the CRM?" is a real owner
+   * request (30 Nov). It matched nothing above — no launch verb, no recipient phrase — so it fell
+   * through to `answer` and got a QUESTION's budget. It then took **97 tool calls** to enable calling,
+   * set a seven-slot cadence, set attempts and the 09:00-19:00 window, and read the row back. Three
+   * turns of twelve steps cannot do that, so the work was spread across continuations, and the owner
+   * read the result as "it did not do the thing I asked".
+   *
+   * The pattern is: a scheduling/automation word AND something being contacted or sent. Both halves
+   * are required, because "schedule a meeting for me" is not a campaign and "why did my automation
+   * stop" is a diagnosis (and is caught first, above).
+   */
+  if (
+    /\b(schedul\w*|automat\w*|cadence|recurring|repeat\w*|daily|weekly|every (day|morning|evening|week|hour))\b/.test(t) &&
+    /\b(call|dial|whatsapp|message|sms|email|send|follow ?up|remind\w*|leads?|broadcast|campaign)\b/.test(t)
+  ) {
+    return 'campaign';
+  }
   // "send this offer to all 400 leads" — the recipient phrase is what makes it a send, not the verb.
   if (/\bsend\b[^.]{0,60}\b(to|out|everyone|all|them|these|those)\b/.test(t)) return 'campaign';
   if (/\bcall (the|my|all|every)\b/.test(t)) return 'campaign';
 
   // 3. Making a thing.
-  if (/\b(image|poster|creative|video|reel|page|landing|site|website|banner|thumbnail|greeting|logo|design|render|make|build|create|generate|draft|write me)\b/.test(t)) {
+  /**
+   * `site` USED TO BE IN THIS LIST, AND IN THIS BUSINESS IT MEANT THE WRONG THING.
+   *
+   * Every customer here sells property, so "site" is a PLOT — "schedule a site visit", "site visit
+   * done" is even a pipeline stage. As a `make` trigger it turned "how do I schedule a site visit in
+   * the app" into a 60-step BUILD budget, and it competed with `look`/`answer` on the commonest noun
+   * in the account. A website is asked for as "website", "web site", "landing page" or "page", all of
+   * which are still here; "build me a site" still matches `build`.
+   */
+  if (/\b(image|poster|creative|video|reel|page|landing|website|web ?site|banner|thumbnail|greeting|logo|design|render|make|build|create|generate|draft|write me)\b/.test(t)) {
     return 'make';
   }
 

@@ -10,12 +10,14 @@
  * ceiling here means the next person has to delete something to add something.
  */
 import { createVerbs, VERB_NAMES } from '../lib/agent/engine/verbs';
+import { readFileSync } from 'node:fs';
 import {
   CommandRefused,
   PathDenied,
   ReadLedger,
   assertCommandAllowed,
   redactSecrets,
+  resolveDir,
   resolveRead,
   resolveWrite,
   WORKSPACE,
@@ -144,6 +146,89 @@ denies('refuses to write the map', () => resolveWrite('map/lib.md'));
 denies('refuses to write a .env', () => resolveWrite('scratch/.env'));
 denies('refuses a traversal write', () => resolveWrite('scratch/../../repo/x.ts'));
 
+/**
+ * ONE TRUTH ABOUT WHERE A COMMAND RUNS.
+ *
+ * THE BUG THESE PIN DOWN, from a live owner session. The `run` verb decided its working directory
+ * with a line of its own instead of the directory rules:
+ *
+ *     cwd === 'repo' ? WORKSPACE.repo : cwd ? resolveRead(cwd).abs : WORKSPACE.scratch
+ *
+ * Two faults in eleven words. The DEFAULT was `scratch/`, so `ls map/` and `grep map/recipes.md`
+ * returned "No such file or directory" while the identical command with `cd /home/user/ws &&` in
+ * front worked — and the prompt had been telling the model "cwd defaults to the workspace root" the
+ * whole time. And `resolveRead` refuses the workspace root itself, so `cwd: "/home/user/ws"` was
+ * answered with "Denied: /home/user/ws — outside the workspace", which is absurd on its face: the
+ * root is where `tsconfig.json` and the `node_modules` symlink live, so it is the one directory
+ * `npx tsx` must run from.
+ *
+ * The live gate (`npm run verify:agent3:paths`) executes this against a real sandbox. These are the
+ * same assertions offline, so a regression is caught on every commit rather than on a real task.
+ */
+console.log('\n── the fence: working directories ──');
+allows('runs from the workspace root by absolute path', () => resolveDir('/home/user/ws'));
+allows('runs from "." (the root)', () => resolveDir('.'));
+allows('runs from the repo', () => resolveDir('repo'));
+allows('runs from scratch', () => resolveDir('scratch'));
+allows('runs from out', () => resolveDir('out'));
+allows('runs from the map', () => resolveDir('map'));
+denies('refuses a cwd outside the workspace', () => resolveDir('/etc'));
+denies('refuses a traversal cwd', () => resolveDir('scratch/../..'));
+check('. and /home/user/ws are the same directory', () => {
+  const dot = resolveDir('.').abs;
+  const root = resolveDir('/home/user/ws').abs;
+  return dot === root && root === WORKSPACE.root ? true : `got ${dot} vs ${root}`;
+});
+check('repo resolves to the checkout, not inside the workspace', () => {
+  const got = resolveDir('repo').abs;
+  return got === WORKSPACE.repo ? true : `got ${got}`;
+});
+
+/**
+ * The run verb itself — not just the path policy. The policy was correct and unused, which is the
+ * failure mode a gate on the policy alone cannot see.
+ */
+async function checkRunDefaults(): Promise<void> {
+  const seen: Array<{ command: string; cwd?: string }> = [];
+  const verbs = createVerbs({
+    executor: {
+      readFile: async () => '',
+      writeFile: async () => {},
+      listDir: async () => [],
+      run: async (command: string, opts?: { cwd?: string }) => {
+        seen.push({ command, cwd: opts?.cwd });
+        return { exitCode: 0, stdout: 'ok', stderr: '' };
+      },
+    },
+  }) as any;
+  const call = (args: { command: string; cwd?: string }) =>
+    verbs.run.execute(args, { toolCallId: 'gate', messages: [] } as any);
+
+  await call({ command: 'ls map/' });
+  await call({ command: 'sed -n 1,5p repo/x.ts' });
+  await call({ command: 'pwd', cwd: '/home/user/ws' });
+  await call({ command: 'pwd', cwd: '.' });
+  await call({ command: 'pwd', cwd: 'repo' });
+  const refused = await call({ command: 'pwd', cwd: '/etc' });
+
+  const cases: Array<[string, string | undefined]> = [
+    ['a bare command runs at the workspace root', WORKSPACE.root],
+    ['a bare command that names repo/ also runs at the root', WORKSPACE.root],
+    ['cwd "/home/user/ws" is honoured, not refused', WORKSPACE.root],
+    ['cwd "." is honoured', WORKSPACE.root],
+    ['cwd "repo" goes to the checkout', WORKSPACE.repo],
+  ];
+  cases.forEach(([name, want], i) => {
+    check(name, () => (seen[i]?.cwd === want ? true : `got ${seen[i]?.cwd}`));
+  });
+  check('cwd outside the workspace is refused rather than silently rewritten', () =>
+    refused?.ok === false && refused?.error ? true : `got ${JSON.stringify(refused)}`
+  );
+}
+
+// The verb test is async only because `run` is; nothing here touches a sandbox.
+await checkRunDefaults();
+
 console.log('\n── the fence: commands ──');
 allows('allows a script run', () => assertCommandAllowed('npx tsx scratch/try.ts'));
 allows('allows ffmpeg', () => assertCommandAllowed('ffmpeg -i in.mp4 -vf scale=1080:1920 out.mp4'));
@@ -181,7 +266,16 @@ const shapeCases: Array<[string, string]> = [
   ['build me a landing page for the new project', 'make'],
   ['launch a campaign for GNR Homes at 500 a day', 'campaign'],
   ['send this offer to all 400 leads', 'campaign'],
+  // The real owner request that was budgeted as a QUESTION and needed 97 tool calls: enabling AI
+  // calling, a cadence and a calling window. Configuring a recurring job is campaign work.
+  ['can you schedule AI call per day from the lead I provide / inside the CRM?', 'campaign'],
+  ['set up a whatsapp follow-up every morning at 9', 'campaign'],
+  ['automate a call back for every new lead', 'campaign'],
+  // ...but a scheduling word alone must not make something a campaign, or every meeting becomes one.
+  ['schedule a meeting with the Sharma family tomorrow', 'answer'],
+  ['how do I schedule a site visit in the app', 'answer'],
   ['why did the joy campaign stop sending', 'investigate'],
+  ['investigate why the daily automation stopped', 'investigate'],
   ['what does this product do', 'answer'],
 ];
 for (const [prompt, want] of shapeCases) {
@@ -196,6 +290,34 @@ check('a look task cannot exceed its budget', () => {
   // below the floor cost of a legitimate question is a bug, not a brake. See SHAPE_BUDGETS.
   const b = SHAPE_BUDGETS.look;
   return b.maxSteps <= 14 && b.budgetMs <= 180_000 ? true : `look budget is ${JSON.stringify(b)}`;
+});
+/**
+ * The build shapes must be able to finish a real job.
+ *
+ * Measured floor, not a guess: a real poster request ("make a creative like this", with a reference
+ * attached) took 95 tool calls — 9 of them lost to a workspace path bug and 5 to re-reading the map.
+ * At the old 25 it could not finish inside one turn by construction, so it ran as four slices and
+ * the owner was told nothing at the end of each. 60 is that job with one honest continuation in
+ * reserve, and the time budgets below are what actually stop a runaway.
+ */
+check('a build is given room to finish a measured job', () => {
+  const b = SHAPE_BUDGETS.make;
+  return b.maxSteps >= 60 ? true : `make budget is ${JSON.stringify(b)} — a 95-call poster job cannot fit`;
+});
+check('the worker slice cap does not silently undercut the shape budgets', () => {
+  /**
+   * `runEngineTurn` takes `Math.min(shapeBudget, maxStepsPerSessionCap)`, and the durable worker's
+   * slice limit IS the cap. It sat at 30 while shapes asked for more, which made every shape budget
+   * above 30 decorative — so this asserts the two numbers agree, in the file where the cap lives.
+   */
+  const src = readFileSync('app/api/cron/harness-runner/route.ts', 'utf8');
+  const m = src.match(/DEFAULT_SLICE_MAX_STEPS\s*=\s*envInt\([^,]+,\s*(\d+)\)/);
+  if (!m) return 'could not read DEFAULT_SLICE_MAX_STEPS from the worker route';
+  const cap = Number(m[1]);
+  const biggestShape = Math.max(...Object.values(SHAPE_BUDGETS).map((b) => b.maxSteps));
+  return cap >= biggestShape
+    ? true
+    : `the worker caps a slice at ${cap} steps while a shape asks for ${biggestShape} — the shape budget is decorative`;
 });
 check('no shape is given room to run for hours', () => {
   const worst = Math.max(...Object.values(SHAPE_BUDGETS).map((b) => b.budgetMs));

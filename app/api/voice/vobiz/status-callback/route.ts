@@ -191,6 +191,39 @@ async function handleStatusCallback(req: Request) {
             // If recordingUrl is present, archive it to R2 and store the object key so
             // playback always goes through a freshly minted URL.
             let publicRecordingUrl = recordingUrl
+            /**
+             * THE CALL ITSELF GOES IN THE HISTORY, WHATEVER HAPPENED TO THE AUDIO.
+             *
+             * This used to be a nested side effect of the recording branch below, so a call only
+             * reached `call_logs` if the carrier had already published audio AND we could fetch it.
+             * No-answer, busy, rejected, failed and short calls therefore left no trace at all — and
+             * for an account whose recording fetch fails (Blue Square's sub-account credentials), even
+             * answered calls vanished. That is why the call history looked empty while the dialer was
+             * running every five minutes, and why the owner and their agent both concluded that AI
+             * calling had been dead for a month. It had not been dead. It had been invisible.
+             *
+             * Runs for every terminal status, before and independently of the recording work.
+             */
+            const isTerminalStatus = ['completed', 'hangup', 'stopped', 'busy', 'no-answer', 'timeout', 'rejected', 'failed', 'cancelled'].includes(callStatus)
+            if (isTerminalStatus) {
+                try {
+                    const { logCallOutcome } = await import('@/lib/automation/call-log-sync')
+                    const logged = await logCallOutcome(supabaseAdmin, {
+                        leadId,
+                        userId: (lead as any)?.user_id,
+                        status: callStatus,
+                        phoneNumber: (lead as any)?.phone,
+                        durationSeconds: callDuration,
+                        startedAtIso: new Date(Date.now() - (callDuration || 0) * 1000).toISOString(),
+                        callUuid: callUuid || null,
+                    })
+                    console.log(`[VOBIZ STATUS] call_logs ${logged.action}${logged.callLogId ? ' ' + logged.callLogId : ''}${logged.reason ? ' — ' + logged.reason : ''} (status=${callStatus})`)
+                } catch (logErr: any) {
+                    // Bookkeeping must never break the callback: the carrier will not retry it.
+                    console.warn('[VOBIZ STATUS] call log write failed:', logErr?.message)
+                }
+            }
+
             if (recordingUrl) {
                 try {
                     console.log(`[VOBIZ STATUS] Downloading audio from ${recordingUrl} with auth ${authId}...`)

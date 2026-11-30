@@ -29,6 +29,107 @@ function q(p: string): string {
   return `'${p.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * MAKE EVERY VIRTUAL ROOT A REAL RELATIVE PATH FROM THE WORKSPACE ROOT.
+ *
+ * THE CONTRADICTION THIS ENDS
+ * ---------------------------
+ * The prompt, the verb schemas and the tool results all speak in one namespace — `repo/lib/x.ts`,
+ * `map/recipes.md`, `scratch/y.ts` — and the agent reasonably assumed that namespace was a set of
+ * paths relative to where it was standing. It was not. `scratch/`, `out/`, `map/` and `skills/` sat
+ * under `/home/user/ws`, while the checkout sat at `/home/user/repo`, a sibling. So from the
+ * workspace root, which is where `npx tsx` has to run:
+ *
+ *     cd /home/user/ws && ls map/                       -> worked
+ *     ls map/  (default cwd was scratch)                -> No such file or directory
+ *     cd /home/user/ws && sed -n 1,80p repo/lib/...     -> No such file or directory   <-- this
+ *     read repo/lib/agent/media/brand-kit.ts            -> worked (the verb resolved it)
+ *
+ * The same file was readable through one interface and unreachable through another, and the model
+ * spent ten of its ninety calls working out which. It even wrote `find-gulnar5.ts`.
+ *
+ * ONE ROOT, ONE TRUTH: `repo` becomes a symlink inside the workspace, next to `map/`, `scratch/` and
+ * `out/`. Every relative path in the prompt and every tool result then describes the same filesystem,
+ * whether it is opened by a verb, by `cat`, by `grep` or by `sed`. The checkout stays read-only (the
+ * `chmod -R a-w` is on the target, which the link does not change) and `resolveWrite` still refuses
+ * `repo/` by name, so nothing about the fence moves.
+ *
+ * Idempotent, and deliberately leaves a REAL directory named `repo` alone rather than nesting a link
+ * inside it.
+ */
+function workspaceLayoutCommand(): string {
+  return (
+    `mkdir -p ${q(WORKSPACE.scratch)} ${q(WORKSPACE.out)} ${q(WORKSPACE.map)} ${q(WORKSPACE.skills)} && ` +
+    `ln -sfn ${q(WORKSPACE.repo + '/node_modules')} ${q(WORKSPACE.root + '/node_modules')} && ` +
+    `if [ -L ${q(WORKSPACE.root + '/repo')} ] || [ ! -e ${q(WORKSPACE.root + '/repo')} ]; then ` +
+    `ln -sfn ${q(WORKSPACE.repo)} ${q(WORKSPACE.root + '/repo')}; fi && ` +
+    `test -f ${q(WORKSPACE.root + '/repo/lib/agent/engine/verbs.ts')} && echo LAYOUT-OK || echo LAYOUT-BROKEN`
+  );
+}
+
+/**
+ * The tsconfig that makes `@/lib/...` resolve from a script in `scratch/`.
+ *
+ * THE ONE FILE THE WHOLE ENGINE RESTS ON. `import '@/lib/agent/tools/ads'` is how the agent reaches
+ * every capability the app has; if this mapping is missing, every one of those scripts dies with
+ * `Cannot find module '@/lib/...'` — which looks exactly like the agent inventing an import.
+ *
+ * MEASURED, and it is why this is now written on EVERY turn rather than once at provision time: a
+ * sandbox provisioned by the CLI path (`npm run agent3:bootstrap -- --tar --install --lock --map`)
+ * has a checkout of `/home/user/ws` with NO tsconfig at the root, because only `provisionWorkspace`
+ * used to write one. The two paths are supposed to be identical (see `provisionWorkspace`'s header)
+ * and this was the difference that mattered. `npm run verify:agent3:paths` caught it.
+ */
+function workspaceTsconfig(): string {
+  return JSON.stringify(
+    {
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        baseUrl: '.',
+        paths: { '@/*': ['../repo/*'] },
+        strict: false,
+        skipLibCheck: true,
+        esModuleInterop: true,
+        allowJs: true,
+        resolveJsonModule: true,
+      },
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Repair the layout on a sandbox that was provisioned before this existed.
+ *
+ * Exported and called at the start of a turn, because a sandbox outlives a deploy: the boxes serving
+ * production today were built by an older build and will keep their half-wired layout until they are
+ * repaved, which no one does on purpose. Cheap (one small file write and two `ln -sfn`s), so it runs
+ * every turn.
+ *
+ * It guarantees the two things that were being assumed:
+ *   1. `repo/`, `map/`, `scratch/`, `out/` and `skills/` are all relative paths from ONE root, so a
+ *      command, a `read` and a `grep` describe the same file the same way;
+ *   2. `@/lib/...` resolves, so a script in `scratch/` can import the app's own modules.
+ */
+export async function ensureWorkspaceLayout(userId: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const sandbox: any = await getOrCreateSandbox(userId);
+    await sandbox.files.write(`${WORKSPACE.root}/tsconfig.json`, workspaceTsconfig());
+    const res = await executeInE2BSandbox({
+      command: workspaceLayoutCommand(),
+      userId,
+      timeoutMs: 60_000,
+    });
+    const detail = String(res.stdout || '').trim();
+    return { ok: detail.endsWith('LAYOUT-OK'), detail };
+  } catch (err: any) {
+    return { ok: false, detail: String(err?.message || err) };
+  }
+}
+
 /** Clamp an interactive command so it cannot outlive the turn that asked for it. */
 const MAX_COMMAND_MS = 900_000;
 
@@ -291,7 +392,11 @@ export async function clearScratch(userId: string): Promise<void> {
     command:
       `mkdir -p ${q(WORKSPACE.scratch)} ${q(WORKSPACE.out)} && ` +
       `find ${q(WORKSPACE.scratch)} -mindepth 1 -maxdepth 1 ! -name package.json -exec rm -rf {} + 2>/dev/null; ` +
-      `[ -f ${q(WORKSPACE.scratch + '/package.json')} ] || printf '%s' '${pkg}' > ${q(WORKSPACE.scratch + '/package.json')}`,
+      `[ -f ${q(WORKSPACE.scratch + '/package.json')} ] || printf '%s' '${pkg}' > ${q(WORKSPACE.scratch + '/package.json')}; ` +
+      // The layout repair rides along with the reset: this runs once at the start of a fresh run, so
+      // a sandbox provisioned by an older build — which has no `repo` link inside the workspace —
+      // is healed before the model makes its first call instead of after ten wasted ones.
+      workspaceLayoutCommand(),
     userId,
     timeoutMs: 45_000,
   }).catch(() => undefined);
@@ -673,35 +778,13 @@ export async function provisionWorkspace(
     stage('wiring the workspace');
     // Same layout the CLI builds: ES-module scratch, a tsconfig that maps @/ at the checkout, and a
     // node_modules symlink so `npx tsx scratch/x.ts` resolves from the workspace root.
-    await sandbox.files.write(
-      `${WORKSPACE.root}/tsconfig.json`,
-      JSON.stringify(
-        {
-          compilerOptions: {
-            target: 'ES2022',
-            module: 'ESNext',
-            moduleResolution: 'bundler',
-            baseUrl: '.',
-            paths: { '@/*': ['../repo/*'] },
-            strict: false,
-            skipLibCheck: true,
-            esModuleInterop: true,
-            allowJs: true,
-            resolveJsonModule: true,
-          },
-        },
-        null,
-        2
-      )
-    );
+    await sandbox.files.write(`${WORKSPACE.root}/tsconfig.json`, workspaceTsconfig());
     await sandbox.files.write(
       `${WORKSPACE.scratch}/package.json`,
       JSON.stringify({ name: 'agent-scratch', private: true, type: 'module' }, null, 2)
     );
     await executeInE2BSandbox({
-      command:
-        `mkdir -p ${q(WORKSPACE.scratch)} ${q(WORKSPACE.out)} ${q(WORKSPACE.map)} ${q(WORKSPACE.skills)} ` +
-        `&& ln -sfn ${q(WORKSPACE.repo + '/node_modules')} ${q(WORKSPACE.root + '/node_modules')}`,
+      command: workspaceLayoutCommand(),
       userId,
       timeoutMs: 60_000,
     });

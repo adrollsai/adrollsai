@@ -39,6 +39,29 @@ export const isNotInterestedOrLostStage = (stage?: string | null): boolean => {
   )
 }
 
+/**
+ * IS THE NEXT-ACTION DATE REQUIRED?
+ *
+ * THE BUG THIS EXISTS TO PREVENT (reported from a real CRM: a lead in Deal/Token,
+ * "No Followup Needed" clicked, Save did nothing at all)
+ * ---------------------------------------------------------------------------------
+ * The date input carried `required={!isClosedStatus && !isPostponed}`, and the
+ * "🚫 No Followup Needed" button deliberately empties that same input. On an active
+ * stage (Deal/Token is not a closed stage) the input was therefore required AND empty,
+ * so the browser's own form validation silently refused the submit: no request, no
+ * error state, no spinner, nothing. A dead button that looks alive.
+ *
+ * Two states cannot both be true: "there is a next action date" and "no follow-up is
+ * needed". The rule is stated once, here, and the JSX reads it — so the field can never
+ * again be required in the one case where the user just told us it must stay empty.
+ */
+export function isNextActionRequired(input: { stage?: string | null; noFutureFollowup: boolean }): boolean {
+  if (input.noFutureFollowup) return false
+  if (isNotInterestedOrLostStage(input.stage)) return false
+  if (isPlanPostponedStage(input.stage)) return false
+  return true
+}
+
 export function formatFriendlyDateWithDay(dateStr?: string | null): string | null {
   if (!dateStr) return null
   try {
@@ -883,7 +906,11 @@ export default function UpdateFollowupModal({
                 <div className="flex items-center space-x-2">
                   <Clock className="w-4 h-4 text-blue-600" />
                   <h4 className="text-sm font-extrabold text-slate-900">Next Action Schedule</h4>
-                  {isPostponed ? (
+                  {noFutureFollowup ? (
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                      🚫 No follow-up
+                    </span>
+                  ) : isPostponed ? (
                     <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
                       Recommended for Plan Postponed
                     </span>
@@ -901,25 +928,48 @@ export default function UpdateFollowupModal({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Next Action Date & Time {!isClosedStatus && !isPostponed && <span className="text-rose-500">*</span>}
+                      Next Action Date & Time {isNextActionRequired({ stage: leadStage, noFutureFollowup }) && <span className="text-rose-500">*</span>}
                     </label>
                     <input
                       type="datetime-local"
-                      required={!isClosedStatus && !isPostponed}
+                      /*
+                       * `required` IS PART OF THE FEATURE, NOT DECORATION.
+                       *
+                       * It used to be `!isClosedStatus && !isPostponed`, which stayed TRUE after the
+                       * agent pressed "🚫 No Followup Needed" — a button whose whole job is to empty
+                       * this field. The browser then refused the submit on its own: no request, no
+                       * spinner, no error, nothing. Reported from a live CRM as "it is not submitting
+                       * or saving" on a Deal/Token lead. See `isNextActionRequired`.
+                       */
+                      required={isNextActionRequired({ stage: leadStage, noFutureFollowup })}
                       value={nextActionDate}
-                      onChange={(e) => setNextActionDate(e.target.value)}
+                      onChange={(e) => {
+                        setNextActionDate(e.target.value)
+                        // Typing a date and "no follow-up" contradict each other; the date wins,
+                        // because it is the more specific statement. Without this the form could be
+                        // submitted with a date on screen that is silently thrown away.
+                        if (e.target.value) setNoFutureFollowup(false)
+                      }}
                       onFocus={() => {
                         if (!nextActionDate) {
                           setNextActionDate(getTomorrowDefaultIso())
+                          setNoFutureFollowup(false)
                         }
                       }}
                       onClick={() => {
                         if (!nextActionDate) {
                           setNextActionDate(getTomorrowDefaultIso())
+                          setNoFutureFollowup(false)
                         }
                       }}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 font-medium focus:outline-none focus:border-blue-500 focus:bg-white"
                     />
+                    {noFutureFollowup && (
+                      <div className="mt-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5">
+                        <span className="shrink-0">🚫</span>
+                        <span>No follow-up will be scheduled. Saving clears this lead&apos;s next action.</span>
+                      </div>
+                    )}
                     {nextActionDate ? (
                       <div className="mt-1.5 text-[11px] font-bold text-blue-700 bg-blue-50/90 border border-blue-200/60 px-2.5 py-1 rounded-lg flex items-center gap-1.5 w-fit">
                         <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -1058,7 +1108,7 @@ export default function UpdateFollowupModal({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Next Action {!isClosedStatus && !isPostponed && <span className="text-rose-500">*</span>}
+                      Next Action {isNextActionRequired({ stage: leadStage, noFutureFollowup }) && <span className="text-rose-500">*</span>}
                     </label>
                     <select
                       value={nextActionType}

@@ -48,7 +48,7 @@ import { createVerbs } from './verbs';
 import { buildSystemPrompt } from './prompt';
 import { parseAttachmentMarkers } from './attachments';
 import { classifyTask, describeTurn, runEngineTurn, type EngineTurnResult, type TaskShape } from './loop';
-import { clearScratch, createE2BExecutor, ensureWorkspace, provisionWorkspace, stageAttachments } from './e2b-executor';
+import { clearScratch, createE2BExecutor, ensureWorkspace, ensureWorkspaceLayout, provisionWorkspace, stageAttachments } from './e2b-executor';
 import { createSee } from './see';
 
 export interface TenantFacts {
@@ -369,6 +369,23 @@ export async function runEngineOnClaimedRun(
         error: workspace.detail,
         runId,
       };
+    }
+
+    /**
+     * REPAIR THE PATH LAYOUT BEFORE THE FIRST CALL, NOT AFTER TEN WASTED ONES.
+     *
+     * A sandbox outlives a deploy, so the boxes already serving this account were provisioned by an
+     * older build and do not have `repo/` visible from the workspace root — which is the single
+     * contradiction that cost a live session nine tool calls and left a finished poster undelivered.
+     * `ensureWorkspace` only checks for a sentinel, so it happily reports READY for a stale layout.
+     * This is idempotent and costs one shell round trip.
+     *
+     * Non-fatal on purpose: a failed repair must not turn a turn that would otherwise work into an
+     * error, so it logs and continues.
+     */
+    const layout = await ensureWorkspaceLayout(userId);
+    if (!layout.ok) {
+      console.warn(`[engine-v3] workspace layout repair did not confirm: ${layout.detail.slice(0, 200)}`);
     }
 
     const history = await loadEngineMessages(supabase, sessionId);

@@ -33,6 +33,7 @@ import {
   WORKSPACE,
   assertCommandAllowed,
   redactSecrets,
+  resolveDir,
   resolveRead,
   resolveWrite,
 } from './workspace';
@@ -324,13 +325,40 @@ export function createVerbs(deps: VerbDeps) {
         'A non-zero exit code means it did not work — read stderr before trying anything else.',
       inputSchema: z.object({
         command: z.string(),
-        cwd: z.string().optional().describe('Working directory. Defaults to scratch/. Use "repo" to run from the checkout root.'),
+        cwd: z
+          .string()
+          .optional()
+          .describe(
+            'Working directory. Defaults to the workspace root, which is where `repo/`, `map/`, `scratch/`, `out/` and `skills/` all sit as ordinary relative paths. Use "." or omit it; "repo" or "scratch" also work.'
+          ),
         timeoutMs: z.number().int().min(1000).max(900_000).optional(),
       }),
       execute: async ({ command, cwd, timeoutMs }) => {
         try {
           assertCommandAllowed(command);
-          const resolvedCwd = cwd === 'repo' ? WORKSPACE.repo : cwd ? resolveRead(cwd).abs : WORKSPACE.scratch;
+          /**
+           * ONE TRUTH ABOUT WHERE FILES ARE.
+           *
+           * This line used to be
+           *   `cwd === 'repo' ? WORKSPACE.repo : cwd ? resolveRead(cwd).abs : WORKSPACE.scratch`
+           * and each of its three branches contradicted something else the agent was told:
+           *
+           *   - the DEFAULT was `scratch/`, so `ls map/` and `grep map/recipes.md` failed with
+           *     "No such file or directory" while the identical command with `cd /home/user/ws &&`
+           *     in front of it worked. The prompt has said "run from the workspace root, cwd
+           *     defaults there" for months; only the code disagreed. Measured in a live session:
+           *     nine of ninety tool calls were lost to this, and the model's own notes say
+           *     "cwd is scratch by default", having worked it out the hard way.
+           *   - `resolveRead(cwd)` REFUSED the workspace root itself ("Denied: /home/user/ws —
+           *     outside the workspace"), which is absurd on its face: the root is where tsconfig and
+           *     the node_modules symlink live, so it is the one directory `npx tsx` must run from.
+           *     `resolveDir` exists precisely for this and was never wired up here.
+           *
+           * So: the directory rules answer the directory question, and the root is the default.
+           * `resolveDir` also accepts `repo`, `scratch`, `out`, `map`, `skills` and `.`, so no
+           * special cases are needed.
+           */
+          const resolvedCwd = cwd ? resolveDir(cwd).abs : WORKSPACE.root;
           const started = Date.now();
           const res = await executor.run(command, { cwd: resolvedCwd, timeoutMs: timeoutMs ?? runTimeout });
           const elapsed = Date.now() - started;
