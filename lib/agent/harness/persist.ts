@@ -55,7 +55,24 @@ function isFailedResult(output: unknown): boolean {
  */
 export function stepToEvents(
   step: StreamedStep,
-  scope = ''
+  scope = '',
+  opts: {
+    /**
+     * Store the text of a step that ALSO called a tool as reasoning ("working") instead of as the
+     * reply.
+     *
+     * This is the difference between a clean answer and a wall of narration. A model writes "I'll check
+     * the leads table" and then calls the tool — that sentence is progress, not a conclusion, but it
+     * was persisted as `assistant.text`, so it became the first line of the message the owner reads:
+     *
+     *     "I'll check the leads table. **1,622 leads** …"
+     *
+     * With this on, such a step's text lands in `assistant.reasoning`, which the chat already groups
+     * into the collapsed "N steps of working" control. Only a step that produced prose WITHOUT calling
+     * a tool is a reply, and that is exactly what the last step of a turn is.
+     */
+    narrationAsReasoning?: boolean;
+  } = {}
 ): Array<{
   type: HarnessEventType;
   data: Record<string, unknown>;
@@ -94,7 +111,14 @@ export function stepToEvents(
 
   const text = typeof step.text === 'string' ? step.text.trim() : '';
   if (text) {
-    events.push(createEvent('assistant.text', { id: `${tag}_t`, text }));
+    const calledATool = (step.toolCalls?.length ?? 0) > 0;
+    const isNarration = opts.narrationAsReasoning && calledATool;
+    events.push(
+      isNarration
+        ? // A distinct id suffix so a step cannot collide with its own reasoning row.
+          createEvent('assistant.reasoning', { id: `${tag}_n`, text })
+        : createEvent('assistant.text', { id: `${tag}_t`, text })
+    );
   }
 
   return events;
@@ -105,10 +129,11 @@ export async function persistStep(
   supabase: SupabaseClient,
   sessionId: string,
   step: StreamedStep,
-  scope = ''
+  scope = '',
+  opts: { narrationAsReasoning?: boolean } = {}
 ): Promise<void> {
   try {
-    const events = stepToEvents(step, scope);
+    const events = stepToEvents(step, scope, opts);
     if (!events.length) return;
     await appendEvents(supabase, sessionId, events);
   } catch (err: any) {

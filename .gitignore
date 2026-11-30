@@ -141,3 +141,5 @@ evals/reports/
 .ui-screens/
 test-results/
 playwright-report/
+# v3 provisioning artefacts (52 MB tarball + index) — built by 'npm run agent3:tarball', never committed
+.agent3/

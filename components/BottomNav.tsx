@@ -172,7 +172,10 @@ export default function BottomNav() {
       // get the agent console or the CEO view — those are the owner's business-level surfaces
       // (what the business is spending, what it should do next), not a telecaller's tool. Giving
       // them to this role exposed the whole account's strategy to staff.
-      return ['Analytics', 'Catalog', 'Inventory', 'Creation', 'CRM', 'Assets', 'Profile', 'WhatsApp'].includes(
+      //
+      // Creation is gone too: it is the owner's production pipeline (briefs, styles, credits), and a
+      // member of staff has no use for it. Their creatives arrive through CRM/WhatsApp/Assets.
+      return ['Analytics', 'Catalog', 'Inventory', 'CRM', 'Assets', 'Profile', 'WhatsApp'].includes(
         item.name,
       )
     }
@@ -197,7 +200,7 @@ export default function BottomNav() {
   })
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-[70] flex justify-center pointer-events-none bg-white/95 sm:bg-transparent backdrop-blur-2xl sm:backdrop-blur-none border-t sm:border-t-0 border-slate-200/80 shadow-[0_-4px_25px_rgba(0,0,0,0.06)] sm:shadow-none pb-[env(safe-area-inset-bottom)]">
+    <div className="nobo-layer-nav fixed bottom-0 left-0 right-0 flex justify-center pointer-events-none bg-white/95 sm:bg-transparent backdrop-blur-2xl sm:backdrop-blur-none border-t sm:border-t-0 border-slate-200/80 shadow-[0_-4px_25px_rgba(0,0,0,0.06)] sm:shadow-none pb-[env(safe-area-inset-bottom)]">
       <div className="bg-transparent sm:bg-white/95 sm:backdrop-blur-2xl sm:border border-slate-200/60 sm:shadow-2xl w-full sm:w-auto sm:max-w-[95%] sm:mb-6 sm:rounded-[2.5rem] px-2 sm:px-6 py-1.5 sm:py-3 pointer-events-auto transition-all">
         <div className="flex items-center justify-start sm:justify-center gap-1 sm:gap-2 overflow-x-auto scrollbar-hide px-3 sm:px-0">
 

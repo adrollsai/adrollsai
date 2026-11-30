@@ -31,11 +31,39 @@ const supabaseAdmin = createAdminClient(
 
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    /**
+     * A BROADCAST ACTION REACHES REAL CUSTOMERS.
+     *
+     * `retry_failed` and the start paths put messages in front of people, and v2 covered them by
+     * wrapping the send tool. v3 acts through this endpoint instead, so the gate is here.
+     *
+     * The caller is resolved through `resolveActionCaller` rather than the cookie client alone, so a
+     * Bearer caller is genuinely gated rather than trivially waved through: a browser session is the
+     * owner pressing the button, while a script must hold an approval a human granted. A cookie-only
+     * check here would have been a guard that always passes, which is worse than no guard because it
+     * reads as protection.
+     */
+    const { createClient: createAdminClient } = await import('@supabase/supabase-js');
+    const admin = createAdminClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { persistSession: false } }
+    );
+    const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+
+    const caller = await resolveActionCaller(req, admin);
+    if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // `email` is only available on the cookie path (the Bearer path verifies a token, not a profile),
+    // and it is used only to name the person in an audit string — so it stays optional.
+    const user = { id: caller.userId, email: caller.email };
+
+    const approval = await requireApprovalFor(admin, caller, 'whatsapp_broadcast');
+    if (!approval.ok) {
+      return NextResponse.json(
+        { error: approval.reason, approvalRequired: true, actionType: 'whatsapp_broadcast' },
+        { status: 403 },
+      );
+    }
 
     const body = await req.json().catch(() => ({}));
     const broadcastId = String(body?.broadcastId ?? '').trim();

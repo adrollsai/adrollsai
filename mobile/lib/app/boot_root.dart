@@ -115,13 +115,20 @@ class _NoboRootState extends ConsumerState<NoboRoot>
       debugPrint('Could not read preferences: $e');
     }
 
-    if (NoboEnv.isConfigured && !NoboEnv.demoMode) {
+    // Initialise whenever credentials exist — including in demo builds. A demo
+    // build is "show seeded data instead of the workspace", not "pretend the
+    // backend does not exist": the call-recording screen, the sign-in screen and
+    // the settings screens all construct Supabase-backed providers regardless of
+    // which dataset the shell is showing, and `Supabase.instance` throws rather
+    // than returning null. Demo *data* is still selected by `demoModeProvider`.
+    if (NoboEnv.isConfigured) {
       try {
         await Supabase.initialize(
           url: NoboEnv.supabaseUrl,
           publishableKey: NoboEnv.supabaseAnonKey,
           authOptions: const FlutterAuthClientOptions(autoRefreshToken: true),
         );
+        NoboEnv.supabaseReady = true;
       } catch (e) {
         // Misconfiguration must not brick the app: fall through to demo data.
         debugPrint('Supabase init failed, continuing without it: $e');

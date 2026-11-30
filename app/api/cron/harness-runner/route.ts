@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { claimRun, finishRun, heartbeatRun, reapRuns, runsAvailableCheck } from '@/lib/agent/harness/runs';
-import { executeRunSlice } from '@/lib/agent/harness/runner';
+import { executeEngineSlice } from '@/lib/agent/engine/worker';
 import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 
 /**
@@ -104,11 +104,18 @@ async function handle(req: Request) {
     const run = await claimRun(admin, worker, LEASE_SECONDS, maxPerUser, maxTotal);
     if (!run) break; // queue is empty or at the concurrency ceiling
 
-    const result = await executeRunSlice(admin, run, {
+    /**
+     * THE V3 ENGINE DRAINS THE QUEUE.
+     *
+     * This cron is how a run survives a closed tab: the stream route hands it back as queued and
+     * this picks it up. Until now it ran the v2 loop - 58-136 tool schemas, the discovery proxy and
+     * the 19.5k prompt - so the durable half of the product was a different agent from the live half.
+     * executeEngineSlice runs the same turn the chat route does.
+     */
+    const result = await executeEngineSlice(admin, run, {
       worker,
       budgetMs: limits.budgetMs,
       maxSteps: limits.maxSteps,
-      onHeartbeat: () => heartbeatRun(admin, run.id, worker, LEASE_SECONDS),
     });
 
     const finished = await finishRun(admin, run.id, worker, {

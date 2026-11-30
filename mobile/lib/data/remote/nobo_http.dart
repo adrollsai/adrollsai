@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart' show MediaType;
 
 import '../../core/config/nobo_env.dart';
 import '../repositories/auth_repository.dart';
@@ -69,6 +70,43 @@ class NoboHttp {
     final http.Response res = await _client
         .post(uri, headers: await _headers(), body: jsonEncode(body))
         .timeout(const Duration(seconds: 45));
+    return _decode(res);
+  }
+
+  /// Multipart POST, streamed from disk.
+  ///
+  /// Used by the call-recording upload, which sends an audio file the user's
+  /// phone recorded. The file is streamed rather than read into memory: a long
+  /// call is tens of megabytes, and the endpoint accepts it as it arrives.
+  ///
+  /// The `Authorization` header is the same Supabase bearer token as every other
+  /// call — `/api/crm/call-recordings` reads it explicitly for native clients.
+  Future<Map<String, dynamic>> postMultipart(
+    String path, {
+    required String fieldName,
+    required String filePath,
+    required String fileName,
+    required String contentType,
+    Map<String, String> fields = const <String, String>{},
+  }) async {
+    final http.MultipartRequest request = http.MultipartRequest(
+      'POST',
+      _uri(path),
+    );
+    request.headers.addAll(await _headers(json: false));
+    request.fields.addAll(fields);
+    request.files.add(
+      await http.MultipartFile.fromPath(
+        fieldName,
+        filePath,
+        filename: fileName,
+        contentType: MediaType.parse(contentType),
+      ),
+    );
+    final http.StreamedResponse streamed = await _client
+        .send(request)
+        .timeout(const Duration(minutes: 4));
+    final http.Response res = await http.Response.fromStream(streamed);
     return _decode(res);
   }
 

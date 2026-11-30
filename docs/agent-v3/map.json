@@ -1,0 +1,5092 @@
+{
+  "generatedAt": "2026-11-29T06:01:08.608Z",
+  "tables": [
+    {
+      "name": "ads",
+      "columns": [
+        "created_at",
+        "description",
+        "id",
+        "image_url",
+        "price",
+        "title"
+      ],
+      "joins": []
+    },
+    {
+      "name": "agent_ad_campaigns",
+      "columns": [
+        "agent_contribution",
+        "created_at",
+        "fb_adset_id",
+        "fb_campaign_id",
+        "id",
+        "org_id",
+        "status",
+        "subsidy_amount",
+        "total_budget",
+        "user_id"
+      ],
+      "joins": [
+        "org_id → organizations",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "assets",
+      "columns": [
+        "caption",
+        "created_at",
+        "id",
+        "kie_task_id",
+        "master_creative_id",
+        "metadata",
+        "property_id",
+        "share_stats",
+        "status",
+        "type",
+        "url",
+        "user_id"
+      ],
+      "joins": [
+        "master_creative_id → master_creatives",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "automations",
+      "columns": [
+        "created_at",
+        "description",
+        "icon_name",
+        "id",
+        "is_active",
+        "stats",
+        "title",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "call_logs",
+      "columns": [
+        "call_type",
+        "created_at",
+        "duration",
+        "id",
+        "lead_id",
+        "notes",
+        "phone_number",
+        "recording_url",
+        "started_at",
+        "status",
+        "user_id"
+      ],
+      "joins": [
+        "lead_id → leads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "campaign_analyses",
+      "columns": [
+        "analysis_text",
+        "campaign_id",
+        "created_at",
+        "id",
+        "metrics",
+        "recommendations",
+        "user_id"
+      ],
+      "joins": [
+        "campaign_id → campaigns",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "campaign_jobs",
+      "columns": [
+        "campaign_id",
+        "created_at",
+        "id",
+        "message",
+        "payload",
+        "status",
+        "target_user_id",
+        "updated_at",
+        "user_id"
+      ],
+      "joins": [
+        "campaign_id → campaigns",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "campaigns",
+      "columns": [
+        "budget_type",
+        "created_at",
+        "end_time",
+        "id",
+        "meta_ad_id",
+        "meta_adset_id",
+        "meta_campaign_id",
+        "name",
+        "start_time",
+        "status",
+        "total_budget",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "creative_prompts",
+      "columns": [
+        "created_at",
+        "id",
+        "is_used",
+        "organization_id",
+        "prompt_text",
+        "property_id",
+        "used_at"
+      ],
+      "joins": [
+        "organization_id → organizations"
+      ]
+    },
+    {
+      "name": "credit_transactions",
+      "columns": [
+        "amount",
+        "category",
+        "created_at",
+        "description",
+        "id",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "customer_holdings",
+      "columns": [
+        "created_at",
+        "documents",
+        "fraction_id",
+        "id",
+        "purchase_date",
+        "purchase_price",
+        "user_id"
+      ],
+      "joins": [
+        "fraction_id → fractions",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "distribution_batches",
+      "columns": [
+        "completed_count",
+        "created_at",
+        "id",
+        "master_image_url",
+        "status",
+        "total_count",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "distribution_items",
+      "columns": [
+        "agent_data",
+        "batch_id",
+        "created_at",
+        "email_sent",
+        "error_message",
+        "id",
+        "result_url",
+        "status",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "external_agents",
+      "columns": [
+        "address",
+        "business_name",
+        "contact_number",
+        "created_at",
+        "email",
+        "id",
+        "logo_url",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "flagged_questions",
+      "columns": [
+        "answer",
+        "channel",
+        "created_at",
+        "id",
+        "language",
+        "lead_id",
+        "question",
+        "resolved",
+        "translation",
+        "user_id"
+      ],
+      "joins": [
+        "lead_id → leads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "fractions",
+      "columns": [
+        "created_at",
+        "fraction_number",
+        "id",
+        "name",
+        "property_id",
+        "status"
+      ],
+      "joins": []
+    },
+    {
+      "name": "landing_pages",
+      "columns": [
+        "booking_enabled",
+        "created_at",
+        "form_id",
+        "html_content",
+        "id",
+        "pixel_id",
+        "product_name",
+        "property_id",
+        "slug",
+        "title",
+        "updated_at",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "lead_history",
+      "columns": [
+        "action_type",
+        "created_at",
+        "description",
+        "id",
+        "lead_id",
+        "user_id"
+      ],
+      "joins": [
+        "lead_id → leads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "leads",
+      "columns": [
+        "ad_name",
+        "assigned_to",
+        "booked_time",
+        "booking_reminder_sent",
+        "budget",
+        "calling_enabled",
+        "campaign_id",
+        "created_at",
+        "csv_audience",
+        "custom_fields",
+        "email",
+        "external_id",
+        "facebook_created_at",
+        "facebook_lead_id",
+        "form_id",
+        "form_name",
+        "google_calendar_event_id",
+        "id",
+        "meet_link",
+        "name",
+        "next_followup",
+        "notes",
+        "phone",
+        "pipeline_stage",
+        "pixel_id",
+        "priority_status",
+        "property_id",
+        "reminder_15m_sent",
+        "reminder_1h_sent",
+        "reminder_24h_sent",
+        "reminder_4h_sent",
+        "source",
+        "status",
+        "summary",
+        "timeline",
+        "user_id",
+        "value",
+        "voice_call_id",
+        "voice_call_retry_count",
+        "voice_call_scheduled_at",
+        "voice_call_status",
+        "voice_call_summary",
+        "voice_call_transcript",
+        "voice_campaign_id",
+        "voice_recording_url",
+        "whatsapp_enabled"
+      ],
+      "joins": [
+        "campaign_id → campaigns",
+        "user_id → profiles",
+        "voice_campaign_id → voice_campaigns"
+      ]
+    },
+    {
+      "name": "master_creatives",
+      "columns": [
+        "caption_template",
+        "created_at",
+        "id",
+        "is_active",
+        "layout_config",
+        "property_id",
+        "type",
+        "url"
+      ],
+      "joins": []
+    },
+    {
+      "name": "notifications",
+      "columns": [
+        "action_link",
+        "created_at",
+        "id",
+        "is_read",
+        "message",
+        "title",
+        "type",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "organization_members",
+      "columns": [
+        "created_at",
+        "id",
+        "organization_id",
+        "role",
+        "user_id"
+      ],
+      "joins": [
+        "organization_id → organizations",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "organizations",
+      "columns": [
+        "ad_subsidy_percentage",
+        "agent_limit",
+        "brand_color",
+        "business_model",
+        "created_at",
+        "custom_domain",
+        "id",
+        "master_adset_id",
+        "master_campaign_id",
+        "master_logo_url",
+        "name",
+        "xp_structure"
+      ],
+      "joins": []
+    },
+    {
+      "name": "posts",
+      "columns": [
+        "content",
+        "created_at",
+        "excerpt",
+        "file_path",
+        "id",
+        "image_url",
+        "link_url",
+        "media_type",
+        "media_url",
+        "status",
+        "tags",
+        "title",
+        "user_id",
+        "youtube_url"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "profiles",
+      "columns": [
+        "accepted_terms",
+        "ad_account_id",
+        "ad_credits",
+        "address",
+        "agency_id",
+        "ai_ad_optimizations_used",
+        "ai_creatives_used",
+        "auto_call_new_leads",
+        "avatar_audio_url",
+        "avatar_description",
+        "avatar_url",
+        "badges",
+        "brand_color",
+        "business_info",
+        "business_landing_enabled",
+        "business_landing_hero_subtitle",
+        "business_landing_hero_title",
+        "business_landing_show_products",
+        "business_name",
+        "client_features",
+        "campaign_launches_used",
+        "character_audio_url",
+        "character_description",
+        "character_url",
+        "contact_number",
+        "created_at",
+        "credits",
+        "currency",
+        "current_streak",
+        "custom_domain",
+        "custom_prompt",
+        "domain_verify_status",
+        "domain_verify_token",
+        "elevenlabs_agent_id",
+        "elevenlabs_api_key",
+        "email",
+        "enable_distribution",
+        "enable_eod_report",
+        "facebook_token",
+        "facebook_url",
+        "full_name",
+        "google_booking_duration",
+        "google_booking_enabled",
+        "google_booking_hours",
+        "google_business_location_id",
+        "google_business_refresh_token",
+        "google_business_token",
+        "google_calendar_id",
+        "google_refresh_token",
+        "id",
+        "instagram_url",
+        "last_activity_date",
+        "last_ai_analysis",
+        "level",
+        "linkedin_id",
+        "linkedin_name",
+        "linkedin_token",
+        "linkedin_url",
+        "linkedin_urn",
+        "logo_url",
+        "mission_statement",
+        "old_voice_twilio_number",
+        "onboarding_completed",
+        "organization_id",
+        "parent_id",
+        "pixel_id",
+        "qualifying_enabled",
+        "qualifying_questions",
+        "remarketing_campaigns_used",
+        "role",
+        "selected_page_id",
+        "selected_page_name",
+        "selected_page_token",
+        "selected_text_llm",
+        "selected_templates",
+        "seo_articles_used",
+        "storage_bytes_used",
+        "subscription_plan",
+        "subscription_status",
+        "subscription_valid_until",
+        "total_xp",
+        "usage_reset_date",
+        "voice_name",
+        "voice_provider",
+        "voice_twilio_number",
+        "voice_twilio_sid",
+        "voice_twilio_token",
+        "webhook_token_99acres",
+        "whatsapp_access_token",
+        "whatsapp_business_account_id",
+        "whatsapp_buttons",
+        "whatsapp_catalogue_button_text",
+        "whatsapp_connected_at",
+        "whatsapp_personal_number",
+        "whatsapp_phone_number",
+        "whatsapp_phone_number_id",
+        "whatsapp_waba_id",
+        "whitelabel_domain",
+        "whitelabel_verify_status",
+        "whitelabel_verify_token",
+        "youtube_refresh_token",
+        "youtube_token",
+        "youtube_url"
+      ],
+      "joins": [
+        "organization_id → organizations"
+      ]
+    },
+    {
+      "name": "properties",
+      "columns": [
+        "address",
+        "auto_generate",
+        "brochure_url",
+        "configurations",
+        "created_at",
+        "description",
+        "floor_plan_url",
+        "id",
+        "image_url",
+        "images",
+        "marketing_copy_template",
+        "master_creatives",
+        "meta_campaign_id",
+        "meta_campaign_status",
+        "organization_id",
+        "price",
+        "property_type",
+        "rera_number",
+        "show_on_landing_page",
+        "status",
+        "template_adset_id",
+        "template_campaign_id",
+        "title",
+        "user_id",
+        "youtube_url"
+      ],
+      "joins": [
+        "organization_id → organizations",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "push_subscriptions",
+      "columns": [
+        "auth",
+        "catalog_owner_id",
+        "created_at",
+        "endpoint",
+        "id",
+        "p256dh",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "qualification_forms",
+      "columns": [
+        "created_at",
+        "custom_questions",
+        "fields",
+        "id",
+        "name",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "reference_creatives",
+      "columns": [
+        "category",
+        "created_at",
+        "id",
+        "url",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "transactions",
+      "columns": [
+        "ad_id",
+        "amount",
+        "created_at",
+        "order_id",
+        "payment_id",
+        "provider_reference_id",
+        "status",
+        "user_id"
+      ],
+      "joins": [
+        "ad_id → ads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "video_tasks",
+      "columns": [
+        "aspect_ratio",
+        "asset_id",
+        "audio_url",
+        "created_at",
+        "current_index",
+        "final_caption",
+        "id",
+        "last_error",
+        "last_successful_task_id",
+        "last_task_id",
+        "prompts",
+        "property_id",
+        "retry_count",
+        "status",
+        "updated_at",
+        "user_id",
+        "video_model"
+      ],
+      "joins": [
+        "asset_id → assets",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "voice_campaigns",
+      "columns": [
+        "audience_filter",
+        "created_at",
+        "custom_prompt",
+        "id",
+        "name",
+        "status",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "wallet_transactions",
+      "columns": [
+        "amount",
+        "created_at",
+        "description",
+        "id",
+        "provider_reference_id",
+        "status",
+        "type",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "wallets",
+      "columns": [
+        "balance",
+        "currency",
+        "updated_at",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "whatsapp_broadcast_recipients",
+      "columns": [
+        "broadcast_id",
+        "created_at",
+        "error_message",
+        "id",
+        "lead_id",
+        "phone_number",
+        "sent_at",
+        "status",
+        "user_id"
+      ],
+      "joins": [
+        "lead_id → leads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "whatsapp_broadcasts",
+      "columns": [
+        "created_at",
+        "id",
+        "recipient_property_id",
+        "recipient_stage",
+        "scheduled_at",
+        "sent_at",
+        "status",
+        "template_name",
+        "title",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "whatsapp_chats",
+      "columns": [
+        "created_at",
+        "current_flow_id",
+        "current_question_index",
+        "flow_answers",
+        "flow_completed",
+        "id",
+        "last_message_text",
+        "lead_id",
+        "qualifying_flow_active",
+        "recipient_name",
+        "recipient_phone",
+        "unread_count",
+        "updated_at",
+        "user_id"
+      ],
+      "joins": [
+        "lead_id → leads",
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "whatsapp_flows",
+      "columns": [
+        "campaign_name",
+        "created_at",
+        "delay_minutes",
+        "description",
+        "header_media_url",
+        "icon_name",
+        "id",
+        "is_active",
+        "property_id",
+        "template_body",
+        "template_name",
+        "title",
+        "user_id",
+        "variables_mapping"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    },
+    {
+      "name": "whatsapp_messages",
+      "columns": [
+        "chat_id",
+        "created_at",
+        "direction",
+        "id",
+        "media_type",
+        "media_url",
+        "message_text"
+      ],
+      "joins": [
+        "chat_id → whatsapp_chats"
+      ]
+    },
+    {
+      "name": "whatsapp_question_flows",
+      "columns": [
+        "created_at",
+        "id",
+        "is_active",
+        "linked_campaign_id",
+        "name",
+        "questions",
+        "user_id"
+      ],
+      "joins": [
+        "user_id → profiles"
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/admin/costing",
+      "summary": "Helper to list all objects in R2 bucket and aggregate file sizes by User ID prefix",
+      "file": "app/api/admin/costing/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/admin/ledger",
+      "summary": "No user id: the plan table, so the console can price a fix-up without a",
+      "file": "app/api/admin/ledger/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent",
+      "summary": "Literal on purpose — Next reads segment config statically.",
+      "file": "app/api/agent/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/agent/ceo/findings",
+      "summary": "Filed where the owner will read it, as an ordinary agent event so it shows in the",
+      "file": "app/api/agent/ceo/findings/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/ceo/fix",
+      "summary": "",
+      "file": "app/api/agent/ceo/fix/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/agent/ceo/today",
+      "summary": "",
+      "file": "app/api/agent/ceo/today/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/live/session",
+      "summary": "Ephemeral tokens keep the long-lived key on the server.",
+      "file": "app/api/agent/live/session/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/live/settle",
+      "summary": "What has already been charged for this conversation, per the ledger we keep on the",
+      "file": "app/api/agent/live/settle/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/live/tool",
+      "summary": "A question needs a number in about five seconds, not a full agent expedition.",
+      "file": "app/api/agent/live/tool/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/agent/reference-templates",
+      "summary": "",
+      "file": "app/api/agent/reference-templates/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/routines",
+      "summary": "",
+      "file": "app/api/agent/routines/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/agent/skills",
+      "summary": "First real paragraph after the heading, stripped of prose padding.",
+      "file": "app/api/agent/skills/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/strategy",
+      "summary": "",
+      "file": "app/api/agent/strategy/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/transcribe",
+      "summary": "gemini-2.0-flash is retired (HTTP 404: \"no longer available\"); this is",
+      "file": "app/api/agent/transcribe/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/v2/action",
+      "summary": "`pending` is the row's own state before anyone decides; anything else is a decision already made.",
+      "file": "app/api/agent/v2/action/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/v2/runs",
+      "summary": "Confirm the session belongs to the account being run before queueing work against it.",
+      "file": "app/api/agent/v2/runs/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/agent/v2/runs/:id",
+      "summary": "Ownership check before touching the row.",
+      "file": "app/api/agent/v2/runs/[id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/agent/v2/runs/health",
+      "summary": "A cheap health verdict so an uptime monitor does not need to know the shape.",
+      "file": "app/api/agent/v2/runs/health/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/v2/sessions",
+      "summary": "Migration not applied yet: report empty rather than erroring the UI.",
+      "file": "app/api/agent/v2/sessions/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/agent/v2/sessions/:id",
+      "summary": "Read with a client that can see the acting account's rows (see lib/agent/harness/acting-db.ts).",
+      "file": "app/api/agent/v2/sessions/[id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/v2/sessions/:id/events",
+      "summary": "",
+      "file": "app/api/agent/v2/sessions/[id]/events/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/agent/v3/approvals",
+      "summary": "Pending approvals for the signed-in owner — what the dock above the composer shows.",
+      "file": "app/api/agent/v3/approvals/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/v3/chat",
+      "summary": "The v3 chat endpoint.",
+      "file": "app/api/agent/v3/chat/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/agent/v3/media/image",
+      "summary": "The sanctioned way to make a real (vendor-generated) image.",
+      "file": "app/api/agent/v3/media/image/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/v3/runs/stream",
+      "summary": "The v3 live-turn stream — the endpoint the chat UI actually uses.",
+      "file": "app/api/agent/v3/runs/stream/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/analytics",
+      "summary": "Fetch current session user's profile",
+      "file": "app/api/analytics/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/analytics/ai",
+      "summary": "Fetch session user's role and workspace mapping",
+      "file": "app/api/analytics/ai/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "path": "/api/assets",
+      "summary": "Strict Data Isolation:",
+      "file": "app/api/assets/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/assets/analyze-upload",
+      "summary": "Fetch business context",
+      "file": "app/api/assets/analyze-upload/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/assets/cleanup",
+      "summary": "Find assets in 'Processing' state, scoped to user unless cron",
+      "file": "app/api/assets/cleanup/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/assets/compress",
+      "summary": "Resolve current profile and target user",
+      "file": "app/api/assets/compress/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/assets/direct-post",
+      "summary": "Increase body size limit for video uploads",
+      "file": "app/api/assets/direct-post/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/assets/generate-caption",
+      "summary": "1.",
+      "file": "app/api/assets/generate-caption/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/audiences",
+      "summary": "Helper to normalize phone digits",
+      "file": "app/api/audiences/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/audiences/count",
+      "summary": "1.",
+      "file": "app/api/audiences/count/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/auth/forgot-password",
+      "summary": "Determine current origin (e.g.",
+      "file": "app/api/auth/forgot-password/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/auth/google/callback",
+      "summary": "Exchange auth code for tokens",
+      "file": "app/api/auth/google/callback/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/auth/google/gbp",
+      "summary": "Use the standard authorized redirect URI",
+      "file": "app/api/auth/google/gbp/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/auth/google/signin",
+      "summary": "",
+      "file": "app/api/auth/google/signin/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/auth/linkedin",
+      "summary": "Use current browsing origin so redirectUri matches browser domain",
+      "file": "app/api/auth/linkedin/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/auth/linkedin/callback",
+      "summary": "1.",
+      "file": "app/api/auth/linkedin/callback/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "path": "/api/automation/settings",
+      "summary": "Row should exist (onboarding/provisioning creates it) — create defensively.",
+      "file": "app/api/automation/settings/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/background-worker",
+      "summary": "IMPORTANT: Prevents Vercel from timing out the request before generation finishes",
+      "file": "app/api/background-worker/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/booking/:lead_id",
+      "summary": "1.",
+      "file": "app/api/booking/[lead_id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/booking/:lead_id/slots",
+      "summary": "Helper to refresh Google Calendar Access Token",
+      "file": "app/api/booking/[lead_id]/slots/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/booking/preview/profile",
+      "summary": "",
+      "file": "app/api/booking/preview/profile/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/chat",
+      "summary": "",
+      "file": "app/api/chat/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/check-status",
+      "summary": "adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/check-status/route.ts",
+      "file": "app/api/check-status/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/contact",
+      "summary": "Initialize Supabase Admin Client using the service role key to bypass row-level security",
+      "file": "app/api/contact/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/creatives/picker-session",
+      "summary": "Fetch user profile",
+      "file": "app/api/creatives/picker-session/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/creatives/picker-session/locations",
+      "summary": "Get user's facebook token from profile or campaign job",
+      "file": "app/api/creatives/picker-session/locations/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/creatives/upload-direct",
+      "summary": "Register into assets table",
+      "file": "app/api/creatives/upload-direct/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/crm/audiences/metadata",
+      "summary": "In-memory cache to make repeated calls instantaneous",
+      "file": "app/api/crm/audiences/metadata/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/backfill-whatsapp",
+      "summary": "1.",
+      "file": "app/api/crm/backfill-whatsapp/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/bulk-transfer",
+      "summary": "Authentication: session cookie or Bearer token only.",
+      "file": "app/api/crm/bulk-transfer/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/crm/bulk-transfer/reverse",
+      "summary": "",
+      "file": "app/api/crm/bulk-transfer/reverse/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/crm/call-logs",
+      "summary": "Helper to normalize phone numbers for fuzzy matching (returns last 10 digits)",
+      "file": "app/api/crm/call-logs/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/call-recordings",
+      "summary": "1.",
+      "file": "app/api/crm/call-recordings/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/capi-event",
+      "summary": "1.",
+      "file": "app/api/crm/capi-event/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/followup",
+      "summary": "Fast-path: Check Bearer token in Authorization header",
+      "file": "app/api/crm/followup/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/lead-action",
+      "summary": "NOTE: this route used to fall back to treating `body.userId` /",
+      "file": "app/api/crm/lead-action/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/crm/leads",
+      "summary": "Fetch current user profile",
+      "file": "app/api/crm/leads/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/notify-assignment",
+      "summary": "Dispatch full multi-channel notification (in-app, push & email) to the assigned agent",
+      "file": "app/api/crm/notify-assignment/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/recalculate-score",
+      "summary": "",
+      "file": "app/api/crm/recalculate-score/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/sync",
+      "summary": "Read body for specific form ID",
+      "file": "app/api/crm/sync/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/crm/update-stage",
+      "summary": "Initialize admin client to securely bypass RLS for hierarchical checks and updates",
+      "file": "app/api/crm/update-stage/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/agent-evals",
+      "summary": "The paid tier is capped by default.",
+      "file": "app/api/cron/agent-evals/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/agent-events",
+      "summary": "Autonomous lead evaluation agent cron is strictly disabled to prevent runaway AI tokens.",
+      "file": "app/api/cron/agent-events/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/analyze-campaigns",
+      "summary": "Admin client to bypass RLS for background cron execution",
+      "file": "app/api/cron/analyze-campaigns/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/auto-blog",
+      "summary": "app/api/cron/auto-blog/route.ts",
+      "file": "app/api/cron/auto-blog/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/auto-generate",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/auto-generate/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/auto-generate-video",
+      "summary": "1.",
+      "file": "app/api/cron/auto-generate-video/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/auto-generate/festival",
+      "summary": "1.",
+      "file": "app/api/cron/auto-generate/festival/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/cron/auto-generate/worker",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/auto-generate/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/booking-reminders",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/booking-reminders/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/cron/booking-reminders/worker",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/booking-reminders/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/ceo-digest",
+      "summary": "FAIL-CLOSED CRON AUTH.",
+      "file": "app/api/cron/ceo-digest/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/ceo-rollups",
+      "summary": "Nightly CEO rollup: one small row per tenant per day.",
+      "file": "app/api/cron/ceo-rollups/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/eod-report",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/eod-report/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/cron/eod-report/worker",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/eod-report/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/flows",
+      "summary": "Who has work due right now?",
+      "file": "app/api/cron/flows/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/harness-runner",
+      "summary": "Housekeeping: dead-letter over-deadline runs and abandoned ones first.",
+      "file": "app/api/cron/harness-runner/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/meta-ad-issues",
+      "summary": "No notifications table / query failure must not stop the sweep.",
+      "file": "app/api/cron/meta-ad-issues/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/meta-warmup",
+      "summary": "Initialize Supabase Admin",
+      "file": "app/api/cron/meta-warmup/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/ops-watchdog",
+      "summary": "A dry run is genuinely read-only.",
+      "file": "app/api/cron/ops-watchdog/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/optimize-ads",
+      "summary": "Cron job permanently disabled from modifying live Meta ad/campaign statuses.",
+      "file": "app/api/cron/optimize-ads/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/pending-leads",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/pending-leads/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/recording-sweep",
+      "summary": "Collect recordings the hangup callback could not.",
+      "file": "app/api/cron/recording-sweep/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/recurring-debit",
+      "summary": "--- AUTH CHECK FOR CRON ---",
+      "file": "app/api/cron/recurring-debit/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/remind-post",
+      "summary": "1.",
+      "file": "app/api/cron/remind-post/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/reminders",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/reminders/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/cron/reminders/worker",
+      "summary": "Force dynamic execution to bypass Vercel static build cache",
+      "file": "app/api/cron/reminders/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/routine-runner",
+      "summary": "",
+      "file": "app/api/cron/routine-runner/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/cron/subscription-reminders",
+      "summary": "WhatsApp template names (approved on Nobogent WABA)",
+      "file": "app/api/cron/subscription-reminders/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/sync-meta-leads",
+      "summary": "FAIL-CLOSED CRON AUTH.",
+      "file": "app/api/cron/sync-meta-leads/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/video-watchdog",
+      "summary": "syncVideoTasksForUser accepts an array of user ids and builds its own",
+      "file": "app/api/cron/video-watchdog/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/voice-caller",
+      "summary": "Refuse to run unauthenticated in production.",
+      "file": "app/api/cron/voice-caller/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/cron/voice-caller/worker",
+      "summary": "Bypasses static build cache for Vercel deployment",
+      "file": "app/api/cron/voice-caller/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/website-builder",
+      "summary": "Targeting one tenant.",
+      "file": "app/api/cron/website-builder/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/whatsapp-broadcasts",
+      "summary": "FAIL-CLOSED CRON AUTH.",
+      "file": "app/api/cron/whatsapp-broadcasts/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/whatsapp-followup",
+      "summary": "Force dynamic execution to bypass Next.js static build cache",
+      "file": "app/api/cron/whatsapp-followup/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/cron/whatsapp-templates",
+      "summary": "Connected tenants only.",
+      "file": "app/api/cron/whatsapp-templates/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/debug-session",
+      "summary": "",
+      "file": "app/api/debug-session/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/demo/audio-status",
+      "summary": "Inspect audio duration from WAV header byte rate (24000Hz 16-bit mono = 48,000 bytes/sec)",
+      "file": "app/api/demo/audio-status/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/demo/creative-status",
+      "summary": "Attempt to persist the creative to Cloudflare R2 for high availability & caching",
+      "file": "app/api/demo/creative-status/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/demo/generate-creatives",
+      "summary": "",
+      "file": "app/api/demo/generate-creatives/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/demo/lead-status",
+      "summary": "Signed, not raw: the column is a key or a private-bucket path, neither of which a",
+      "file": "app/api/demo/lead-status/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/demo/send-whatsapp",
+      "summary": "Fallback high-resolution architectural photo for WhatsApp template header",
+      "file": "app/api/demo/send-whatsapp/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/demo/trigger-call",
+      "summary": "Active virtual calling infrastructure",
+      "file": "app/api/demo/trigger-call/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/demo/video-status",
+      "summary": "",
+      "file": "app/api/demo/video-status/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/demo/website",
+      "summary": "",
+      "file": "app/api/demo/website/route.ts"
+    },
+    {
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/domains",
+      "summary": "Helper to keep Supabase Auth uri_allow_list in sync with whitelabel domains",
+      "file": "app/api/domains/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/facebook/callback",
+      "summary": "Standardized dynamic baseUrl resolution matching connect route",
+      "file": "app/api/facebook/callback/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/facebook/connect",
+      "summary": "Resolve dynamic baseUrl from host headers prioritizing public domain over internal proxies",
+      "file": "app/api/facebook/connect/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/facebook/forms",
+      "summary": "Resolve Target User ID",
+      "file": "app/api/facebook/forms/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/facebook/pages",
+      "summary": "1.",
+      "file": "app/api/facebook/pages/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/facebook/pixels",
+      "summary": "1.",
+      "file": "app/api/facebook/pixels/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/facebook/subscribe",
+      "summary": "",
+      "file": "app/api/facebook/subscribe/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/feed/notify",
+      "summary": "1.",
+      "file": "app/api/feed/notify/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/fetch-image",
+      "summary": "app/api/fetch-image/route.ts",
+      "file": "app/api/fetch-image/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/final-repair",
+      "summary": "1.",
+      "file": "app/api/final-repair/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE"
+      ],
+      "path": "/api/flows",
+      "summary": "Helper to resolve effective user ID (supporting impersonation)",
+      "file": "app/api/flows/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/flows/deliveries",
+      "summary": "Whose queue this is.",
+      "file": "app/api/flows/deliveries/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/flows/generate",
+      "summary": "System Prompt for DeepSeek v4-flash to generate enterprise-grade automation flows",
+      "file": "app/api/flows/generate/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/flows/mcp",
+      "summary": "MCP Tool Definitions for Nobogent Flow Builder",
+      "file": "app/api/flows/mcp/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/flows/start",
+      "summary": "Resolve the flow and its owner.",
+      "file": "app/api/flows/start/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/force-sync",
+      "summary": "Maintenance endpoint that mass-rewrites profiles.agency_id — super admin only.",
+      "file": "app/api/force-sync/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/forms",
+      "summary": "GET /api/forms — the account's registration forms, with how many people each has brought in.",
+      "file": "app/api/forms/route.ts"
+    },
+    {
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/forms/:id",
+      "summary": "PATCH /api/forms/[id] — edit a form (or switch it off).",
+      "file": "app/api/forms/[id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/forms/:id/registrations",
+      "summary": "GET /api/forms/[id]/registrations — everyone who registered, as people, not as a number.",
+      "file": "app/api/forms/[id]/registrations/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/forms/public/:slug",
+      "summary": "The PUBLIC registration endpoint — no session, because the people registering do not have accounts.",
+      "file": "app/api/forms/public/[slug]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/gbp/audit/:id",
+      "summary": "Also fetch associated campaign for white-label branding",
+      "file": "app/api/gbp/audit/[id]/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/gbp/audit/generate",
+      "summary": "Resolve campaign to find agency_user_id",
+      "file": "app/api/gbp/audit/generate/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/gbp/campaigns",
+      "summary": "If specific campaign slug requested",
+      "file": "app/api/gbp/campaigns/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/gbp/geotag",
+      "summary": "Helper: Convert decimal degrees to rational DMS string format for EXIF GPS IFD",
+      "file": "app/api/gbp/geotag/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/gbp/keywords/suggest",
+      "summary": "",
+      "file": "app/api/gbp/keywords/suggest/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/gbp/optimize-ai",
+      "summary": "Fetch existing target profile & suite data",
+      "file": "app/api/gbp/optimize-ai/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/gbp/places/search",
+      "summary": "1.",
+      "file": "app/api/gbp/places/search/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/gbp/posts",
+      "summary": "Accept both naming conventions.",
+      "file": "app/api/gbp/posts/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/gbp/suite",
+      "summary": "Determine target profile ID (with impersonation permission check)",
+      "file": "app/api/gbp/suite/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/gbp/website-audit",
+      "summary": "Fetch website HTML with timeout",
+      "file": "app/api/gbp/website-audit/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/health/vision",
+      "summary": "Presence, not the secret: enough to tell \"not configured\" from \"configured but failing\".",
+      "file": "app/api/health/vision/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/inbound/line",
+      "summary": "---- 1.",
+      "file": "app/api/inbound/line/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/inventory",
+      "summary": "1.",
+      "file": "app/api/inventory/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/landing-page/edit",
+      "summary": "",
+      "file": "app/api/landing-page/edit/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/landing-page/generate",
+      "summary": "A page with no visible text after the tags are stripped is an empty box on a live URL.",
+      "file": "app/api/landing-page/generate/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/linkedin/pages",
+      "summary": "Resolve Target User ID (including impersonation)",
+      "file": "app/api/linkedin/pages/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/manifest",
+      "summary": "app/api/manifest/route.ts",
+      "file": "app/api/manifest/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/mcp",
+      "summary": "The whole agent tool catalogue is reachable over HTTP here, including spend,",
+      "file": "app/api/mcp/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads",
+      "summary": "adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/meta-ads/route.ts (New File)",
+      "file": "app/api/meta-ads/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/meta-ads/analyze-campaign",
+      "summary": "Admin client to bypass RLS when performing service tasks",
+      "file": "app/api/meta-ads/analyze-campaign/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/campaign-details",
+      "summary": "Nested Graph API call: Fetch Campaign, its Ad Sets, its Ads, and dynamic insights (delivery stats) for each",
+      "file": "app/api/meta-ads/campaign-details/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/campaign-insights",
+      "summary": "Fetch aggregate insights, daily breakdown, ads list, campaign metadata, and ad-level insights in parallel",
+      "file": "app/api/meta-ads/campaign-insights/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/campaign-job-status",
+      "summary": "The job must belong to the caller's workspace.",
+      "file": "app/api/meta-ads/campaign-job-status/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/campaigns",
+      "summary": "1.",
+      "file": "app/api/meta-ads/campaigns/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/check-account",
+      "summary": "has_payment_method requires restricted permissions and triggers OAuthException.",
+      "file": "app/api/meta-ads/check-account/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/confirm-leadgen-tos",
+      "summary": "",
+      "file": "app/api/meta-ads/confirm-leadgen-tos/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/create-pixel",
+      "summary": "A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.",
+      "file": "app/api/meta-ads/create-pixel/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/meta-ads/custom-audiences",
+      "summary": "Hashing Helpers for Meta Custom Audience User Uploads",
+      "file": "app/api/meta-ads/custom-audiences/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/delete-campaign",
+      "summary": "A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.",
+      "file": "app/api/meta-ads/delete-campaign/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/generate-variations",
+      "summary": "Fire off all tasks simultaneously",
+      "file": "app/api/meta-ads/generate-variations/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/launch-campaign",
+      "summary": "--- 0.",
+      "file": "app/api/meta-ads/launch-campaign/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/launch-remarketing",
+      "summary": "Extend Vercel serverless function timeout for heavy Meta API operations",
+      "file": "app/api/meta-ads/launch-remarketing/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/learning-status",
+      "summary": "",
+      "file": "app/api/meta-ads/learning-status/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/optimize-campaign",
+      "summary": "A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.",
+      "file": "app/api/meta-ads/optimize-campaign/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/page-lead-forms",
+      "summary": "",
+      "file": "app/api/meta-ads/page-lead-forms/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/process-campaign-job",
+      "summary": "This endpoint does the heavy Meta API work — runs long, doesn't face user-timeout",
+      "file": "app/api/meta-ads/process-campaign-job/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/push-optimized-ads",
+      "summary": "A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.",
+      "file": "app/api/meta-ads/push-optimized-ads/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/remarketing-strategy",
+      "summary": "--- SUBSCRIPTION CHECK ---",
+      "file": "app/api/meta-ads/remarketing-strategy/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/search-interests",
+      "summary": "Resolve token if not provided in query param",
+      "file": "app/api/meta-ads/search-interests/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/search-locations",
+      "summary": "Older clients still send `token`; it is deliberately ignored.",
+      "file": "app/api/meta-ads/search-locations/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/update-campaign-node",
+      "summary": "If updating an ad, fetch current ad status and creative from Meta first",
+      "file": "app/api/meta-ads/update-campaign-node/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/meta-ads/update-status",
+      "summary": "adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/meta-ads/update-status/route.ts",
+      "file": "app/api/meta-ads/update-status/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/meta-ads/video-source",
+      "summary": "Get profile Meta access token with hierarchy fallback",
+      "file": "app/api/meta-ads/video-source/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/migrate-db",
+      "summary": "This endpoint runs DDL through the service-role client over a plain GET,",
+      "file": "app/api/migrate-db/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/notifications",
+      "summary": "Check if current user is admin/super_admin or impersonating",
+      "file": "app/api/notifications/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "path": "/api/notifications/preferences",
+      "summary": "GET: Fetch notification preferences & admin status",
+      "file": "app/api/notifications/preferences/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/onboarding/complete",
+      "summary": "1.",
+      "file": "app/api/onboarding/complete/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/onboarding/extract-website",
+      "summary": "Clean & normalize URL",
+      "file": "app/api/onboarding/extract-website/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/onboarding/status",
+      "summary": "Who owns this workspace is not `user.id` for a team member, and there is only",
+      "file": "app/api/onboarding/status/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/ops/ask",
+      "summary": "── who is asking",
+      "file": "app/api/ops/ask/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "path": "/api/ops/incidents",
+      "summary": "Default is the live board, not the archive: an owner opening this wants to know what is",
+      "file": "app/api/ops/incidents/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/org-icon",
+      "summary": "In-memory cache to serve repeated splash & icon requests with 0ms latency",
+      "file": "app/api/org-icon/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/callback",
+      "summary": "--- 1.",
+      "file": "app/api/payment/callback/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/custom-lead",
+      "summary": "Standard lead capture from body",
+      "file": "app/api/payment/custom-lead/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/initiate",
+      "summary": "AdRolls Transaction ID",
+      "file": "app/api/payment/initiate/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/razorpay/create-order",
+      "summary": "Check if user has already purchased the trial package",
+      "file": "app/api/payment/razorpay/create-order/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/razorpay/verify",
+      "summary": "1.",
+      "file": "app/api/payment/razorpay/verify/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/razorpay/webhook",
+      "summary": "Verify webhook signature",
+      "file": "app/api/payment/razorpay/webhook/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/payment/redirect",
+      "summary": "In standard PG redirect, PhonePe returns transaction parameters",
+      "file": "app/api/payment/redirect/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/payment/verify",
+      "summary": "1.",
+      "file": "app/api/payment/verify/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/plugins/generate-webhook",
+      "summary": "Admin client to bypass RLS",
+      "file": "app/api/plugins/generate-webhook/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/post-instagram",
+      "summary": "adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/post-instagram/route.ts",
+      "file": "app/api/post-instagram/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/post-social",
+      "summary": "adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/post-social/route.ts",
+      "file": "app/api/post-social/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/post-universal",
+      "summary": "1.",
+      "file": "app/api/post-universal/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/post/linkedin",
+      "summary": "Resolve Target User ID",
+      "file": "app/api/post/linkedin/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/profile/brand-kit",
+      "summary": "",
+      "file": "app/api/profile/brand-kit/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/profile/calendars",
+      "summary": "",
+      "file": "app/api/profile/calendars/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/profile/creation-automation",
+      "summary": "1.",
+      "file": "app/api/profile/creation-automation/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/profile/history",
+      "summary": "Resolve target account",
+      "file": "app/api/profile/history/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/profile/pipeline-stages",
+      "summary": "First, fetch current profile to obtain existing badges",
+      "file": "app/api/profile/pipeline-stages/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/profile/update",
+      "summary": "Check R2 cache first",
+      "file": "app/api/profile/update/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/projects/allocate-delivery",
+      "summary": "1.",
+      "file": "app/api/projects/allocate-delivery/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/public/booking-profile",
+      "summary": "",
+      "file": "app/api/public/booking-profile/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/public/booking/:lead_id",
+      "summary": "",
+      "file": "app/api/public/booking/[lead_id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/public/website-data",
+      "summary": "If e.g.",
+      "file": "app/api/public/website-data/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/questions/enrich",
+      "summary": "Each call costs a paid Gemini request, so it may not be anonymous.",
+      "file": "app/api/questions/enrich/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/questions/list",
+      "summary": "If user session is unauthenticated or refreshing (e.g.",
+      "file": "app/api/questions/list/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/questions/resolve",
+      "summary": "This route writes into a tenant's AI context and can place a real",
+      "file": "app/api/questions/resolve/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/review/feedback",
+      "summary": "Public POST endpoint to capture private review feedback (< 4 stars)",
+      "file": "app/api/review/feedback/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/shared/booking/create",
+      "summary": "Book appointment using central helper (handles Google Calendar, Meet link, Emails, Admin alerts, and WhatsApp confirmations)",
+      "file": "app/api/shared/booking/create/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/shared/booking/profile",
+      "summary": "",
+      "file": "app/api/shared/booking/profile/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/shared/booking/public-create",
+      "summary": "1.",
+      "file": "app/api/shared/booking/public-create/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/shared/booking/slots",
+      "summary": "Load Host Profile",
+      "file": "app/api/shared/booking/slots/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/shared/capi-event",
+      "summary": "1.",
+      "file": "app/api/shared/capi-event/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/shared/catalog",
+      "summary": "Decode URL and normalize potential space-separated UUIDs",
+      "file": "app/api/shared/catalog/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/shared/inquiry",
+      "summary": "Clean phone number",
+      "file": "app/api/shared/inquiry/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/shared/landing-page/lead",
+      "summary": "We use an admin client to bypass RLS so that external landing page submissions",
+      "file": "app/api/shared/landing-page/lead/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/subscription/usage",
+      "summary": "Whose usage this is.",
+      "file": "app/api/subscription/usage/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/team",
+      "summary": "We use the Service Role key to securely bypass RLS for administrative tasks",
+      "file": "app/api/team/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/team/create",
+      "summary": "Initialize a privileged client for admin actions",
+      "file": "app/api/team/create/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/team/credits/allocate",
+      "summary": "This route moves credits with the service-role client and previously had",
+      "file": "app/api/team/credits/allocate/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/team/features",
+      "summary": "Feature flags gate whole tabs.",
+      "file": "app/api/team/features/route.ts"
+    },
+    {
+      "methods": [
+        "PATCH"
+      ],
+      "path": "/api/team/update",
+      "summary": "── who is asking, and may they touch this member",
+      "file": "app/api/team/update/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/test-notification",
+      "summary": "Dispatch immediately to avoid Vercel 504 Timeouts",
+      "file": "app/api/test-notification/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/upload",
+      "summary": "",
+      "file": "app/api/upload/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/upload-scene",
+      "summary": "",
+      "file": "app/api/upload-scene/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/upload/sign",
+      "summary": "Native clients (the Flutter app) hold no SSR cookies, so they send",
+      "file": "app/api/upload/sign/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/upload/video",
+      "summary": "Run FFmpeg to compress the video",
+      "file": "app/api/upload/video/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/callback",
+      "summary": "1.",
+      "file": "app/api/video/callback/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/captions/generate",
+      "summary": "1.",
+      "file": "app/api/video/captions/generate/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/concepts",
+      "summary": "1.",
+      "file": "app/api/video/concepts/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/generate",
+      "summary": "Call Cloud Run microservice first if configured",
+      "file": "app/api/video/generate/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/grok/tts",
+      "summary": "",
+      "file": "app/api/video/grok/tts/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/render",
+      "summary": "Create Supabase Admin client to manage credits",
+      "file": "app/api/video/render/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/render/callback",
+      "summary": "1.",
+      "file": "app/api/video/render/callback/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/script",
+      "summary": "1.",
+      "file": "app/api/video/script/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/video/sync",
+      "summary": "1.",
+      "file": "app/api/video/sync/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/video/thumbnail",
+      "summary": "1.",
+      "file": "app/api/video/thumbnail/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/audience-group",
+      "summary": "Normalize and extract unique 10-digit phone numbers",
+      "file": "app/api/voice/audience-group/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/bill-call",
+      "summary": "Bypassing RLS with Admin Key",
+      "file": "app/api/voice/bill-call/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/call",
+      "summary": "Check if caller is an agent account",
+      "file": "app/api/voice/call/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE"
+      ],
+      "path": "/api/voice/campaign",
+      "summary": "Fetch campaigns using the server-side admin client (bypassing client RLS policies if impersonating)",
+      "file": "app/api/voice/campaign/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/campaign/progress",
+      "summary": "Cadence: the caller ticks every 5 minutes and dials up to N per tenant per tick.",
+      "file": "app/api/voice/campaign/progress/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/campaign/start",
+      "summary": "Fetch campaign details using admin client to bypass RLS select policy",
+      "file": "app/api/voice/campaign/start/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/demo-call",
+      "summary": "Verify Super Admin privileges",
+      "file": "app/api/voice/demo-call/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/kyc",
+      "summary": "",
+      "file": "app/api/voice/kyc/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/numbers",
+      "summary": "1.",
+      "file": "app/api/voice/numbers/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/post-call-notify",
+      "summary": "1.",
+      "file": "app/api/voice/post-call-notify/route.ts"
+    },
+    {
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/voice/provision",
+      "summary": "Empty body for default 1-click assignment",
+      "file": "app/api/voice/provision/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/recording/stream",
+      "summary": "Two ways in, and BOTH are now checked.",
+      "file": "app/api/voice/recording/stream/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/sample",
+      "summary": "1.",
+      "file": "app/api/voice/sample/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/settings",
+      "summary": "Separate Twilio International number vs Vobiz Indian DID",
+      "file": "app/api/voice/settings/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/status-callback",
+      "summary": "Delay helper",
+      "file": "app/api/voice/status-callback/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/test-call",
+      "summary": "── who is asking ────────────────────────────────────────────────────────────────────────────",
+      "file": "app/api/voice/test-call/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/tts-flash/call",
+      "summary": "NOTE: profiles has no voice_vobiz_number column — the Vobiz caller ID",
+      "file": "app/api/voice/tts-flash/call/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/tts-flash/preview",
+      "summary": "",
+      "file": "app/api/voice/tts-flash/preview/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/tts-flash/status",
+      "summary": "The bridge stores the full transcript + latency profile as CALL_JSON.",
+      "file": "app/api/voice/tts-flash/status/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/tts-flash/voice",
+      "summary": "",
+      "file": "app/api/voice/tts-flash/voice/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/twiml",
+      "summary": "Using service role client because this is a public webhook requested by Twilio",
+      "file": "app/api/voice/twiml/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/vobiz/agent-call",
+      "summary": "Native clients (the Flutter app) hold no SSR cookies, so they send",
+      "file": "app/api/voice/vobiz/agent-call/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/voice/vobiz/call",
+      "summary": "",
+      "file": "app/api/voice/vobiz/call/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/voice/vobiz/numbers",
+      "summary": "",
+      "file": "app/api/voice/vobiz/numbers/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/vobiz/status-callback",
+      "summary": "Fetch lead and account profile to resolve correct Vobiz sub-account credentials",
+      "file": "app/api/voice/vobiz/status-callback/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/vobiz/tts-flash-xml",
+      "summary": "Vobiz posts the call metadata as JSON/form on the answer webhook.",
+      "file": "app/api/voice/vobiz/tts-flash-xml/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/voice/vobiz/xml",
+      "summary": "URL searchParams fallback",
+      "file": "app/api/voice/vobiz/xml/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/web-push/subscribe",
+      "summary": "A device subscription must belong to a signed-in user, and `ownerId` (the",
+      "file": "app/api/web-push/subscribe/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/webhooks/99acres/:token",
+      "summary": "Admin client — webhooks have no user session",
+      "file": "app/api/webhooks/99acres/[token]/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/webhooks/elevenlabs",
+      "summary": "Webhook signature verification if secret and header are present",
+      "file": "app/api/webhooks/elevenlabs/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/webhooks/facebook",
+      "summary": "P7 lead journey: ONE classifier for \"opt-out\" / \"wants a human\", and the",
+      "file": "app/api/webhooks/facebook/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/webhooks/housing/:token",
+      "summary": "Admin client — webhooks have no user session",
+      "file": "app/api/webhooks/housing/[token]/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/webhooks/magicbricks",
+      "summary": "",
+      "file": "app/api/webhooks/magicbricks/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/webhooks/magicbricks/:token",
+      "summary": "",
+      "file": "app/api/webhooks/magicbricks/[token]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/whatsapp/audiences",
+      "summary": "GET /api/whatsapp/audiences — what can actually be broadcast to, with counts.",
+      "file": "app/api/whatsapp/audiences/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/whatsapp/broadcast-audiences",
+      "summary": "GET /api/whatsapp/broadcast-audiences — everything the audience builder can pick from, with counts.",
+      "file": "app/api/whatsapp/broadcast-audiences/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/whatsapp/broadcasts",
+      "summary": "If specific broadcastId stats requested",
+      "file": "app/api/whatsapp/broadcasts/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/broadcasts/actions",
+      "summary": "`email` is only available on the cookie path (the Bearer path verifies a token, not a profile),",
+      "file": "app/api/whatsapp/broadcasts/actions/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/broadcasts/preview",
+      "summary": "POST /api/whatsapp/broadcasts/preview — how many people this audience reaches, and who they are.",
+      "file": "app/api/whatsapp/broadcasts/preview/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/broadcasts/worker",
+      "summary": "Authorization: a valid cron / QStash secret, or an authenticated user",
+      "file": "app/api/whatsapp/broadcasts/worker/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/whatsapp/chat",
+      "summary": "Resolve the effective user ID and the appropriate DB client",
+      "file": "app/api/whatsapp/chat/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE"
+      ],
+      "path": "/api/whatsapp/flows",
+      "summary": "Fetch properties to match names in frontend",
+      "file": "app/api/whatsapp/flows/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/whatsapp/health",
+      "summary": "",
+      "file": "app/api/whatsapp/health/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/whatsapp/media-proxy",
+      "summary": "Get user's WhatsApp access token",
+      "file": "app/api/whatsapp/media-proxy/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/onboard",
+      "summary": "1.",
+      "file": "app/api/whatsapp/onboard/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/whatsapp/profile",
+      "summary": "Resolve effective user ID (support impersonation for super_admin/agency)",
+      "file": "app/api/whatsapp/profile/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE"
+      ],
+      "path": "/api/whatsapp/question-flows",
+      "summary": "Validate question structure",
+      "file": "app/api/whatsapp/question-flows/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/whatsapp/send-products",
+      "summary": "Resolve all associated team profile IDs for this workspace",
+      "file": "app/api/whatsapp/send-products/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/whatsapp/status",
+      "summary": "1.",
+      "file": "app/api/whatsapp/status/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/whatsapp/templates",
+      "summary": "Seeded local template list fallback for seamless developer sandbox experience",
+      "file": "app/api/whatsapp/templates/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/templates/auto-seed",
+      "summary": "",
+      "file": "app/api/whatsapp/templates/auto-seed/route.ts"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/whatsapp/test-send",
+      "summary": "Fetch WhatsApp credentials for the calling account (admin client: the token, not a cookie, decides).",
+      "file": "app/api/whatsapp/test-send/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/auth/callback",
+      "summary": "The destination rules live in lib/auth/redirects.ts: `/update-password` (which the login page asked",
+      "file": "app/auth/callback/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/shared/:user_id/:slug",
+      "summary": "1.",
+      "file": "app/shared/[user_id]/[slug]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/shared/:user_id/properties",
+      "summary": "1.",
+      "file": "app/shared/[user_id]/properties/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/shared/:user_id/properties/:id",
+      "summary": "1.",
+      "file": "app/shared/[user_id]/properties/[id]/route.ts"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/website/:user_id",
+      "summary": "Check if identifier is custom domain or uuid",
+      "file": "app/website/[user_id]/route.ts"
+    }
+  ],
+  "modules": [
+    {
+      "path": "astro-sites/bioque-estates/src/lib/supabase.ts",
+      "summary": "",
+      "lines": 96
+    },
+    {
+      "path": "astro-sites/deccan-realtors/src/lib/supabase.ts",
+      "summary": "",
+      "lines": 66
+    },
+    {
+      "path": "lib/ads/account-performance.ts",
+      "summary": "What this business's advertising actually did — read once, used everywhere.",
+      "lines": 383
+    },
+    {
+      "path": "lib/ads/ad-review-monitor.ts",
+      "summary": "Watch what Meta thinks of our live ads.",
+      "lines": 174
+    },
+    {
+      "path": "lib/ads/advantage-plus.ts",
+      "summary": "How a launched campaign is configured on Meta, in one place.",
+      "lines": 721
+    },
+    {
+      "path": "lib/ads/campaign-plan.ts",
+      "summary": "The one place that decides what a launched campaign actually IS.",
+      "lines": 383
+    },
+    {
+      "path": "lib/ads/creative-checks.ts",
+      "summary": "Read an image's dimensions, and say whether it can actually be advertised.",
+      "lines": 302
+    },
+    {
+      "path": "lib/ads/creative-learning.ts",
+      "summary": "Closing the loop: what ran, how it did, and what the next creative should argue instead.",
+      "lines": 501
+    },
+    {
+      "path": "lib/ads/creative-performance.ts",
+      "summary": "What each creative actually did, and what to do about it.",
+      "lines": 318
+    },
+    {
+      "path": "lib/ads/creative-specs.ts",
+      "summary": "Ad copy the platform will actually accept, and copy a human would not be embarrassed by.",
+      "lines": 609
+    },
+    {
+      "path": "lib/ads/graph-error.ts",
+      "summary": "Turning Meta's Graph errors into something an agent — or a person — can act on.",
+      "lines": 115
+    },
+    {
+      "path": "lib/ads/graph-version.ts",
+      "summary": "One Graph API version for the ads surface.",
+      "lines": 29
+    },
+    {
+      "path": "lib/ads/launch-idempotency.ts",
+      "summary": "One click must not create two campaigns.",
+      "lines": 170
+    },
+    {
+      "path": "lib/ads/launch-service.ts",
+      "summary": "",
+      "lines": 784
+    },
+    {
+      "path": "lib/ads/launchpad.ts",
+      "summary": "The ads launchpad, as a conversation.",
+      "lines": 395
+    },
+    {
+      "path": "lib/ads/lead-form.ts",
+      "summary": "Building the `questions` array for a Meta instant form.",
+      "lines": 120
+    },
+    {
+      "path": "lib/ads/learning-phase.ts",
+      "summary": "What stage of learning is this ad set actually in?",
+      "lines": 160
+    },
+    {
+      "path": "lib/ads/preflight.ts",
+      "summary": "Ask Meta whether it would accept the object BEFORE we create it.",
+      "lines": 167
+    },
+    {
+      "path": "lib/ads/token-health.ts",
+      "summary": "Is this tenant's Meta connection still usable?",
+      "lines": 180
+    },
+    {
+      "path": "lib/agent/animatic.ts",
+      "summary": "The animatic: the storyboard as something you can actually watch, for zero media credits.",
+      "lines": 183
+    },
+    {
+      "path": "lib/agent/approval-outcome.ts",
+      "summary": "What \"approved\" means, and what the API is allowed to say about it.",
+      "lines": 95
+    },
+    {
+      "path": "lib/agent/approval-whatsapp.ts",
+      "summary": "Numbers are stored as typed (\"+91 98726 69935\"), so a plain string match never",
+      "lines": 190
+    },
+    {
+      "path": "lib/agent/attachment-inventory.ts",
+      "summary": "Ingesting what the owner attached, so their own footage can outrank generation.",
+      "lines": 282
+    },
+    {
+      "path": "lib/agent/attachment-probe.ts",
+      "summary": "The real attachment probe: `ffprobe` inside the sandbox, and the vision pass injected.",
+      "lines": 131
+    },
+    {
+      "path": "lib/agent/baselines.ts",
+      "summary": "This business's own normal — so an insight can say \"compared to what?\".",
+      "lines": 157
+    },
+    {
+      "path": "lib/agent/ceo-findings.ts",
+      "summary": "The CEO's daily findings: what the numbers say, what it means, and what we would do about it — reported, never done.",
+      "lines": 828
+    },
+    {
+      "path": "lib/agent/ceo-fix.ts",
+      "summary": "THE CEO'S FIXES, DONE WITHOUT THE AGENT.",
+      "lines": 601
+    },
+    {
+      "path": "lib/agent/ceo-metrics.ts",
+      "summary": "Yesterday's numbers, gathered from the tables that actually have them.",
+      "lines": 613
+    },
+    {
+      "path": "lib/agent/ceo-today.ts",
+      "summary": "--- independent: four queries in one round trip ---",
+      "lines": 141
+    },
+    {
+      "path": "lib/agent/create-intent.ts",
+      "summary": "The chat message a Create panel submission turns into.",
+      "lines": 77
+    },
+    {
+      "path": "lib/agent/creative/ad-prompt-compiler.ts",
+      "summary": "The default ad-creative system: turn a brief into a prompt that makes a high-converting Meta ad.",
+      "lines": 659
+    },
+    {
+      "path": "lib/agent/creative/business-plan.ts",
+      "summary": "Plan everything from the business's real state, then execute.",
+      "lines": 318
+    },
+    {
+      "path": "lib/agent/creative/design-page.ts",
+      "summary": "Model-designed pages: the two design skills decide the composition, then QA decides whether it ships.",
+      "lines": 156
+    },
+    {
+      "path": "lib/agent/creative/media-strategy.ts",
+      "summary": "",
+      "lines": 142
+    },
+    {
+      "path": "lib/agent/creative/page-pipeline.ts",
+      "summary": "The page pipeline: plan → author → render → critique → revise → publish.",
+      "lines": 436
+    },
+    {
+      "path": "lib/agent/creative/page-publish.ts",
+      "summary": "The page path: plan → author → screenshot → critique → revise → publish.",
+      "lines": 175
+    },
+    {
+      "path": "lib/agent/creative/reference-bank.ts",
+      "summary": "",
+      "lines": 182
+    },
+    {
+      "path": "lib/agent/creative/skill-routing.ts",
+      "summary": "Which skills a task REQUIRES, decided from the request rather than from the model's memory.",
+      "lines": 131
+    },
+    {
+      "path": "lib/agent/creative/video-pipelines.ts",
+      "summary": "Video pipeline shapes: the beat structure of each kind of film a business actually asks for.",
+      "lines": 403
+    },
+    {
+      "path": "lib/agent/data/column-map.ts",
+      "summary": "Which tables and columns the scoped data query may touch.",
+      "lines": 108
+    },
+    {
+      "path": "lib/agent/deepseek.ts",
+      "summary": "DeepSeek requires every assistant message to have either non-empty content or non-empty tool_calls",
+      "lines": 414
+    },
+    {
+      "path": "lib/agent/digest-batch.ts",
+      "summary": "Who gets a CEO email on this run, and which email.",
+      "lines": 120
+    },
+    {
+      "path": "lib/agent/digest-ledger.ts",
+      "summary": "CAN THIS DAY'S EMAIL SAY ANYTHING YET?",
+      "lines": 151
+    },
+    {
+      "path": "lib/agent/digest.ts",
+      "summary": "The two emails the CEO sends every day.",
+      "lines": 145
+    },
+    {
+      "path": "lib/agent/engine/approval-guard.ts",
+      "summary": "The approval guard for the app's own action endpoints.",
+      "lines": 183
+    },
+    {
+      "path": "lib/agent/engine/attachments.ts",
+      "summary": "Reading the attachment markers out of a user message.",
+      "lines": 61
+    },
+    {
+      "path": "lib/agent/engine/e2b-executor.ts",
+      "summary": "The E2B adapter for the v3 verbs.",
+      "lines": 805
+    },
+    {
+      "path": "lib/agent/engine/loop.ts",
+      "summary": "The v3 loop.",
+      "lines": 561
+    },
+    {
+      "path": "lib/agent/engine/prompt.ts",
+      "summary": "The v3 system prompt.",
+      "lines": 172
+    },
+    {
+      "path": "lib/agent/engine/proof.ts",
+      "summary": "The proof gate — the difference between an agent that is useful and one that lies.",
+      "lines": 140
+    },
+    {
+      "path": "lib/agent/engine/see.ts",
+      "summary": "The `see` verb, actually wired.",
+      "lines": 57
+    },
+    {
+      "path": "lib/agent/engine/session.ts",
+      "summary": "Composes the v3 engine into a turn the app can actually run.",
+      "lines": 647
+    },
+    {
+      "path": "lib/agent/engine/verbs.ts",
+      "summary": "The eight verbs.",
+      "lines": 473
+    },
+    {
+      "path": "lib/agent/engine/whatsapp.ts",
+      "summary": "The owner's WhatsApp bot, on the v3 engine.",
+      "lines": 143
+    },
+    {
+      "path": "lib/agent/engine/worker.ts",
+      "summary": "The durable worker's view of the v3 engine.",
+      "lines": 200
+    },
+    {
+      "path": "lib/agent/engine/workspace.ts",
+      "summary": "The fence around the v3 agent's workspace.",
+      "lines": 324
+    },
+    {
+      "path": "lib/agent/faq-cache.ts",
+      "summary": "1.",
+      "lines": 69
+    },
+    {
+      "path": "lib/agent/feedback-engine.ts",
+      "summary": "1.",
+      "lines": 120
+    },
+    {
+      "path": "lib/agent/harness/acting-db.ts",
+      "summary": "The database client a harness request should actually read and write with.",
+      "lines": 75
+    },
+    {
+      "path": "lib/agent/harness/attachments.ts",
+      "summary": "Turns attachments referenced in a user message into real model content.",
+      "lines": 120
+    },
+    {
+      "path": "lib/agent/harness/compaction.ts",
+      "summary": "Model-context compaction for durable runs.",
+      "lines": 140
+    },
+    {
+      "path": "lib/agent/harness/cron-auth.ts",
+      "summary": "Cron/operator authentication with support for a zero-downtime secret rotation.",
+      "lines": 84
+    },
+    {
+      "path": "lib/agent/harness/events.ts",
+      "summary": "Harness event vocabulary.",
+      "lines": 132
+    },
+    {
+      "path": "lib/agent/harness/idempotency.ts",
+      "summary": "Exactly-once side effects for durable runs.",
+      "lines": 251
+    },
+    {
+      "path": "lib/agent/harness/persist.ts",
+      "summary": "Writes a streamed agent step into the harness event log.",
+      "lines": 212
+    },
+    {
+      "path": "lib/agent/harness/projection.ts",
+      "summary": "Harness projections: pure, synchronous folds from the event log to UI state.",
+      "lines": 471
+    },
+    {
+      "path": "lib/agent/harness/runs.ts",
+      "summary": "Durable run queue: enqueue, claim, heartbeat, checkpoint, finish, cancel.",
+      "lines": 886
+    },
+    {
+      "path": "lib/agent/harness/store.ts",
+      "summary": "Harness session store — the only place that touches the event log tables.",
+      "lines": 393
+    },
+    {
+      "path": "lib/agent/harness/transcript-filter.ts",
+      "summary": "What the transcript is allowed to hide.",
+      "lines": 67
+    },
+    {
+      "path": "lib/agent/harness/turn-guard.ts",
+      "summary": "TURN GUARDS — the rules that stop a turn going rogue, enforced in code.",
+      "lines": 223
+    },
+    {
+      "path": "lib/agent/harness/useHarnessSession.ts",
+      "summary": "── durable background runs ────────────────────────────────────────────",
+      "lines": 583
+    },
+    {
+      "path": "lib/agent/harness/useRunStream.ts",
+      "summary": "",
+      "lines": 411
+    },
+    {
+      "path": "lib/agent/house-skills.ts",
+      "summary": "The platform's own rules, as skills the agent loads.",
+      "lines": 442
+    },
+    {
+      "path": "lib/agent/house-skills/product-guide/index.ts",
+      "summary": "GENERATED by scripts/ui-guide.mjs — do not edit by hand.",
+      "lines": 7
+    },
+    {
+      "path": "lib/agent/lead-orchestrator.ts",
+      "summary": "Autonomous lead evaluation agent is strictly disabled to eliminate background AI token spend.",
+      "lines": 282
+    },
+    {
+      "path": "lib/agent/live/protocol.ts",
+      "summary": "Live voice — shared constants and pure helpers.",
+      "lines": 322
+    },
+    {
+      "path": "lib/agent/mcp/client.ts",
+      "summary": "Minimal Model Context Protocol client over HTTP.",
+      "lines": 194
+    },
+    {
+      "path": "lib/agent/mcp/meta-ads-mcp.ts",
+      "summary": "",
+      "lines": 667
+    },
+    {
+      "path": "lib/agent/mcp/meta-graph.ts",
+      "summary": "A leading zero is a national-format trunk prefix, never part of the E.164 number.",
+      "lines": 1003
+    },
+    {
+      "path": "lib/agent/mcp/meta-official-mcp.ts",
+      "summary": "",
+      "lines": 137
+    },
+    {
+      "path": "lib/agent/mcp/nobogent_app_mcp.ts",
+      "summary": "",
+      "lines": 607
+    },
+    {
+      "path": "lib/agent/mcp/supabase-mcp.ts",
+      "summary": "",
+      "lines": 72
+    },
+    {
+      "path": "lib/agent/mcp/vercel-mcp.ts",
+      "summary": "",
+      "lines": 93
+    },
+    {
+      "path": "lib/agent/mcp/web-fetch-mcp.ts",
+      "summary": "Strip HTML tags and script/style tags for clean readable content",
+      "lines": 47
+    },
+    {
+      "path": "lib/agent/media-models.ts",
+      "summary": "Media model registry — the single source of truth for every generated artefact (image, video, voice, music).",
+      "lines": 374
+    },
+    {
+      "path": "lib/agent/media-ratios.ts",
+      "summary": "The single owner of image aspect ratios, and of the one provider rule that goes with them.",
+      "lines": 181
+    },
+    {
+      "path": "lib/agent/media/brand-kit.ts",
+      "summary": "Standing directives, if the account (or the CEO) has written any.",
+      "lines": 97
+    },
+    {
+      "path": "lib/agent/models.ts",
+      "summary": "Single source of truth for DeepSeek model IDs.",
+      "lines": 48
+    },
+    {
+      "path": "lib/agent/orchestrator.ts",
+      "summary": "",
+      "lines": 441
+    },
+    {
+      "path": "lib/agent/owner-orchestrator.ts",
+      "summary": "The owner's WhatsApp bot.",
+      "lines": 122
+    },
+    {
+      "path": "lib/agent/pipelines/registry.ts",
+      "summary": "The registry: every repeatable workflow in the app, as a spec the agent can run.",
+      "lines": 560
+    },
+    {
+      "path": "lib/agent/pipelines/types.ts",
+      "summary": "Pipelines: the app's own workflows, available to the agent as a headstart.",
+      "lines": 169
+    },
+    {
+      "path": "lib/agent/preflight.ts",
+      "summary": "",
+      "lines": 507
+    },
+    {
+      "path": "lib/agent/presentation.tsx",
+      "summary": "── E2B sandbox ──────────────────────────────────────────────────────",
+      "lines": 276
+    },
+    {
+      "path": "lib/agent/previous-plan.ts",
+      "summary": "What the job said it would do yesterday, so today can be held to it.",
+      "lines": 124
+    },
+    {
+      "path": "lib/agent/pricing.ts",
+      "summary": "What the agent actually costs us, in INR, in one auditable place.",
+      "lines": 161
+    },
+    {
+      "path": "lib/agent/recipes/index.ts",
+      "summary": "Reference recipes — tested pipelines the agent can pull in instead of rediscovering from scratch.",
+      "lines": 391
+    },
+    {
+      "path": "lib/agent/resume-prompt.ts",
+      "summary": "The sentence the chat sends back to the agent when a human approves a staged action.",
+      "lines": 73
+    },
+    {
+      "path": "lib/agent/review-gate.ts",
+      "summary": "The review gate: a tool that spends money or reaches a customer cannot run unreviewed.",
+      "lines": 781
+    },
+    {
+      "path": "lib/agent/routine-executor.ts",
+      "summary": "THE ROUTINE RUNS THE PIPELINE.",
+      "lines": 329
+    },
+    {
+      "path": "lib/agent/routine-schedule.ts",
+      "summary": "WHEN a routine actually runs.",
+      "lines": 148
+    },
+    {
+      "path": "lib/agent/routines.ts",
+      "summary": "---------------------------------------------------------------- time helpers",
+      "lines": 790
+    },
+    {
+      "path": "lib/agent/sandbox.ts",
+      "summary": "In-memory cache of active sandboxes by userId attached to globalThis",
+      "lines": 713
+    },
+    {
+      "path": "lib/agent/sandbox/artefact.ts",
+      "summary": "`artefactExists` for the durable sandbox runner: does the artefact this step produces already live in R2?",
+      "lines": 144
+    },
+    {
+      "path": "lib/agent/sandbox/credits.ts",
+      "summary": "",
+      "lines": 380
+    },
+    {
+      "path": "lib/agent/sandbox/e2b.ts",
+      "summary": "E2B adapter for the durable sandbox runner.",
+      "lines": 403
+    },
+    {
+      "path": "lib/agent/sandbox/log.ts",
+      "summary": "The one logger shape the sandbox package shares.",
+      "lines": 36
+    },
+    {
+      "path": "lib/agent/sandbox/pipeline.ts",
+      "summary": "",
+      "lines": 407
+    },
+    {
+      "path": "lib/agent/sandbox/runner.ts",
+      "summary": "Durable pipeline runner for E2B sandboxes.",
+      "lines": 247
+    },
+    {
+      "path": "lib/agent/sandbox/store.ts",
+      "summary": "",
+      "lines": 223
+    },
+    {
+      "path": "lib/agent/scraping/cache.ts",
+      "summary": "The raw-response cache: R2, keyed by a hash of the URL **and the definition version**, with a TTL.",
+      "lines": 256
+    },
+    {
+      "path": "lib/agent/scraping/extract.ts",
+      "summary": "Stored extraction definitions, and the pure function that turns a document into rows.",
+      "lines": 1226
+    },
+    {
+      "path": "lib/agent/scraping/fetch.ts",
+      "summary": "The polite fetch: SSRF guard → robots → rate-limit wait → one honest request → classify → retry ONLY on 429/5xx.",
+      "lines": 923
+    },
+    {
+      "path": "lib/agent/scraping/index.ts",
+      "summary": "The scraping capability, assembled: definitions → polite fetch → rows → an honest report.",
+      "lines": 507
+    },
+    {
+      "path": "lib/agent/scraping/rate-limit.ts",
+      "summary": "Per-host politeness: a token bucket, a `Retry-After` memory, and a queue that guarantees ONE in-flight request per host.",
+      "lines": 287
+    },
+    {
+      "path": "lib/agent/scraping/robots.ts",
+      "summary": "`robots.txt`: fetch it, parse it, cache the parse, and answer `isAllowed`.",
+      "lines": 419
+    },
+    {
+      "path": "lib/agent/skill-router.ts",
+      "summary": "The skill ROUTER: pick the skill that applies, instead of loading all of them.",
+      "lines": 153
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-awareness-headlines.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-creative-review-page.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-creative-roadmap.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-generative-tools.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-hook-system.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-imessage-video-ads.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-meta-creative-formats.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-motion-video-ads.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-platform-specs.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-short-form-video-specs.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative-ref-static-ad-templates.ts",
+      "summary": "VENDORED REFERENCE — do not hand-edit.",
+      "lines": 31
+    },
+    {
+      "path": "lib/agent/skills-vendor/ad-creative.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/banner-design.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/impeccable-craft-floor.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/impeccable-critique.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/impeccable.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/index.ts",
+      "summary": "The vendored, third-party skills we ship.",
+      "lines": 259
+    },
+    {
+      "path": "lib/agent/skills-vendor/landing-art-direction.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/landing-copywriting.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/landing-structure.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/meta-ads-creative.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/scroll-craft.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/ui-ux-pro-max.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/ux-guardrails.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/skills-vendor/video-shotcraft.ts",
+      "summary": "VENDORED SKILL — do not hand-edit.",
+      "lines": 34
+    },
+    {
+      "path": "lib/agent/spec/adapt.ts",
+      "summary": "Adapt a compiled spec to the footage you actually have.",
+      "lines": 129
+    },
+    {
+      "path": "lib/agent/spec/compile.ts",
+      "summary": "Compile any reference video into an executable spec.",
+      "lines": 223
+    },
+    {
+      "path": "lib/agent/spec/measure.ts",
+      "summary": "Measure a reference instead of trusting a model's description of it.",
+      "lines": 241
+    },
+    {
+      "path": "lib/agent/spec/render-cloud.ts",
+      "summary": "Render a spec inside an E2B sandbox instead of on the caller's machine.",
+      "lines": 384
+    },
+    {
+      "path": "lib/agent/spec/schema.ts",
+      "summary": "The spec: what a compiled reference becomes.",
+      "lines": 240
+    },
+    {
+      "path": "lib/agent/spend.ts",
+      "summary": "The one place vendor spend gets recorded.",
+      "lines": 348
+    },
+    {
+      "path": "lib/agent/storyboard-gate.ts",
+      "summary": "Putting the storyboard in front of the owner, through the gate that already exists.",
+      "lines": 192
+    },
+    {
+      "path": "lib/agent/storyboard.ts",
+      "summary": "The storyboard gate: the cheap artefact that decides whether the film is worth making.",
+      "lines": 242
+    },
+    {
+      "path": "lib/agent/stt.ts",
+      "summary": "",
+      "lines": 261
+    },
+    {
+      "path": "lib/agent/tool-groups.ts",
+      "summary": "Tool groups — NAMES ONLY.",
+      "lines": 54
+    },
+    {
+      "path": "lib/agent/tool-output.ts",
+      "summary": "Reading a tool result the way the UI needs to read it.",
+      "lines": 155
+    },
+    {
+      "path": "lib/agent/tools.ts",
+      "summary": "----------------------------------------------------",
+      "lines": 562
+    },
+    {
+      "path": "lib/agent/tools/accounts.ts",
+      "summary": "\"GNR Homes\" must match \"GNR HOMES\" and \"gnrhomes97@gmail.com\" — normalise whitespace and case,",
+      "lines": 237
+    },
+    {
+      "path": "lib/agent/tools/ad_creative.ts",
+      "summary": "The ad-creative compiler, as a tool.",
+      "lines": 275
+    },
+    {
+      "path": "lib/agent/tools/ad_video.ts",
+      "summary": "",
+      "lines": 136
+    },
+    {
+      "path": "lib/agent/tools/ad-launchpad.ts",
+      "summary": "A profile read failure must not stop the conversation; the defaults are honest.",
+      "lines": 244
+    },
+    {
+      "path": "lib/agent/tools/ads.ts",
+      "summary": "",
+      "lines": 390
+    },
+    {
+      "path": "lib/agent/tools/audiences.ts",
+      "summary": "",
+      "lines": 256
+    },
+    {
+      "path": "lib/agent/tools/automation.ts",
+      "summary": "NOTE: never fall back to the raw node type here.",
+      "lines": 237
+    },
+    {
+      "path": "lib/agent/tools/business_plan.ts",
+      "summary": "The planner, as a tool the agent calls before it makes anything.",
+      "lines": 91
+    },
+    {
+      "path": "lib/agent/tools/calling.ts",
+      "summary": "",
+      "lines": 149
+    },
+    {
+      "path": "lib/agent/tools/catalogue.ts",
+      "summary": "",
+      "lines": 188
+    },
+    {
+      "path": "lib/agent/tools/code_runner.ts",
+      "summary": "Create safe sandbox environment",
+      "lines": 98
+    },
+    {
+      "path": "lib/agent/tools/composition.ts",
+      "summary": "The live `assets` table has no `title` column (the repo migration is",
+      "lines": 577
+    },
+    {
+      "path": "lib/agent/tools/crm-writes.ts",
+      "summary": "Best effort by design: the lead change already happened, and a history insert failing must not",
+      "lines": 228
+    },
+    {
+      "path": "lib/agent/tools/crm.ts",
+      "summary": "",
+      "lines": 310
+    },
+    {
+      "path": "lib/agent/tools/data-query.ts",
+      "summary": "",
+      "lines": 633
+    },
+    {
+      "path": "lib/agent/tools/data-write.ts",
+      "summary": "",
+      "lines": 402
+    },
+    {
+      "path": "lib/agent/tools/deepseek_search.ts",
+      "summary": "Query DeepSeek search endpoint or standard fallback search",
+      "lines": 146
+    },
+    {
+      "path": "lib/agent/tools/file_manager.ts",
+      "summary": "",
+      "lines": 127
+    },
+    {
+      "path": "lib/agent/tools/flows.ts",
+      "summary": "Authoring an automation flow, which the agent could not do at all.",
+      "lines": 737
+    },
+    {
+      "path": "lib/agent/tools/http.ts",
+      "summary": "",
+      "lines": 186
+    },
+    {
+      "path": "lib/agent/tools/human_approval.ts",
+      "summary": "Persist to agent_events table",
+      "lines": 253
+    },
+    {
+      "path": "lib/agent/tools/hyperframes-render.ts",
+      "summary": "Builds the shell script that renders a HyperFrames composition inside E2B.",
+      "lines": 545
+    },
+    {
+      "path": "lib/agent/tools/inventory.ts",
+      "summary": "",
+      "lines": 113
+    },
+    {
+      "path": "lib/agent/tools/leads-import.ts",
+      "summary": "",
+      "lines": 199
+    },
+    {
+      "path": "lib/agent/tools/mcp_24fps.ts",
+      "summary": "",
+      "lines": 147
+    },
+    {
+      "path": "lib/agent/tools/media_studio.ts",
+      "summary": "",
+      "lines": 615
+    },
+    {
+      "path": "lib/agent/tools/messaging.ts",
+      "summary": "",
+      "lines": 153
+    },
+    {
+      "path": "lib/agent/tools/notifications.ts",
+      "summary": "",
+      "lines": 97
+    },
+    {
+      "path": "lib/agent/tools/outbound.ts",
+      "summary": "Real outbound: a WhatsApp template message and an AI voice call.",
+      "lines": 517
+    },
+    {
+      "path": "lib/agent/tools/page-edit.ts",
+      "summary": "",
+      "lines": 250
+    },
+    {
+      "path": "lib/agent/tools/pages.ts",
+      "summary": "Generating a landing page, which the agent could not do at all.",
+      "lines": 671
+    },
+    {
+      "path": "lib/agent/tools/pipeline.ts",
+      "summary": "Defaults stay honest; a profile read failure must not stop the conversation.",
+      "lines": 271
+    },
+    {
+      "path": "lib/agent/tools/playbook.ts",
+      "summary": "Always surface the button contract so the agent never proposes",
+      "lines": 96
+    },
+    {
+      "path": "lib/agent/tools/product-media.ts",
+      "summary": "Product media, as the agent uses it.",
+      "lines": 149
+    },
+    {
+      "path": "lib/agent/tools/publishing.ts",
+      "summary": "",
+      "lines": 176
+    },
+    {
+      "path": "lib/agent/tools/recipes.ts",
+      "summary": "",
+      "lines": 65
+    },
+    {
+      "path": "lib/agent/tools/reference_bank.ts",
+      "summary": "",
+      "lines": 101
+    },
+    {
+      "path": "lib/agent/tools/reference_creatives.ts",
+      "summary": "",
+      "lines": 170
+    },
+    {
+      "path": "lib/agent/tools/reference_search.ts",
+      "summary": "Find real reference creatives on the open web, and hand the agent URLs it can actually use.",
+      "lines": 641
+    },
+    {
+      "path": "lib/agent/tools/registration-forms.ts",
+      "summary": "REGISTRATION FORMS AS A TOOL — so a landing page or website the agent builds can use one.",
+      "lines": 80
+    },
+    {
+      "path": "lib/agent/tools/reporting.ts",
+      "summary": "Any read of \"all matching rows\" goes through here: PostgREST caps a response at 1000 rows and",
+      "lines": 900
+    },
+    {
+      "path": "lib/agent/tools/reverse-skill.ts",
+      "summary": "The reverse skill, as the agent can reach it.",
+      "lines": 184
+    },
+    {
+      "path": "lib/agent/tools/routine.ts",
+      "summary": "── the routine row: readable, and editable in words ─────────────────────────",
+      "lines": 584
+    },
+    {
+      "path": "lib/agent/tools/sandbox_tools.ts",
+      "summary": "Check if an",
+      "lines": 1150
+    },
+    {
+      "path": "lib/agent/tools/scheduler.ts",
+      "summary": "",
+      "lines": 146
+    },
+    {
+      "path": "lib/agent/tools/sites.ts",
+      "summary": "A redirect to a DIFFERENT host means this domain is not serving the page itself.",
+      "lines": 366
+    },
+    {
+      "path": "lib/agent/tools/skills.ts",
+      "summary": "A database problem must not hide the platform rules.",
+      "lines": 303
+    },
+    {
+      "path": "lib/agent/tools/skills/image/index.ts",
+      "summary": "The `image` skill: brief + facts + reference URLs -> ONE kie image call -> one finished PNG in R2 -> the R2 key recorded on `agent_runs`.",
+      "lines": 635
+    },
+    {
+      "path": "lib/agent/tools/skills/image/prompt.ts",
+      "summary": "The `image` skill's PROMPT BUILDER.",
+      "lines": 352
+    },
+    {
+      "path": "lib/agent/tools/skills/reverse/analyse.ts",
+      "summary": "analyse.ts — MEASURE a reference film, so it can be rebuilt instead of guessed.",
+      "lines": 1314
+    },
+    {
+      "path": "lib/agent/tools/skills/reverse/compare.ts",
+      "summary": "compare.ts — reference vs rebuild, as numbers and as frames side by side.",
+      "lines": 319
+    },
+    {
+      "path": "lib/agent/tools/skills/reverse/index.ts",
+      "summary": "The `reverse` skill: an existing MP4 -> a measurement -> a SPEC.md -> a `beats.json` the `video` skill validates and emits -> a render -> a frame-by-frame comparison.",
+      "lines": 271
+    },
+    {
+      "path": "lib/agent/tools/skills/reverse/rebuild.ts",
+      "summary": "rebuild.ts — the measurement, turned into a `beats.json` the EXISTING video skill validates and emits.",
+      "lines": 1114
+    },
+    {
+      "path": "lib/agent/tools/skills/reverse/spec.ts",
+      "summary": "spec.ts — the measured analysis, written as a SPEC.md in the house style.",
+      "lines": 388
+    },
+    {
+      "path": "lib/agent/tools/skills/scrape/index.ts",
+      "summary": "The `scrape` skill: a stored definition + inputs → structured rows, and a report of exactly what was read.",
+      "lines": 280
+    },
+    {
+      "path": "lib/agent/tools/skills/video/beats.ts",
+      "summary": "beats.json — the `video` skill's input contract.",
+      "lines": 780
+    },
+    {
+      "path": "lib/agent/tools/skills/video/emit.ts",
+      "summary": "emit.ts — beats.json + timing.json -> the HyperFrames project, as strings.",
+      "lines": 1523
+    },
+    {
+      "path": "lib/agent/tools/skills/video/index.ts",
+      "summary": "The `video` skill: beats.json -> measured timing -> HyperFrames project -> render -> R2, with the artefact key recorded on `agent_runs`.",
+      "lines": 1750
+    },
+    {
+      "path": "lib/agent/tools/skills/video/intake.ts",
+      "summary": "The intake: what to ask BEFORE writing a beats file.",
+      "lines": 385
+    },
+    {
+      "path": "lib/agent/tools/skills/video/timing.ts",
+      "summary": "timing.ts — the measured clock.",
+      "lines": 417
+    },
+    {
+      "path": "lib/agent/tools/video_vision.ts",
+      "summary": "Billing happens inside analyzeVideoWithGemini (the vendor wrapper), so",
+      "lines": 103
+    },
+    {
+      "path": "lib/agent/tools/video-skill.ts",
+      "summary": "The video skill, as the agent uses it.",
+      "lines": 259
+    },
+    {
+      "path": "lib/agent/tools/voice.ts",
+      "summary": "\"Hindi+English\", \"Hindi English\", \"Indian English\" are all one answer in the owner's hands.",
+      "lines": 506
+    },
+    {
+      "path": "lib/agent/tools/whatsapp.ts",
+      "summary": "",
+      "lines": 136
+    },
+    {
+      "path": "lib/agent/turn-limits.ts",
+      "summary": "How long and how far a single agent turn may run.",
+      "lines": 195
+    },
+    {
+      "path": "lib/agent/types.ts",
+      "summary": "",
+      "lines": 65
+    },
+    {
+      "path": "lib/agent/usage.ts",
+      "summary": "Usage metering for the agent.",
+      "lines": 262
+    },
+    {
+      "path": "lib/agent/video-plan.ts",
+      "summary": "The video-creation decision core: resolution, lane, cost, and the checks that stop a bad batch.",
+      "lines": 732
+    },
+    {
+      "path": "lib/agent/video-scene-briefs.ts",
+      "summary": "WHICH LINE DOES THIS SHOT SAY, AND WHAT SHOULD IT SHOW?",
+      "lines": 160
+    },
+    {
+      "path": "lib/agent/weekly-recap.ts",
+      "summary": "Last week, in one sentence the owner could have said himself.",
+      "lines": 229
+    },
+    {
+      "path": "lib/agent/whatsapp-policy.ts",
+      "summary": "",
+      "lines": 170
+    },
+    {
+      "path": "lib/audiences/filters.ts",
+      "summary": "What an audience group IS, decided in one place.",
+      "lines": 305
+    },
+    {
+      "path": "lib/audiences/groups.ts",
+      "summary": "",
+      "lines": 314
+    },
+    {
+      "path": "lib/audiences/targets.ts",
+      "summary": "Either storage counts.",
+      "lines": 190
+    },
+    {
+      "path": "lib/auth/redirects.ts",
+      "summary": "Where the auth flows are allowed to send someone.",
+      "lines": 59
+    },
+    {
+      "path": "lib/automation/artefact-qa.ts",
+      "summary": "Artefact QA: the checks that decide whether a file or a page is ALLOWED OUT.",
+      "lines": 155
+    },
+    {
+      "path": "lib/automation/billing.ts",
+      "summary": "----------------",
+      "lines": 714
+    },
+    {
+      "path": "lib/automation/call-billing.ts",
+      "summary": "What one AI phone call costs, in credits.",
+      "lines": 82
+    },
+    {
+      "path": "lib/automation/call-log-sync.ts",
+      "summary": "Keeping `call_logs` and `leads` in agreement about a recording.",
+      "lines": 130
+    },
+    {
+      "path": "lib/automation/call-queue.ts",
+      "summary": "The calling queue: which leads are in it, in what order, and why the rest are not.",
+      "lines": 305
+    },
+    {
+      "path": "lib/automation/call-receipt.ts",
+      "summary": "",
+      "lines": 681
+    },
+    {
+      "path": "lib/automation/calling-cadence.ts",
+      "summary": "Deterministic calling cadence for \"fresh\" leads that have not accepted an answer yet.",
+      "lines": 249
+    },
+    {
+      "path": "lib/automation/calling-campaign.ts",
+      "summary": "",
+      "lines": 408
+    },
+    {
+      "path": "lib/automation/calling-scenarios.ts",
+      "summary": "Different calls need different words and a different voice.",
+      "lines": 249
+    },
+    {
+      "path": "lib/automation/calling-script.ts",
+      "summary": "The calling script the voice agent uses — and the default it falls back to.",
+      "lines": 168
+    },
+    {
+      "path": "lib/automation/catalogue-cta.ts",
+      "summary": "WHAT KIND OF THING IS THIS BUSINESS SELLING?",
+      "lines": 251
+    },
+    {
+      "path": "lib/automation/ceo-rollup.ts",
+      "summary": "Bounded history for the CEO tab.",
+      "lines": 97
+    },
+    {
+      "path": "lib/automation/ceo.ts",
+      "summary": "",
+      "lines": 223
+    },
+    {
+      "path": "lib/automation/creative-directive-gate.ts",
+      "summary": "A pre-migration database has no column; that is \"no directives\", not a failure.",
+      "lines": 129
+    },
+    {
+      "path": "lib/automation/creative-directives.ts",
+      "summary": "",
+      "lines": 265
+    },
+    {
+      "path": "lib/automation/creative-verification.ts",
+      "summary": "One extra, because a creative whose headline is unreadable or misspelled is not deliverable either.",
+      "lines": 144
+    },
+    {
+      "path": "lib/automation/credit-grants.ts",
+      "summary": "The ONE place a payment becomes credits.",
+      "lines": 249
+    },
+    {
+      "path": "lib/automation/credit-reconcile.ts",
+      "summary": "Reconciliation: did the wallet move by exactly what the work cost?",
+      "lines": 439
+    },
+    {
+      "path": "lib/automation/credit-tiers.ts",
+      "summary": "The plan table: what a rupee buys, in credits.",
+      "lines": 343
+    },
+    {
+      "path": "lib/automation/email-billing.ts",
+      "summary": "Emails cost us money, so they cost the account double that.",
+      "lines": 100
+    },
+    {
+      "path": "lib/automation/eod-report.ts",
+      "summary": "End-of-day report content.",
+      "lines": 1001
+    },
+    {
+      "path": "lib/automation/festival-allowlist.ts",
+      "summary": "Who is allowed to receive an automatic festival creative.",
+      "lines": 146
+    },
+    {
+      "path": "lib/automation/industry.ts",
+      "summary": "Industry vocabulary.",
+      "lines": 114
+    },
+    {
+      "path": "lib/automation/journey-store.ts",
+      "summary": "",
+      "lines": 665
+    },
+    {
+      "path": "lib/automation/journey.ts",
+      "summary": "",
+      "lines": 1123
+    },
+    {
+      "path": "lib/automation/lead-message-policy.ts",
+      "summary": "The per-message policy for anything we send a LEAD.",
+      "lines": 143
+    },
+    {
+      "path": "lib/automation/observance-calendar.ts",
+      "summary": "The observance calendar: days a business can build a creative around that are NOT festivals.",
+      "lines": 358
+    },
+    {
+      "path": "lib/automation/onboarding-plan.ts",
+      "summary": "",
+      "lines": 186
+    },
+    {
+      "path": "lib/automation/onboarding-spine.ts",
+      "summary": "The onboarding spine: the one ordered path from \"signed up\" to \"the agent can go to work\", and the answer to \"what is the single next thing to do?\".",
+      "lines": 480
+    },
+    {
+      "path": "lib/automation/pipeline-flag.ts",
+      "summary": "A run that is still working may yet produce today's artefact; firing the",
+      "lines": 149
+    },
+    {
+      "path": "lib/automation/plan-validity.ts",
+      "summary": "When should the app warn an owner that their plan is about to end?",
+      "lines": 137
+    },
+    {
+      "path": "lib/automation/playbook-service.ts",
+      "summary": "",
+      "lines": 228
+    },
+    {
+      "path": "lib/automation/qualifying-questions.ts",
+      "summary": "The qualification questions an account gets when it has not saved its own.",
+      "lines": 88
+    },
+    {
+      "path": "lib/automation/recipes.ts",
+      "summary": "First-draft recipes.",
+      "lines": 134
+    },
+    {
+      "path": "lib/automation/recording-link.ts",
+      "summary": "Reading a stored call recording: what shape is this value, and where does it live?",
+      "lines": 175
+    },
+    {
+      "path": "lib/automation/recording-store.ts",
+      "summary": "Storing a call recording in Cloudflare R2, and minting a URL to play it.",
+      "lines": 158
+    },
+    {
+      "path": "lib/automation/reference-selection.ts",
+      "summary": "",
+      "lines": 172
+    },
+    {
+      "path": "lib/automation/routine-composer.ts",
+      "summary": "The daily brief, composed from the playbook instead of from code.",
+      "lines": 587
+    },
+    {
+      "path": "lib/automation/site-builder.ts",
+      "summary": "",
+      "lines": 550
+    },
+    {
+      "path": "lib/automation/test-mode.ts",
+      "summary": "Fail loud rather than silently sending to the customer.",
+      "lines": 45
+    },
+    {
+      "path": "lib/automation/video-delivery.ts",
+      "summary": "One read serves three purposes: the idempotency guard, and recovering the",
+      "lines": 242
+    },
+    {
+      "path": "lib/automation/video-script.ts",
+      "summary": "",
+      "lines": 154
+    },
+    {
+      "path": "lib/automation/vobiz-recordings.ts",
+      "summary": "Listing the carrier's recordings and matching them to leads — without needing a call uuid.",
+      "lines": 204
+    },
+    {
+      "path": "lib/automation/voice-channels.ts",
+      "summary": "The Vobiz calling channels: one place that knows how many calls can be in flight, and which number each one dials from.",
+      "lines": 154
+    },
+    {
+      "path": "lib/automation/weekly-broadcast.ts",
+      "summary": "Which template the Saturday check-in uses, per industry.",
+      "lines": 126
+    },
+    {
+      "path": "lib/automation/whatsapp-button-menu.ts",
+      "summary": "THE THREE BUTTONS ARE A CONTRACT, NOT A SETTING.",
+      "lines": 108
+    },
+    {
+      "path": "lib/catalog/product-media.ts",
+      "summary": "A product's own media: what a business can attach to an offering, and how the agent sees it.",
+      "lines": 218
+    },
+    {
+      "path": "lib/crm/lead-pagination.ts",
+      "summary": "How the CRM loads a large lead book without freezing.",
+      "lines": 149
+    },
+    {
+      "path": "lib/crm/reopen-owner.ts",
+      "summary": "What to do with a lead's OWNER when it re-enquires, and what the new owner may see.",
+      "lines": 141
+    },
+    {
+      "path": "lib/crm/transfer-filters.ts",
+      "summary": "Multi-value filter normalisation for the CRM \"filtered bulk transfer\" feature.",
+      "lines": 120
+    },
+    {
+      "path": "lib/design/contrast.ts",
+      "summary": "WCAG contrast maths, in one place.",
+      "lines": 33
+    },
+    {
+      "path": "lib/entitlements.ts",
+      "summary": "Who is allowed to use the product without paying, and who is not.",
+      "lines": 199
+    },
+    {
+      "path": "lib/env-local.ts",
+      "summary": "Import FIRST in any script.",
+      "lines": 9
+    },
+    {
+      "path": "lib/evals/cases.ts",
+      "summary": "A typo'd field is a case that silently asserts nothing.",
+      "lines": 303
+    },
+    {
+      "path": "lib/evals/criteria.ts",
+      "summary": "The reply-quality rubric, as data.",
+      "lines": 65
+    },
+    {
+      "path": "lib/evals/index.ts",
+      "summary": "Public surface of the agent eval system.",
+      "lines": 38
+    },
+    {
+      "path": "lib/evals/judge.ts",
+      "summary": "The rubric itself lives in ./criteria so the offline self-test can validate it",
+      "lines": 249
+    },
+    {
+      "path": "lib/evals/metrics.ts",
+      "summary": "---------------------------------------------------------------------------",
+      "lines": 501
+    },
+    {
+      "path": "lib/evals/parse.ts",
+      "summary": "Small pure helpers for reading model output.",
+      "lines": 38
+    },
+    {
+      "path": "lib/evals/report.ts",
+      "summary": "── failures first: the reason anyone is reading this ──────────────────────",
+      "lines": 345
+    },
+    {
+      "path": "lib/evals/runner.ts",
+      "summary": "",
+      "lines": 435
+    },
+    {
+      "path": "lib/evals/store.ts",
+      "summary": "",
+      "lines": 378
+    },
+    {
+      "path": "lib/evals/types.ts",
+      "summary": "Types for the agent eval system.",
+      "lines": 306
+    },
+    {
+      "path": "lib/flows/booking-trigger.ts",
+      "summary": "Bookings as an event a sequence can hang off.",
+      "lines": 163
+    },
+    {
+      "path": "lib/flows/branching.ts",
+      "summary": "Branching in flows: a condition evaluated at STEP TIME, and the branch it does not take skipped.",
+      "lines": 285
+    },
+    {
+      "path": "lib/flows/canvas-translation.ts",
+      "summary": "Translating what the canvas draws into what the runner can execute.",
+      "lines": 343
+    },
+    {
+      "path": "lib/flows/capabilities.ts",
+      "summary": "The foundation: what each trigger actually hands you, and what each action actually needs.",
+      "lines": 192
+    },
+    {
+      "path": "lib/flows/conflicts.ts",
+      "summary": "Triggers are validated against the runner's vocabulary by the flow builder; this module only needs their identity, so it stays free of that dependency.",
+      "lines": 63
+    },
+    {
+      "path": "lib/flows/delivery.ts",
+      "summary": "",
+      "lines": 463
+    },
+    {
+      "path": "lib/flows/dry-run.ts",
+      "summary": "A WhatsApp message needs a number exactly as much as a call does — this is the check that",
+      "lines": 151
+    },
+    {
+      "path": "lib/flows/engine.ts",
+      "summary": "Flow execution engine: branch-aware traversal and condition evaluation.",
+      "lines": 334
+    },
+    {
+      "path": "lib/flows/ingress.ts",
+      "summary": "",
+      "lines": 263
+    },
+    {
+      "path": "lib/flows/internal.ts",
+      "summary": "An agent name is not an id.",
+      "lines": 77
+    },
+    {
+      "path": "lib/flows/queue-step.ts",
+      "summary": "A queue write that fails must fail the step, not be swallowed: a step marked \"done\" whose",
+      "lines": 90
+    },
+    {
+      "path": "lib/flows/scheduling.ts",
+      "summary": "Durable waiting, safe sending.",
+      "lines": 307
+    },
+    {
+      "path": "lib/flows/schema.ts",
+      "summary": "Single source of truth for what a flow node is and whether anything runs it.",
+      "lines": 232
+    },
+    {
+      "path": "lib/flows/sequence.ts",
+      "summary": "Sequences: when this happens, send that — now, then again later, or relative to an appointment.",
+      "lines": 208
+    },
+    {
+      "path": "lib/flows/start.ts",
+      "summary": "",
+      "lines": 444
+    },
+    {
+      "path": "lib/flows/store.ts",
+      "summary": "`payload` is read here because a step's branch gates live in it: without the payload a",
+      "lines": 221
+    },
+    {
+      "path": "lib/forms/lead-forms.ts",
+      "summary": "WEBINAR / REGISTRATION FORMS.",
+      "lines": 251
+    },
+    {
+      "path": "lib/forms/record-registration.ts",
+      "summary": "Turning a submitted form into a lead — the half that makes the audience work.",
+      "lines": 192
+    },
+    {
+      "path": "lib/forms/registrations.ts",
+      "summary": "WHO REGISTERED — counted and listed from the leads that hold them.",
+      "lines": 176
+    },
+    {
+      "path": "lib/inbound/receptionist.ts",
+      "summary": "A carrier may hand us the number as a SIP URI, with a trunk prefix, or with a leading 0 for a",
+      "lines": 653
+    },
+    {
+      "path": "lib/leads/import-spreadsheet.ts",
+      "summary": "A SPREADSHEET OF CONTACTS BECOMES LEADS, AND THEN A META AUDIENCE.",
+      "lines": 358
+    },
+    {
+      "path": "lib/media/frame.ts",
+      "summary": "Already exact?",
+      "lines": 125
+    },
+    {
+      "path": "lib/media/gemini-tts-direct.ts",
+      "summary": "Gemini 3.8 Flash TTS, straight from Google.",
+      "lines": 285
+    },
+    {
+      "path": "lib/media/mirror.ts",
+      "summary": "Making a provider's short-lived media URL permanent.",
+      "lines": 52
+    },
+    {
+      "path": "lib/ops/detectors.ts",
+      "summary": "What the watchdog watches.",
+      "lines": 894
+    },
+    {
+      "path": "lib/ops/healer.ts",
+      "summary": "One sweep: look, record, fix what is safe, tell the owner what is not.",
+      "lines": 331
+    },
+    {
+      "path": "lib/ops/incidents.ts",
+      "summary": "The incident store: one row per condition, however many times the sweep sees it.",
+      "lines": 329
+    },
+    {
+      "path": "lib/ops/repairs.ts",
+      "summary": "The only code in this system that writes to production, and the rules that keep it small.",
+      "lines": 535
+    },
+    {
+      "path": "lib/ops/repo.ts",
+      "summary": "Finding the right file for a question, deterministically.",
+      "lines": 275
+    },
+    {
+      "path": "lib/ops/types.ts",
+      "summary": "The vocabulary of the ops watchdog.",
+      "lines": 181
+    },
+    {
+      "path": "lib/routing/host.ts",
+      "summary": "Which host is this, and what should it serve?",
+      "lines": 169
+    },
+    {
+      "path": "lib/site/design-system.ts",
+      "summary": "The house design system for generated pages: tokens, stylesheet, motion and copy rules.",
+      "lines": 307
+    },
+    {
+      "path": "lib/site/image-relevance.ts",
+      "summary": "Only put an image on a page if it belongs there.",
+      "lines": 93
+    },
+    {
+      "path": "lib/site/page-edit-request.ts",
+      "summary": "What an edit request is asking for, decided before anything is touched.",
+      "lines": 143
+    },
+    {
+      "path": "lib/site/page-sections.ts",
+      "summary": "Editing a generated page without re-rolling it.",
+      "lines": 728
+    },
+    {
+      "path": "lib/supabase/paged.ts",
+      "summary": "",
+      "lines": 143
+    },
+    {
+      "path": "lib/voice/gemini-credit-gate.ts",
+      "summary": "DO NOT DIAL A PHONE IF THE AI ON THE OTHER END CANNOT SPEAK.",
+      "lines": 196
+    },
+    {
+      "path": "lib/whatsapp/audience.ts",
+      "summary": "WHO A BROADCAST WILL ACTUALLY MESSAGE — one answer, computed one way.",
+      "lines": 586
+    },
+    {
+      "path": "lib/whatsapp/broadcast-progress.ts",
+      "summary": "",
+      "lines": 313
+    },
+    {
+      "path": "lib/whatsapp/broadcasts.ts",
+      "summary": "A saved group is targeted the way the UI targets it: by tag, both storages.",
+      "lines": 249
+    },
+    {
+      "path": "lib/whatsapp/health.ts",
+      "summary": "",
+      "lines": 284
+    },
+    {
+      "path": "lib/whatsapp/template-variables.ts",
+      "summary": "WHAT EACH TEMPLATE PLACEHOLDER IS FILLED WITH.",
+      "lines": 133
+    },
+    {
+      "path": "lib/whatsapp/templates.ts",
+      "summary": "Reached only if the upload step was skipped: a media header with no handle is refused by",
+      "lines": 413
+    },
+    {
+      "path": "lib/worker-auth.ts",
+      "summary": "Authentication for calls to our own Cloud Run workers (stitcher, renderer).",
+      "lines": 19
+    }
+  ],
+  "env": [
+    "AGENT3_IMAGE_VERSION",
+    "AGENT3_REPO_TARBALL_URL",
+    "AGENT_EVAL_ALERT_USER_ID",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "CRON_SECRET",
+    "DEEPSEEK_API_KEY",
+    "DEV_WHATSAPP_ACCESS_TOKEN",
+    "DEV_WHATSAPP_PHONE_ID",
+    "DEV_WHATSAPP_WABA_ID",
+    "E2B_API_KEY",
+    "ELEVENLABS_WEBHOOK_SECRET",
+    "FACEBOOK_CLIENT_SECRET",
+    "FACEBOOK_WEBHOOK_VERIFY_TOKEN",
+    "FIREBASE_PROJECT_ID",
+    "FIREBASE_SERVICE_ACCOUNT_JSON",
+    "GCP_SERVICE_ACCOUNT_JSON",
+    "GEMINI_API_KEY",
+    "GEMINI_VOICE_BRIDGE_URL",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "GOOGLE_MAPS_API_KEY",
+    "GOOGLE_PLACES_API_KEY",
+    "GOOGLE_REDIRECT_URI",
+    "KIE_API_KEY",
+    "LINKEDIN_CLIENT_ID",
+    "LINKEDIN_CLIENT_SECRET",
+    "LINKEDIN_REDIRECT_URI",
+    "MASTER_ELEVENLABS_AGENT_ID",
+    "MASTER_ELEVENLABS_KEY",
+    "MASTER_TWILIO_NUMBER",
+    "MASTER_TWILIO_SID",
+    "MASTER_TWILIO_TOKEN",
+    "NEXT_PUBLIC_APP_URL",
+    "NEXT_PUBLIC_FACEBOOK_APP_ID",
+    "NEXT_PUBLIC_RAZORPAY_KEY_ID",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+    "NEXT_PUBLIC_SUPABASE_URL",
+    "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+    "NEXT_PUBLIC_VOICE_BRIDGE_URL",
+    "OUTBOUND_TEST_EMAIL",
+    "OUTBOUND_TEST_MODE",
+    "OUTBOUND_TEST_NUMBER",
+    "PHONEPE_CALLBACK_URL",
+    "PHONEPE_CLIENT_ID",
+    "PHONEPE_CLIENT_SECRET",
+    "PHONEPE_CLIENT_VERSION",
+    "PHONEPE_ENV",
+    "PHONEPE_MERCHANT_ID",
+    "PHONEPE_WEBHOOK_PASSWORD",
+    "PHONEPE_WEBHOOK_USERNAME",
+    "QSTASH_TOKEN",
+    "R2_ACCESS_KEY_ID",
+    "R2_ACCOUNT_ID",
+    "R2_BUCKET_NAME",
+    "R2_ENDPOINT",
+    "R2_PUBLIC_URL",
+    "R2_SECRET_ACCESS_KEY",
+    "RAZORPAY_ENV",
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
+    "REMOTION_AWS_BUCKET_NAME",
+    "REMOTION_AWS_FUNCTION_NAME",
+    "REMOTION_AWS_REGION",
+    "REMOTION_AWS_SITE_NAME",
+    "REMOTION_RENDERER_URL",
+    "SMTP_HOST",
+    "SMTP_PASS",
+    "SMTP_PORT",
+    "SMTP_SECURE",
+    "SMTP_USER",
+    "STITCHER_WORKER_URL",
+    "SUPABASE_MANAGEMENT_TOKEN",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "TTS_FLASH_ASR_MODEL",
+    "TTS_FLASH_BRIDGE_URL",
+    "TTS_FLASH_ENDPOINT_SILENCE_MS",
+    "TTS_FLASH_LLM_MODEL",
+    "TTS_FLASH_TTS_MODEL",
+    "TTS_FLASH_VOICE_ID",
+    "VAPID_PRIVATE_KEY",
+    "VAPID_SUBJECT",
+    "VERCEL_PROJECT_ID",
+    "VERCEL_TEAM_ID",
+    "VERCEL_TOKEN",
+    "VOBIZ_AUTH_ID",
+    "VOBIZ_AUTH_TOKEN",
+    "VOBIZ_TEST_NUMBER",
+    "WORKER_SECRET"
+  ]
+}

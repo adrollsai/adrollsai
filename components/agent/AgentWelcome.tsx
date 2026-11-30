@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { motion } from 'framer-motion';
-import { Sparkles, Rocket, Clapperboard, Users, ArrowRight } from 'lucide-react';
+import { TrendingUp, Building2, Users, Flame, Rocket, Send, ArrowRight } from 'lucide-react';
 import { NoboOrb } from './NoboMascot';
 
 /**
@@ -23,36 +23,73 @@ interface Suggestion {
   tint: string;
 }
 
+/**
+ * The six ways in.
+ *
+ * WHAT CHANGED AND WHY
+ * --------------------
+ * These used to be a festival video and "today's work" — creative, demo-shaped ideas. They looked good
+ * on a slide and were not what anyone opens this thing to do on a Tuesday. Every card here is a job the
+ * owner actually repeats: check the ads, look at the business, judge the agent, find the leads worth
+ * calling, launch something.
+ *
+ * Each prompt is deliberately UNDER-SPECIFIED. It states the outcome and stops, because the agent asks
+ * for what it needs (budget, audience, offer) and quoting a full brief here would replace its questions
+ * with our guesses — and then it would launch on assumptions instead of on the owner's answer.
+ */
 const SUGGESTIONS: Suggestion[] = [
   {
-    title: "Today's work",
-    hint: 'One creative, plus the follow-ups that are due',
-    prompt: "Run today's marketing: make one strong creative for the business and send whatever follow-ups are due.",
-    icon: Sparkles,
+    title: 'Campaign performance',
+    hint: 'Which ads are working, which are wasting money',
+    prompt:
+      'Analyse how my Meta campaigns are performing. Tell me which ones are working, which are wasting money, and exactly what you would change.',
+    icon: TrendingUp,
+    tint: '#0ea5e9',
+  },
+  {
+    title: 'Whole business',
+    hint: "Everything that's going on, in one picture",
+    prompt:
+      'Give me the full picture of the business right now — leads, calls, campaigns, ad spend, and anything that looks stuck or at risk. Tell me what needs my attention first.',
+    icon: Building2,
     tint: '#7c3aed',
   },
   {
-    title: 'Festival video',
-    hint: '15s vertical greeting for your clients',
+    /**
+     * "Agent performance" was read — correctly — as the AI's own performance, and the hint said exactly
+     * that ("How your AI is handling calls and chats"). But what an owner wants on the opening screen is
+     * how their PEOPLE are doing: who is picking up leads, who is sitting on them, who closes. The card is
+     * now that question, and the prompt names team members explicitly so the answer is about staff, not
+     * about the bot.
+     */
+    title: 'Team performance',
+    hint: 'How each person is handling their leads',
     prompt:
-      'Make a 15-second 9:16 video wishing our clients Happy Diwali on behalf of the business, and deliver it to me.',
-    icon: Clapperboard,
+      'Show me how my team is performing. For each team member, tell me how many leads they were assigned, how many they have actually contacted, how many moved forward or closed, and who is sitting on leads. Name the person who needs attention and why.',
+    icon: Users,
+    tint: '#14b8a6',
+  },
+  {
+    title: 'Hot leads',
+    hint: 'The ones most likely to close, and why',
+    prompt:
+      'Go through the entire CRM and point out the leads most likely to close soon. Tell me who to contact first and why, with the evidence from their activity.',
+    icon: Flame,
+    tint: '#f97316',
+  },
+  {
+    title: 'Meta ad campaign',
+    hint: 'Quoted before anything is spent',
+    prompt: 'Create a Meta ad campaign for the business. Ask me anything you need before you quote it.',
+    icon: Rocket,
     tint: '#ec4899',
   },
   {
-    title: 'Launch a campaign',
-    hint: 'Lead-gen campaign, quoted before any spend',
-    prompt:
-      'Inspect the active Meta campaigns, then prepare a high-intent lead generation campaign for Instagram Reels at ₹1,500/day. Quote me before spending anything.',
-    icon: Rocket,
-    tint: '#f59e0b',
-  },
-  {
-    title: 'Chase the leads',
-    hint: 'Follow up with everyone who went quiet',
-    prompt: 'Follow up with every lead that has not replied in the last three days, and tell me who needs me.',
-    icon: Users,
-    tint: '#0ea5e9',
+    title: 'WhatsApp broadcast',
+    hint: 'Ask first, send nothing until approved',
+    prompt: 'Set up a WhatsApp broadcast campaign. Ask me what you need before anything is sent.',
+    icon: Send,
+    tint: '#22c55e',
   },
 ];
 

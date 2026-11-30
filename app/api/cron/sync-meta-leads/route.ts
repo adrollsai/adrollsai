@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient } from '@supabase/supabase-js'
 import { sendAdminMultiChannelNotification } from '@/utils/notification-helper'
 import { triggerWelcomeDrip, sendInstantFormCatalogMessage } from '@/utils/whatsapp/drips'
@@ -78,16 +79,25 @@ async function handleSync(request: Request) {
     const authHeader = request.headers.get('Authorization');
     const cronSecret = url.searchParams.get('cronSecret') || (authHeader ? authHeader.replace('Bearer ', '') : null);
 
-    if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+// FAIL-CLOSED CRON AUTH.
+        //
+        // This used to be `if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET)`,
+        // which skipped the check entirely when the secret was unset AND when the caller simply carried
+        // no Authorization header — so an unauthenticated GET passed even with the secret configured. On a
+        // route that debits a card or messages every customer, "skipped" is the whole vulnerability.
+        //
+        // `cronAuthGuard` answers 503 when nothing is configured, 401 when the secret is missing or wrong,
+        // and accepts both CRON_SECRET and CRON_SECRET_NEXT so a rotation does not 401 every cron job.
+        {
+            const denied = cronAuthGuard(request);
+            if (denied) return denied as unknown as Response;
+        }
 
     // 1. Fetch all active profiles with connected Meta Pages
     const { data: profiles, error: profileErr } = await supabaseAdmin
       .from('profiles')
       .select('id, email, business_name, selected_page_id, selected_page_token, facebook_token, ad_account_id, enable_distribution, auto_call_new_leads, agency_id, parent_id, business_info, whatsapp_waba_id, whatsapp_access_token')
-      .not('selected_page_id', 'is', null)
-      .not('selected_page_token', 'is', null);
+      .or('and(selected_page_id.not.is.null,selected_page_token.not.is.null),business_info.ilike.%selected_pages%');
 
     if (profileErr || !profiles || profiles.length === 0) {
       return NextResponse.json({ success: true, message: 'No profiles with connected pages found', diagnostics });

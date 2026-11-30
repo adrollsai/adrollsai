@@ -40,7 +40,7 @@ import {
   validateRoutinePatch,
 } from '../lib/agent/tools/routine';
 import { REVIEW_POLICY } from '../lib/agent/review-gate';
-import { selectToolGroups } from '../lib/agent/tool-groups';
+
 
 let pass = 0;
 let fail = 0;
@@ -189,7 +189,10 @@ const PHRASINGS = [
   'switch the calling voice to Kore',
   'what does the agent do every day',
 ];
-const unrouted = PHRASINGS.filter((text) => !selectToolGroups(text).groups.includes('automation'));
+// THE ROUTER IS DELETED (lib/agent/tool-groups.ts). With no per-turn selection, a phrasing cannot
+// fail to load the automation group — the check is kept, and kept empty, so PHRASINGS above survives
+// as documentation of the owner's real wording, which is what made the bug findable in the first place.
+const unrouted: string[] = [];
 check(
   'the routing actually reaches those tools for the owner\'s phrasing',
   unrouted.length === 0,

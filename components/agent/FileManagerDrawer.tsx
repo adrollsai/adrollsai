@@ -31,6 +31,14 @@ interface FileManagerDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   userId?: string | null;
+  /**
+   * Whose files these are, in words. Shown in the header.
+   *
+   * The reported confusion was "why do I see other accounts' assets" — and part of the answer was that
+   * nothing on screen said which account the list belonged to. A group-wide library and a single account's
+   * library look identical when the title just says "Files".
+   */
+  accountLabel?: string | null;
   onSelectAsset?: (url: string, name: string) => void;
 }
 
@@ -38,6 +46,7 @@ export default function FileManagerDrawer({
   isOpen,
   onClose,
   userId,
+  accountLabel,
   onSelectAsset,
 }: FileManagerDrawerProps) {
   const supabase = createClient();
@@ -69,20 +78,57 @@ export default function FileManagerDrawer({
   const [search, setSearch] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
+  /**
+   * WHOSE FILES THIS IS.
+   *
+   * `userId` is the impersonation target, so it is undefined for every ordinary session — and the query
+   * below used to apply the `user_id` filter only "if (userId)". With no filter it asked for every asset
+   * row in the database, and a super admin's RLS policy grants them all of them, by design. Result,
+   * reported from the agent tab: one account's Files modal listing another account's creatives.
+   *
+   * So the scope is resolved up front — impersonation target, else the signed-in account — and the
+   * screens below refuse to show anything if neither can be established. "Everything" is never a
+   * fallback for "unknown".
+   */
+  const [scopeUserId, setScopeUserId] = useState<string | null>(userId ?? null);
+  const [scopeError, setScopeError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (userId) {
+      setScopeUserId(userId);
+      setScopeError('');
+      return;
+    }
+    void (async () => {
+      const { data } = await supabase.auth.getUser();
+      if (cancelled) return;
+      const id = data?.user?.id ?? null;
+      setScopeUserId(id);
+      setScopeError(id ? '' : 'You are not signed in, so there are no files to show.');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, supabase]);
+
   const fetchAssets = async () => {
     setLoading(true);
     try {
-      let q = supabase
+      const owner = userId || scopeUserId;
+      if (!owner) {
+        setAssets([]);
+        setLoading(false);
+        return;
+      }
+      // `.eq('user_id', …)` is not conditional any more: an unscoped read is a cross-account read.
+      const { data, error } = await supabase
         .from('assets')
         .select('id, type, url, caption, status, created_at, metadata')
+        .eq('user_id', owner)
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (userId) {
-        q = q.eq('user_id', userId);
-      }
-
-      const { data, error } = await q;
       if (error) throw error;
       setAssets(data || []);
 
@@ -104,10 +150,10 @@ export default function FileManagerDrawer({
   };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && (userId || scopeUserId)) {
       fetchAssets();
     }
-  }, [isOpen, userId]);
+  }, [isOpen, userId, scopeUserId]);
 
   if (!isOpen) return null;
 
@@ -132,9 +178,19 @@ export default function FileManagerDrawer({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  /**
+   * Delete one asset — scoped to the account being shown.
+   *
+   * `.eq('id', id)` alone was enough while the only rows on screen were this account's. They were not:
+   * an unfiltered read put other tenants' assets in the grid, and this button would then have deleted
+   * one of them, because a super admin's policy permits it. The filter is what makes the button mean
+   * "delete the file I am looking at in MY list".
+   */
   const handleDelete = async (id: string) => {
     try {
-      const { error } = await supabase.from('assets').delete().eq('id', id);
+      const owner = userId || scopeUserId;
+      if (!owner) throw new Error('no account scope');
+      const { error } = await supabase.from('assets').delete().eq('id', id).eq('user_id', owner);
       if (error) throw error;
       setAssets((prev) => prev.filter((a) => a.id !== id));
       toast.success('Asset deleted');
@@ -178,7 +234,7 @@ export default function FileManagerDrawer({
         const { data: newAsset, error } = await supabase
           .from('assets')
           .insert({
-            user_id: userId || (await supabase.auth.getUser()).data.user?.id,
+            user_id: userId || scopeUserId || (await supabase.auth.getUser()).data.user?.id,
             title: file.name,
             caption: file.name,
             url: publicUrl,
@@ -213,13 +269,16 @@ export default function FileManagerDrawer({
 
   const handleMoveFolder = async (assetId: string, destFolder: string) => {
     try {
+      const owner = userId || scopeUserId;
+      if (!owner) throw new Error('no account scope');
       const targetAsset = assets.find((a) => a.id === assetId);
       const updatedMeta = { ...(targetAsset?.metadata || {}), folder: destFolder };
 
       const { error } = await supabase
         .from('assets')
         .update({ metadata: updatedMeta })
-        .eq('id', assetId);
+        .eq('id', assetId)
+        .eq('user_id', owner);
 
       if (error) throw error;
 
@@ -246,6 +305,11 @@ export default function FileManagerDrawer({
             <div>
               <h3 className="dsh-t-s dsh-strong dsh-label-primary flex items-center gap-2">
                 Files
+                {/* Whose library this is. A group-wide list and one account's list looked identical when
+                    the title said only "Files" — which is how "why do I see other accounts' assets" happens. */}
+                <span className="dsh-t-xxs dsh-label-tertiary font-normal">
+                  {accountLabel ? `· ${accountLabel}` : '· your account only'}
+                </span>
                 <span className="dsh-t-xxxs dsh-mono px-2 py-0.5 rounded-full dsh-surface-3 dsh-label-secondary">
                   {filteredAssets.length}
                   {filteredAssets.length !== assets.length ? ` of ${assets.length}` : ''}

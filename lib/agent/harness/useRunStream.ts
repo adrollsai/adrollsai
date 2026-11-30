@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Consumes the live turn stream (`/api/agent/v2/runs/stream`).
+ * Consumes the live turn stream (`/api/agent/v3/runs/stream`), which runs the v3 engine.
  *
  * Why not `useChat`: the same endpoint has to answer three ways — stream,
  * "delivered to the running task", "a worker took it" — and the caller must be
@@ -197,7 +197,7 @@ export function useRunStream(impersonateId?: string | null): UseRunStream {
    *
    * A super admin inspecting a tenant opens the agent tab with
    * ?impersonate=<uuid>. The turn POST and the cancel/stop calls must carry it,
-   * or `/api/agent/v2/runs/stream` resolves the signed-in super admin and the
+   * or `/api/agent/v3/runs/stream` resolves the signed-in super admin and the
    * tenant's message is answered in the wrong account.
    */
   const withImp = useCallback(
@@ -264,7 +264,7 @@ export function useRunStream(impersonateId?: string | null): UseRunStream {
     let chars = 0;
 
     try {
-      const res = await fetch(withImp('/api/agent/v2/runs/stream'), {
+      const res = await fetch(withImp('/api/agent/v3/runs/stream'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

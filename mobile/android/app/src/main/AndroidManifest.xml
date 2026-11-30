@@ -1,22 +1,65 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      Permissions are deliberately minimal. The app requests nothing at runtime:
-      no camera, microphone, contacts or location. Media is streamed from
-      Cloudflare R2 over HTTPS, so network access is the only capability it needs.
-      Uploading a photo or recording voice would each require their own permission
-      AND a runtime rationale — neither feature ships yet, so neither permission is
-      declared. See docs/LIMITATIONS.md.
+      Network is the baseline capability: media streams from Cloudflare R2 and
+      every API call is HTTPS.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!--
+      ===================== CALL RECORDING SYNC =====================
+
+      These four permissions exist for exactly one feature: syncing the phone's
+      own call recordings to the matching CRM lead. Every one of them is
+      requested at runtime, from the "Call Recording Sync" settings screen, with
+      a rationale — never on first launch. If the user never opens that screen
+      the app asks for nothing.
+
+      READ_CALL_LOG answers "which call is this file?" — without it a recording
+      is an orphan audio file with no lead to attach to. It is the single most
+      sensitive permission here, so the app works in a reduced mode without it
+      (recordings are still found, but the user picks the lead by hand).
+
+      READ_PHONE_STATE is requested alongside it because several OEM builds gate
+      the CALL_LOG provider on the pair being held together.
+    -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <!--
+      Recorders write into their own folder (MIUI/sound_recorder/call_rec,
+      Recordings/Call, Record/Call, …). Reading another app's output needs
+      "All files access" on Android 11+, which is a Settings toggle rather than
+      a dialog — the settings screen deep-links to it.
+
+      tools:ignore="ScopedStorage" acknowledges the Play Console policy
+      declaration this permission requires: it is used only to read the user's
+      own call recordings, only when they switch the feature on.
+    -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <!-- The narrower alternative on Android 13+, used as a fallback path. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+
+    <!-- Only for API levels below the READ_MEDIA_AUDIO split. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- Status notification while a batch of recordings is being uploaded. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="Nobogent"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:enableOnBackInvokedCallback="true">
+        android:enableOnBackInvokedCallback="true"
+        android:requestLegacyExternalStorage="true">
 
         <activity
             android:name=".MainActivity"

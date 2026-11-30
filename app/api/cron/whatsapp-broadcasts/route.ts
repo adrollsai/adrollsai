@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js'
 import { exactCounts, finalStatusFor, refreshBroadcastStats } from '@/lib/whatsapp/broadcast-progress'
 
@@ -34,10 +35,18 @@ async function handleReconciliation(req: Request) {
         const url = new URL(req.url)
         const authHeader = req.headers.get('authorization')
         const cronSecret = url.searchParams.get('cronSecret') || (authHeader ? authHeader.replace('Bearer ', '') : null)
-
-        // Verify CRON_SECRET if configured
-        if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+// FAIL-CLOSED CRON AUTH.
+        //
+        // This used to be `if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET)`,
+        // which skipped the check entirely when the secret was unset AND when the caller simply carried
+        // no Authorization header — so an unauthenticated GET passed even with the secret configured. On a
+        // route that debits a card or messages every customer, "skipped" is the whole vulnerability.
+        //
+        // `cronAuthGuard` answers 503 when nothing is configured, 401 when the secret is missing or wrong,
+        // and accepts both CRON_SECRET and CRON_SECRET_NEXT so a rotation does not 401 every cron job.
+        {
+            const denied = cronAuthGuard(req);
+            if (denied) return denied as unknown as Response;
         }
 
         console.log('[BROADCAST RECONCILER CRON] Checking for incomplete broadcasts...')

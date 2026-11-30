@@ -2315,6 +2315,37 @@ END:VCARD`
                                         }
                                     });
 
+                                    /**
+                                     * THE SAME FORM MUST LOOK THE SAME ON EVERY LEAD.
+                                     *
+                                     * Answers live in `custom_fields`, which is jsonb — Postgres does not
+                                     * preserve key order there, and merges shift it again, so
+                                     * `Object.entries` gave a different question order per lead. Measured:
+                                     * two leads off "Nobogent 40s Master Video - High Intent" with the same
+                                     * five questions produced "#1 Team size" on one and "#1 Market" on the
+                                     * other.
+                                     *
+                                     * `form_field_order` is the form's true sequence, captured from Meta's
+                                     * field_data at ingest. Where it exists we sort by it; where it does not
+                                     * (older leads) we still sort deterministically, so the layout is at
+                                     * least stable rather than whatever jsonb felt like returning.
+                                     */
+                                    const storedOrder: string[] = Array.isArray(cf.form_field_order)
+                                        ? (cf.form_field_order as any[]).map((k) => String(k).toLowerCase().trim())
+                                        : [];
+                                    const orderRank = new Map(storedOrder.map((k, i) => [k, i]));
+                                    const rankOf = (key: string) => {
+                                        const r = orderRank.get(String(key).toLowerCase().trim());
+                                        return r === undefined ? Number.MAX_SAFE_INTEGER : r;
+                                    };
+                                    submittedAnswers.sort((a, b) => {
+                                        const ra = rankOf(a.fieldKey);
+                                        const rb = rankOf(b.fieldKey);
+                                        if (ra !== rb) return ra - rb;
+                                        // Unknown keys (or no stored order): group them in a stable, readable order.
+                                        return a.question.localeCompare(b.question);
+                                    });
+
                                     if (submittedAnswers.length === 0) return null;
 
                                     return (

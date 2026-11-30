@@ -34,6 +34,19 @@ abstract final class NoboEnv {
   static bool get isConfigured =>
       supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
 
+  /// Whether `Supabase.initialize` has actually completed in this process.
+  ///
+  /// Deliberately a mutable static rather than a provider: the boot sequence owns
+  /// it, and a provider that had to be watched would create an ordering problem
+  /// during the very phase where nothing is allowed to block the first frame.
+  ///
+  /// This exists because "configured" and "initialised" are different facts. A
+  /// build compiled without credentials is not configured; a demo build compiled
+  /// *with* them skips `initialize` for speed. Both must run without ever
+  /// touching `Supabase.instance`, which throws an assertion rather than
+  /// returning null.
+  static bool supabaseReady = false;
+
   /// OAuth/deep-link scheme registered in AndroidManifest and Info.plist.
   static const String deepLinkScheme = 'nobogent';
 

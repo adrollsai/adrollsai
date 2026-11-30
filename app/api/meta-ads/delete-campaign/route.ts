@@ -7,8 +7,27 @@ const FB_GRAPH_URL = META_GRAPH_URL;
 export async function POST(request: Request) {
     try {
         const supabase = await createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const { createClient: createAdminClient } = await import('@supabase/supabase-js');
+        const adminClient = createAdminClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!,
+            { auth: { persistSession: false } }
+        );
+        const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+        const caller = await resolveActionCaller(request, adminClient);
+        if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        
+        // A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+        // Without this, the route was cookie-only: the agent could not pause a campaign or change a
+        // budget even WITH approval, while anything holding a cookie could.
+        const approval = await requireApprovalFor(adminClient, caller, 'delete_data');
+        if (!approval.ok) {
+          return NextResponse.json(
+            { error: approval.reason, approvalRequired: true, actionType: 'delete_data' },
+            { status: 403 },
+          );
+        }
+        const user = { id: caller.userId } as { id: string };
 
         const body = await request.json();
         const { campaignId } = body;

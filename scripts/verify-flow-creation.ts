@@ -57,11 +57,29 @@ async function main() {
   const create = (tools as any).create_flow;
   const marker = `Verify ${Date.now().toString(36)}`;
   const createdIds: string[] = [];
+  /** Gap rows this run writes. See `cleanup` — a gate must not leave fingerprints in the log. */
+  const startedAt = new Date().toISOString();
 
   const cleanup = async () => {
     for (const id of createdIds) {
       await sb.from('automations').delete().eq('id', id);
     }
+    /**
+     * AND THE CAPABILITY GAPS THIS RUN WROTE.
+     *
+     * Every refusal below is a real call to `create_flow`, so `recordCapabilityGap` files it in
+     * `agent_events` exactly as a user's refusal would be filed. Those rows then read as "users
+     * could not start a flow from an event this system does not fire on — 4 requests in 14 days" in
+     * the owner's periodic report. They are not users; they are this gate. A monitor is only worth
+     * having if what it counts is real.
+     */
+    const { error } = await sb
+      .from('agent_events')
+      .delete()
+      .eq('user_id', tenant)
+      .eq('event_type', 'CAPABILITY_GAP')
+      .gte('created_at', startedAt);
+    if (error) console.warn(`  (could not clear the gap rows this run wrote: ${error.message})`);
   };
 
   try {

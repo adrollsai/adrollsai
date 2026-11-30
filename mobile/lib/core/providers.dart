@@ -6,11 +6,14 @@ import '../data/demo/demo_workspace.dart';
 import '../data/live_workspace.dart';
 import '../data/local/session_repository.dart';
 import '../data/models/agent.dart';
+import '../data/models/call_recording.dart';
+import '../data/models/ceo.dart';
 import '../data/models/comms.dart';
 import '../data/models/profile.dart';
 import '../data/remote/nobo_http.dart';
 import '../data/repositories/agent_repository.dart';
 import '../data/repositories/auth_repository.dart';
+import '../data/repositories/call_recording_repository.dart';
 import '../data/repositories/workspace_repository.dart';
 import '../data/workspace_source.dart';
 import 'config/nobo_env.dart';
@@ -19,8 +22,26 @@ import 'config/nobo_env.dart';
 // Infrastructure
 // ---------------------------------------------------------------------------
 
+/// The Supabase client.
+///
+/// `Supabase.instance` **throws an assertion** when `Supabase.initialize` has not
+/// run, which is a fatal error in a widget tree rather than a caught exception.
+/// A demo build with no credentials never initialises it, yet the repositories
+/// below are still constructed (the call-recording screen, for one, builds against
+/// the workspace repository whether or not the shell is showing seeded data).
+///
+/// So when Supabase is not ready this returns a detached client pointed at a
+/// loopback URL. It never authenticates and every query fails — but in demo mode
+/// nothing queries it, and the alternative is a red error screen on launch.
 final Provider<SupabaseClient> supabaseClientProvider = Provider<SupabaseClient>(
-  (Ref ref) => Supabase.instance.client,
+  (Ref ref) {
+    if (NoboEnv.supabaseReady) return Supabase.instance.client;
+    debugPrint(
+      'Supabase is not initialised; using a detached client. '
+      'Workspace data will be seeded demo data.',
+    );
+    return SupabaseClient('https://uninitialised.invalid', 'uninitialised');
+  },
   name: 'supabaseClient',
 );
 
@@ -58,6 +79,17 @@ final Provider<AgentRepository> agentRepositoryProvider =
 final Provider<SessionRepository> sessionRepositoryProvider =
     Provider<SessionRepository>((Ref ref) => SessionRepository(),
         name: 'sessionRepository');
+
+/// Owns everything behind the "Call Recording Sync" setting: the device scan,
+/// the lead matching, the upload and the on-device receipt list.
+final Provider<CallRecordingRepository> callRecordingRepositoryProvider =
+    Provider<CallRecordingRepository>(
+      (Ref ref) => CallRecordingRepository(
+        http: ref.watch(noboHttpProvider),
+        workspace: ref.watch(workspaceRepositoryProvider),
+      ),
+      name: 'callRecordingRepository',
+    );
 
 /// True when the app must run on the seeded dataset: either explicitly asked
 /// for, or because no Supabase credentials were compiled in.
@@ -175,6 +207,10 @@ class AccountController extends AsyncNotifier<NoboProfile?> {
         industry: 'Real estate',
         onboardingCompleted: true,
         clientFeatures: <String>[],
+        parentId: null,
+        agencyId: null,
+        enableDistribution: true,
+        callingCredits: 240,
       );
     }
 
@@ -335,6 +371,21 @@ final FutureProvider<List<NoboCallLog>> callLogsProvider =
       return ref.watch(workspaceRepositoryProvider).callLogs();
     }, name: 'callLogs');
 
+/// The CEO tab's daily payload. Loaded from the same tables the web app's
+/// server component reads, and never fatal: a failure renders the empty state
+/// with the date and the engine controls, which is more useful than an error
+/// page.
+final FutureProvider<CeoToday> ceoTodayProvider = FutureProvider<CeoToday>((
+  Ref ref,
+) async {
+  if (ref.watch(demoModeProvider)) return CeoToday.empty();
+  try {
+    return await ref.watch(workspaceRepositoryProvider).ceoToday();
+  } catch (_) {
+    return CeoToday.empty();
+  }
+}, name: 'ceoToday');
+
 final whatsappMessagesProvider =
     FutureProvider.family<List<WhatsAppMessage>, String>((
       Ref ref,
@@ -456,3 +507,97 @@ final Provider<String> greetingProvider = Provider<String>((Ref ref) {
 
 // Kept for imports that only need the type.
 typedef AuthStateStream = Stream<AuthState>;
+
+// ---------------------------------------------------------------------------
+// Call recording sync
+//
+// The feature is deliberately modelled as a chain of small providers rather
+// than one screen-level state object: the permission snapshot, the folder
+// listing, the preview and the history each have their own lifetime, and the
+// screen needs to show a stale-but-useful value while one of them refreshes.
+// ---------------------------------------------------------------------------
+
+/// Holds the user's durable choices for the feature.
+class CallRecordingSettingsController
+    extends AsyncNotifier<CallRecordingSyncSettings> {
+  @override
+  Future<CallRecordingSyncSettings> build() {
+    return ref.watch(callRecordingRepositoryProvider).loadSettings();
+  }
+
+  /// Replaces the stored settings.
+  ///
+  /// Deliberately not called `update`: `AsyncNotifier` already defines one with
+  /// a completely different meaning, and shadowing it silently changes what
+  /// `ref.read(...).notifier.update(...)` does for anyone reading this file.
+  Future<void> setSettings(CallRecordingSyncSettings next) async {
+    state = AsyncValue<CallRecordingSyncSettings>.data(next);
+    await ref.read(callRecordingRepositoryProvider).saveSettings(next);
+  }
+
+  /// Applies a change on top of the current settings.
+  Future<void> patch(CallRecordingSyncSettings Function(
+    CallRecordingSyncSettings current,
+  ) change) async {
+    final CallRecordingSyncSettings current =
+        state.value ?? const CallRecordingSyncSettings();
+    await setSettings(change(current));
+  }
+}
+
+final AsyncNotifierProvider<
+  CallRecordingSettingsController,
+  CallRecordingSyncSettings
+>
+callRecordingSettingsProvider =
+    AsyncNotifierProvider<
+      CallRecordingSettingsController,
+      CallRecordingSyncSettings
+    >(CallRecordingSettingsController.new, name: 'callRecordingSettings');
+
+/// Current device permission state. Refreshed when the screen becomes visible
+/// again, because "All files access" is granted outside the app.
+final FutureProvider<CallRecordingPermissions> callRecordingPermissionsProvider =
+    FutureProvider<CallRecordingPermissions>(
+      (Ref ref) => ref.watch(callRecordingRepositoryProvider).permissions(),
+      name: 'callRecordingPermissions',
+    );
+
+/// OEM recorder folders present on this phone.
+final FutureProvider<List<RecordingDirectory>>
+recordingDirectoriesProvider = FutureProvider<List<RecordingDirectory>>(
+  (Ref ref) async {
+    final CallRecordingSyncSettings settings =
+        await ref.watch(callRecordingSettingsProvider.future);
+    if (!settings.enabled) return const <RecordingDirectory>[];
+    return ref.watch(callRecordingRepositoryProvider).directories();
+  },
+  name: 'recordingDirectories',
+);
+
+/// What the next sync would upload — the preview the user approves.
+final FutureProvider<List<RecordingMatch>> recordingPreviewProvider =
+    FutureProvider<List<RecordingMatch>>(
+      (Ref ref) async {
+        final CallRecordingSyncSettings settings = await ref.watch(
+          callRecordingSettingsProvider.future,
+        );
+        final CallRecordingPermissions perms = await ref.watch(
+          callRecordingPermissionsProvider.future,
+        );
+        if (!settings.enabled || !perms.canReadRecordings) {
+          return const <RecordingMatch>[];
+        }
+        return ref.watch(callRecordingRepositoryProvider).preview(
+          settings: settings,
+        );
+      },
+      name: 'recordingPreview',
+    );
+
+/// On-device receipts from previous syncs.
+final FutureProvider<List<RecordingSyncRecord>> recordingSyncHistoryProvider =
+    FutureProvider<List<RecordingSyncRecord>>(
+      (Ref ref) => ref.watch(callRecordingRepositoryProvider).history(),
+      name: 'recordingSyncHistory',
+    );

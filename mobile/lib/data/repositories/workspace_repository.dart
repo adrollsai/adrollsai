@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/asset.dart';
+import '../models/ceo.dart';
 import '../models/comms.dart';
 import '../models/inbox_item.dart';
 import '../models/lead.dart';
@@ -367,6 +368,117 @@ class WorkspaceRepository {
     } catch (e) {
       throw mapError(e);
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // CEO tab
+  //
+  // The web app renders this on the server through `lib/agent/ceo-today.ts`.
+  // A native client has no server render step, so the same four reads happen
+  // here — concurrently, and with the same tolerant shape: a database that
+  // predates the routines migration reports that fact rather than showing an
+  // empty screen that looks like the owner switched everything off.
+  // ---------------------------------------------------------------------
+
+  Future<CeoToday> ceoToday({DateTime? now}) async {
+    final DateTime today = now ?? DateTime.now();
+    final String periodKey =
+        '${today.year.toString().padLeft(4, '0')}-'
+        '${today.month.toString().padLeft(2, '0')}-'
+        '${today.day.toString().padLeft(2, '0')}';
+
+    final String uid = _uid;
+
+    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
+      _db
+          .from('profiles')
+          .select('business_name, credits, calling_credits')
+          .eq('id', uid)
+          .maybeSingle()
+          .then<Object?>((Object? v) => v)
+          .catchError((Object _) => null),
+      _db
+          .from('business_routines')
+          .select(
+            'id, name, cadence, enabled, next_run_at, last_run_at, '
+            'daily_credit_cap, approval_policy',
+          )
+          .eq('user_id', uid)
+          .order('created_at', ascending: true)
+          .then<Object?>((Object? v) => v)
+          .catchError((Object _) => null),
+      _db
+          .from('agent_events')
+          .select('id')
+          .eq('user_id', uid)
+          .eq('event_type', 'PENDING_ACTION_APPROVAL')
+          .eq('status', 'pending')
+          .limit(50)
+          .then<Object?>((Object? v) => v)
+          .catchError((Object _) => const <Object?>[]),
+      _db
+          .from('harness_sessions')
+          .select('id')
+          .eq('user_id', uid)
+          .order('updated_at', ascending: false)
+          .limit(50)
+          .then<Object?>((Object? v) => v)
+          .catchError((Object _) => const <Object?>[]),
+    ]);
+
+    final Map<String, dynamic>? profile = results[0] is Map<String, dynamic>
+        ? results[0] as Map<String, dynamic>
+        : null;
+
+    final Object? rawRoutines = results[1];
+    final bool needsMigration = rawRoutines is! List;
+    final List<Map<String, dynamic>> routines = rawRoutines is List
+        ? rawRoutines
+              .whereType<Map<String, dynamic>>()
+              .toList(growable: false)
+        : const <Map<String, dynamic>>[];
+
+    Map<String, dynamic>? todayRun;
+    if (routines.isNotEmpty) {
+      try {
+        final List<Object?> ids = routines
+            .map((Map<String, dynamic> r) => r['id'])
+            .whereType<Object>()
+            .toList(growable: false);
+        if (ids.isNotEmpty) {
+          final Map<String, dynamic>? run = await _db
+              .from('routine_runs')
+              .select(
+                'id, period_key, status, digest, credits_spent, error, '
+                'created_at',
+              )
+              .inFilter('routine_id', ids)
+              .eq('period_key', periodKey)
+              .maybeSingle();
+          todayRun = run;
+        }
+      } catch (e) {
+        // No routines table yet, or no run for today — both are normal.
+        debugPrint('ceoToday run lookup: $e');
+      }
+    }
+
+    final int pendingApprovals = results[2] is List
+        ? (results[2] as List<Object?>).length
+        : 0;
+    final int activeSessions = results[3] is List
+        ? (results[3] as List<Object?>).length
+        : 0;
+
+    return CeoToday.fromParts(
+      profile: profile,
+      routines: routines,
+      todayRun: todayRun,
+      pendingApprovals: pendingApprovals,
+      activeSessions: activeSessions,
+      needsMigration: needsMigration,
+      now: today,
+    );
   }
 
   // ---------------------------------------------------------------------

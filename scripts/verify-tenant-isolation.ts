@@ -166,7 +166,6 @@ head('3. The authorisation rule itself');
 }
 
 head('4. Without impersonation, a caller sees only their own account');
-
 {
   // The contract: target defaults to the caller, and only an authorised different id changes it.
   for (const file of ['app/api/crm/leads/route.ts', 'app/api/analytics/route.ts', 'app/api/whatsapp/broadcasts/route.ts']) {

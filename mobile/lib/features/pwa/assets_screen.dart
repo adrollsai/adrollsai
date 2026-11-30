@@ -129,7 +129,7 @@ class _AssetsScreenState extends ConsumerState<AssetsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 PwaPrimaryButton(
-                  label: _uploading ? 'Uploadingâ€¦' : 'Upload Assets',
+                  label: _uploading ? 'Uploading…' : 'Upload Assets',
                   icon: Icons.upload_rounded,
                   dark: true,
                   loading: _uploading,

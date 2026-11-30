@@ -4,17 +4,42 @@ import { createClient } from '@/utils/supabase/server'
 
 export async function POST(request: Request) {
     try {
+        /**
+         * AUTHENTICATE AND AUTHORISE BEFORE READING THE BODY.
+         *
+         * This used to parse the JSON and validate `adAccountId` first, so an unauthenticated caller
+         * got a 400 describing the required fields back — a free schema hint — and the gate only ran
+         * afterwards. No action was reachable either way, but the order is wrong on principle: decide
+         * who is calling before you do anything with what they sent.
+         */
+        const { createClient: createAdminClient } = await import('@supabase/supabase-js');
+        const adminClient = createAdminClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!,
+            { auth: { persistSession: false } }
+        );
+        const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+        const caller = await resolveActionCaller(request, adminClient);
+        if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+        // A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+        const approval = await requireApprovalFor(adminClient, caller, 'ad_spend');
+        if (!approval.ok) {
+            return NextResponse.json(
+                { error: approval.reason, approvalRequired: true, actionType: 'ad_spend' },
+                { status: 403 },
+            );
+        }
+        const user = { id: caller.userId } as { id: string };
+
         const body = await request.json()
         const { adAccountId, pixelName, impersonateId } = body
-        
+
         if (!adAccountId) {
             return NextResponse.json({ error: 'adAccountId is required' }, { status: 400 })
         }
 
         const supabase = await createClient()
-
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
         const { data: profile } = await supabase.from('profiles').select('role, facebook_token, agency_id, parent_id').eq('id', user.id).single()
         

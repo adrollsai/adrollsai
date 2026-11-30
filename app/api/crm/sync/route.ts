@@ -38,28 +38,57 @@ export async function POST(request: Request) {
 
     const { data: profile } = await supabase
       .from('profiles')
-      .select('selected_page_token, selected_page_id, facebook_token, enable_distribution, agency_id, parent_id')
+      .select('selected_page_token, selected_page_id, facebook_token, enable_distribution, agency_id, parent_id, business_info')
       .eq('id', targetUserId)
       .single()
 
-    if (!profile?.selected_page_token || !profile?.selected_page_id) {
+    const pagesToSync: Array<{ id: string; token: string }> = [];
+    if (profile?.selected_page_id && (profile?.selected_page_token || profile?.facebook_token)) {
+      pagesToSync.push({
+        id: String(profile.selected_page_id),
+        token: (profile.selected_page_token || profile.facebook_token) as string,
+      });
+    }
+    try {
+      const bInfo = typeof profile?.business_info === 'string'
+        ? JSON.parse(profile.business_info)
+        : (profile?.business_info || {});
+      if (Array.isArray(bInfo.selected_pages)) {
+        for (const sp of bInfo.selected_pages) {
+          const spToken = sp?.access_token || profile?.facebook_token;
+          if (sp?.id && spToken && !pagesToSync.some(p => p.id === String(sp.id))) {
+            pagesToSync.push({ id: String(sp.id), token: spToken });
+          }
+        }
+      }
+    } catch {}
+
+    if (pagesToSync.length === 0) {
         return NextResponse.json({ error: 'Target account has no Page connected' }, { status: 400 })
     }
 
     // Auto-heal Meta Page webhook subscription in background during sync
     ensureMetaPageSubscribed(supabase, {
       id: targetUserId,
-      selected_page_id: profile.selected_page_id,
-      selected_page_token: profile.selected_page_token,
-      facebook_token: profile.facebook_token
+      selected_page_id: profile?.selected_page_id,
+      selected_page_token: profile?.selected_page_token,
+      facebook_token: profile?.facebook_token,
+      business_info: profile?.business_info
     }).catch(() => {});
 
-    // Pass formId to the helper
-    const leads = await fetchFacebookLeads(
-        profile.selected_page_token, 
-        profile.selected_page_id,
-        formId
+    // Fetch leads from all connected pages (deduplicating by facebook_lead_id)
+    const leadBatchResults = await Promise.all(
+      pagesToSync.map(p => fetchFacebookLeads(p.token, p.id, formId).catch(() => []))
     );
+    const seenFbIds = new Set<string>();
+    const leads = leadBatchResults.flat().filter((l: any) => {
+      if (!l) return false;
+      if (l.facebook_lead_id) {
+        if (seenFbIds.has(l.facebook_lead_id)) return false;
+        seenFbIds.add(l.facebook_lead_id);
+      }
+      return true;
+    });
     console.log(`Retrieved ${leads.length} leads from Meta API`);
 
     // 1. Identify existing leads by facebook_lead_id and phone numbers

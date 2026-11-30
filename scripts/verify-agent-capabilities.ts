@@ -158,7 +158,7 @@ const SCENARIOS: Record<string, Scenario> = {
 
 async function main() {
   const { createClient } = await import('@supabase/supabase-js');
-  const { selectToolGroups } = await import('../lib/agent/tool-groups');
+  const { ALL_GROUPS } = await import('../lib/agent/tool-groups');
   const { createAgentContext } = await import('../lib/agent/orchestrator');
 
   const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
@@ -186,7 +186,8 @@ async function main() {
   head('1. Does the conversation select the right tool group?');
   const selections: Record<string, string[]> = {};
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
-    const selection = selectToolGroups(scenario.ask);
+    // The router is deleted; every group is present, so only registration is checkable now.
+    const selection = { groups: ALL_GROUPS };
     selections[name] = selection.groups;
     const missing = scenario.groups.filter((group) => !selection.groups.includes(group as any));
     check(

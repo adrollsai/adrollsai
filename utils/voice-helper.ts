@@ -7,6 +7,8 @@ import { triggerVobizOutboundCall } from '@/utils/vobiz-helper'
 import { isIndianPhoneNumber } from '@/utils/phone-validation'
 import { resolveAppUrl, resolveVoiceBridgeHttpUrl } from '@/utils/app-url'
 import { loadVoiceChannels, channelCapacity, describeCapacity } from '@/lib/automation/voice-channels'
+import { resolveVoiceEngine } from '@/lib/voice/sarvam/config'
+import { triggerSarvamOutboundCall } from '@/lib/voice/sarvam/dial'
 export { isIndianPhoneNumber }
 
 /**
@@ -73,6 +75,15 @@ export async function triggerOutboundCall(
         answerParams?: Record<string, string | undefined | null>;
         /** The TTS-Flash bridge does its own prewarm route, so the Live bridge's warmup must be skipped. */
         skipBridgeWarmup?: boolean;
+        /**
+         * What this call is for, in the owner's words. Only the Sarvam engine uses it (as an agent
+         * variable); the Gemini path reads its script from the campaign/scenario instead.
+         */
+        callObjective?: string;
+        /** Overrides the opening line for this one call. Sarvam only. */
+        greeting?: string;
+        /** Starting language for this call, e.g. 'hinglish' | 'hindi' | 'english'. Sarvam only. */
+        language?: string;
     }
 ): Promise<{ success: boolean; error?: string; callSid?: string; scheduled?: boolean; scheduledTime?: Date }> {
     try {
@@ -178,19 +189,40 @@ export async function triggerOutboundCall(
         // registry sums the configured Vobiz channels, so buying a fourth line raises the cap by one and nothing
         // here has to change. The old `|| 3` was the whole of "3 channels", which is why a fourth would have been
         // ignored.
+        /**
+         * WHICH ENGINE WILL ANSWER — resolved before the capacity check, not after.
+         *
+         * The cap below is Vobiz channel capacity, which is the wrong ceiling for a Sarvam account:
+         * Sarvam dials its own lines and enforces its own plan concurrency, so gating it on how many
+         * Vobiz channels we happen to own would throttle it to a number that has nothing to do with
+         * the engine doing the work. The Bluesquare demo DID is pinned to Gemini for the same reason
+         * the later branch pins it: that line exists to demo the Gemini pipeline.
+         */
+        const voiceEngine = (options?.forceBluesquareDid || options?.useBluesquareDid)
+            ? 'gemini_live'
+            : resolveVoiceEngine({ businessInfo: profile?.business_info })
+
         const channels = loadVoiceChannels({
             profileNumber: profile?.voice_vobiz_number,
             businessInfo: profile?.business_info,
             concurrencyLimit: profile.voice_concurrency_limit,
         })
-        const maxConcurrent = Math.max(
-            1,
-            Math.min(
-                channelCapacity(channels.channels),
-                // A tenant that has explicitly lowered its own limit keeps that ceiling.
-                Number(profile.voice_concurrency_limit) || Number.MAX_SAFE_INTEGER,
-            ),
-        )
+        const maxConcurrent = voiceEngine === 'sarvam'
+            ? Math.max(
+                1,
+                Math.min(
+                    Number(process.env.SARVAM_MAX_CONCURRENCY) || 3,
+                    Number(profile.voice_concurrency_limit) || Number.MAX_SAFE_INTEGER,
+                ),
+            )
+            : Math.max(
+                1,
+                Math.min(
+                    channelCapacity(channels.channels),
+                    // A tenant that has explicitly lowered its own limit keeps that ceiling.
+                    Number(profile.voice_concurrency_limit) || Number.MAX_SAFE_INTEGER,
+                ),
+            )
         const { data: activeLeads } = await supabaseAdmin
             .from('leads')
             .select('id, voice_call_scheduled_at, created_at')
@@ -389,6 +421,43 @@ export async function triggerOutboundCall(
         // so the call simply never happened. The shared pool supplies the caller ID instead.
         const isVobizConfigured = telephonyProvider === 'vobiz' || profile?.voice_provider === 'vobiz' || bi?.voice_telephony_provider === 'vobiz'
         const useVobiz = isBluesquareVoip || isVobizConfigured
+
+        /**
+         * VOICE ENGINE — WHICH BRAIN ANSWERS THE CALL.
+         *
+         * Separate from the carrier on purpose. `voice_telephony_provider` answers "whose number
+         * dials", this answers "whose voice thinks". Sarvam is a whole engine: their telephony dials
+         * and their ASR/LLM/TTS handle the conversation, so when it is selected there is no Vobiz
+         * call to place and no Twilio fallback to reach — the request goes to Sarvam and the outcome
+         * comes back on our webhook.
+         *
+         * `voiceEngine` was resolved above, before the concurrency gate, because the gate differs per
+         * engine. It already pins the Bluesquare demo DID to Gemini.
+         */
+        if (voiceEngine === 'sarvam') {
+            const sarvamRes = await triggerSarvamOutboundCall(supabaseAdmin, {
+                leadId: lead.id,
+                profileId: effectiveProfileId,
+                campaignId,
+                objective: options?.callObjective || null,
+                greeting: options?.greeting || null,
+                // Only an EXPLICIT per-call choice is pinned here. The account default must not
+                // outrank the lead's own language: the Sarvam engine picks its voice from the
+                // STARTING language and keeps it for the whole call, so passing the account default
+                // as if it were a decision is how a Punjabi lead ends up spoken to in a Hindi voice.
+                language: options?.language || null,
+            })
+            if (!sarvamRes.success) {
+                console.warn(`[VOICE HELPER] Sarvam call attempt failed (${sarvamRes.error}).`)
+            }
+            return {
+                success: sarvamRes.success,
+                callSid: sarvamRes.callSid,
+                error: sarvamRes.error,
+                scheduled: sarvamRes.scheduled,
+                scheduledTime: sarvamRes.scheduledTime
+            }
+        }
 
         if (useVobiz) {
             const vobizRes = await triggerVobizOutboundCall(supabaseAdmin, {

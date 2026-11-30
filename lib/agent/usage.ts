@@ -14,7 +14,7 @@
  *    so every settle path is wrapped and only logged.
  *  - Nothing is charged when the meter is empty, so read-only turns are free.
  */
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   priceForTextModel,
   SANDBOX_INR_PER_SECOND,
@@ -128,16 +128,28 @@ export function meterOf(): UsageMeter | null {
  * parent/agency) account — which the session client cannot touch. Passing it in
  * meant charges silently failed under RLS.
  */
+/**
+ * A service-role client for the credit deduction, or null when billing is not configured.
+ *
+ * WHY THIS IS NO LONGER A LAZY `require`
+ * -------------------------------------
+ * It used to be `require('@supabase/supabase-js')` inside a try/catch, "so this module stays usable in
+ * scripts that only want the pricing maths". In an ES module `require` does not exist: it threw, the
+ * catch returned null, and every settle logged `no service-role client, cannot charge` as a warning on
+ * a path that is best-effort by design — so nobody noticed that NO AGENT TURN HAS EVER BEEN BILLED,
+ * under either version of the agent.
+ *
+ * A static import costs nothing at runtime (the SDK is already in the bundle wherever this module is
+ * used) and cannot fail this way.
+ */
 function adminClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   try {
-    // Imported lazily so this module stays usable in scripts that only want the
-    // pricing maths (verify:billing).
-    const { createClient } = require('@supabase/supabase-js');
     return createClient(url, key, { auth: { persistSession: false } });
-  } catch {
+  } catch (err: any) {
+    console.warn(`[Agent usage] could not build the billing client: ${err?.message || err}`);
     return null;
   }
 }

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,7 +17,7 @@ import '../../data/workspace_source.dart';
 import '../pwa/pwa_widgets.dart';
 import 'voip_sheet.dart';
 
-/// CRM Pipeline â€” reproduction of the web app's `/dashboard/crm`.
+/// CRM Pipeline — reproduction of the web app's `/dashboard/crm`.
 ///
 /// Matches the web layout: header with an "Enable Alerts" pill, the collapsible
 /// "CRM Actions & Controls" panel, a search + "View & Filter Controls" card with
@@ -212,7 +212,7 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
                   child: Column(
                     children: <Widget>[
                       PwaSearchField(
-                        hint: 'Search by name, phone, or emailâ€¦',
+                        hint: 'Search by name, phone, or email…',
                         onChanged: (String v) => setState(() {
                           _query = v;
                           _page = 0;
@@ -614,7 +614,7 @@ class _LeadCard extends StatelessWidget {
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      // No dialer/WhatsApp installed â€” ignore.
+      // No dialer/WhatsApp installed — ignore.
     }
   }
 

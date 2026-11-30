@@ -327,15 +327,41 @@ export async function materialiseDueRoutines(
       const { executeRoutineWithPipeline } = await import('./routine-executor');
       const outcome = await executeRoutineWithPipeline(supabase, routine, period, { now });
 
-      await supabase
+      /**
+       * THE WRITE THAT WAS FAILING SILENTLY.
+       *
+       * This update set `asset_id`, a column `routine_runs` does not have. PostgREST returned an error, the
+       * error was never read, and the code carried on — so every routine that successfully produced a
+       * creative left its row sitting at `queued`. Forty minutes later the reconciler found a queued row
+       * with no run id and marked it FAILED.
+       *
+       * Measured on production, 2026-11-29: 13 rows reported failed, 14 images actually created, and the
+       * credit for each one charged. The customers paid, got a creative, and were told the job failed.
+       *
+       * The column now exists (migration `add_routine_runs_asset_id`), and the error is READ. A ledger write
+       * that fails must be loud: silence here does not lose a log line, it loses the record of money spent.
+       */
+      const written = await supabase
         .from('routine_runs')
         .update({
           status: outcome.status === 'delivered' ? 'completed' : outcome.status === 'failed' ? 'failed' : 'skipped',
           ...(outcome.reason ? { error: outcome.reason } : {}),
           ...(outcome.assetId ? { asset_id: outcome.assetId } : {}),
+          ...(typeof outcome.credits === 'number' ? { credits_spent: outcome.credits } : {}),
         })
         .eq('routine_id', routine.id)
-        .eq('period_key', period);
+        .eq('period_key', period)
+        .select('id');
+
+      if (written.error) {
+        console.error(
+          `[routines] could not record the outcome of ${routine.id}/${period}: ${written.error.message} ` +
+            `(the work may still have run — check assets before reporting a failure)`
+        );
+      } else if (!written.data?.length) {
+        // No row matched: the claim was lost. Say so rather than pretending the period was settled.
+        console.warn(`[routines] no routine_runs row matched ${routine.id}/${period} when recording the outcome`);
+      }
 
       await bumpNextRun(supabase, routine, now);
 

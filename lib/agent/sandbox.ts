@@ -495,13 +495,24 @@ export async function executeInE2BSandbox(options: {
   readFiles?: string[];
   userId?: string;
   timeoutMs?: number;
+  /**
+   * Extra environment variables for THIS command only.
+   *
+   * Added for the v3 engine, which hands the sandbox the calling user's own Supabase JWT so that
+   * row-level security — not our own code — decides what a script can reach. Passing it per command
+   * rather than writing a `.env` keeps the credential off the filesystem, where an agent that was
+   * talked into it could `cat` it into a chat message.
+   *
+   * Additive and optional: every existing caller behaves exactly as before.
+   */
+  envs?: Record<string, string>;
 }): Promise<SandboxExecResult> {
   const apiKey = getE2BApiKey();
   if (!apiKey) {
     throw new Error('E2B_API_KEY is not configured in environment variables.');
   }
 
-  const { command, files = [], readFiles = [], userId = 'default', timeoutMs = 120_000 } = options;
+  const { command, files = [], readFiles = [], userId = 'default', timeoutMs = 120_000, envs } = options;
 
   try {
     const sandbox = await getOrCreateSandbox(userId, apiKey, timeoutMs);
@@ -533,6 +544,7 @@ export async function executeInE2BSandbox(options: {
       try {
         result = await sandbox.commands.run(command, {
           timeoutMs: effectiveTimeoutMs,
+          ...(envs ? { envs } : {}),
         });
       } finally {
         // Bill the compute this command actually consumed.

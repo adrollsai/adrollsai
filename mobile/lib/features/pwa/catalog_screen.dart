@@ -148,7 +148,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             child: Column(
               children: <Widget>[
                 PwaSearchField(
-                  hint: 'Search products, locations, tagsâ€¦',
+                  hint: 'Search products, locations, tags…',
                   onChanged: (String v) => setState(() => _query = v),
                   trailing: GestureDetector(
                     onTap: () => setState(() => _tagsOnly = !_tagsOnly),

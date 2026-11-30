@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Supabase rows, carrier payloads and zod tool schemas are untyped here (stale generated types), same choice as utils/voice-helper.ts and lib/automation/test-mode.ts. */
 /**
  * Collect recordings the hangup callback could not.
  *
@@ -16,6 +17,7 @@
  * has its recordings under that account, and the master listing cannot see them.
  */
 import { NextResponse } from 'next/server';
+import { sweepSarvamRecordings } from '@/lib/voice/sarvam/recording-sweep';
 import { createClient } from '@supabase/supabase-js';
 import { storeRecording } from '@/lib/automation/recording-store';
 import { attachRecordingToCallLog } from '@/lib/automation/call-log-sync';
@@ -106,6 +108,24 @@ async function credentialSets(userIds: string[]): Promise<CredentialSet[]> {
 }
 
 async function run() {
+  /**
+   * The Sarvam pass runs FIRST, and its failure cannot stop the Vobiz pass below.
+   *
+   * The reason the two live together: Sarvam stitches a call's audio after the call ends, so the
+   * webhook is always early — measured 404 "No audio" at webhook time, the same files served fine a
+   * few minutes later. This cron already exists to go back for recordings the callback could not
+   * fetch, which is exactly the same job for a different carrier.
+   */
+  let sarvam: unknown = null;
+  try {
+    sarvam = await sweepSarvamRecordings(supabaseAdmin);
+    const recovered = Number((sarvam as any)?.recovered ?? 0);
+    if (recovered) console.log(`[recording-sweep] Sarvam recovered ${recovered} recording(s)`);
+  } catch (err: any) {
+    console.error('[recording-sweep] Sarvam pass failed:', err?.message);
+    sarvam = { error: err?.message };
+  }
+
   const since = new Date(Date.now() - WINDOW_DAYS * 24 * 3600 * 1000).toISOString();
 
   // Candidates: a completed call with no recording. Small payload, no audio.
@@ -130,7 +150,7 @@ async function run() {
   }));
 
   if (leads.length === 0) {
-    return NextResponse.json({ ok: true, leads: 0, recordings: 0, recovered: 0, results: [] });
+    return NextResponse.json({ ok: true, sarvam, leads: 0, recordings: 0, recovered: 0, results: [] });
   }
 
   const userIds = [...new Set((leadRows ?? []).map((l: any) => l.user_id).filter(Boolean))] as string[];
@@ -207,6 +227,7 @@ async function run() {
 
   return NextResponse.json({
     ok: true,
+    sarvam,
     leads: leads.length,
     credentialSets: sets.length,
     recordings: all.length,

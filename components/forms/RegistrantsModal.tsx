@@ -50,6 +50,17 @@ const when = (iso: string | null): string => {
   return at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
+/**
+ * WHO REGISTERED — a sheet on a phone, a dialog on a desktop.
+ *
+ * This overlay was `z-50`, which is UNDER the app's navigation (`fixed z-[70]`): the last registrants in
+ * the list sat behind the bottom nav bar and could not be reached. Reported from the Forms page with a
+ * screenshot, and it is the third time that number has caused it — see the layer scale in
+ * `app/globals.css`, where `nobo-layer-modal` is the answer to "is this above the nav?".
+ *
+ * `88dvh` rather than `88vh` on the panel: mobile browsers include the collapsing address bar in `vh`, so a
+ * `vh` sheet is taller than the visible area and its bottom edge is off-screen even with nothing over it.
+ */
 export default function RegistrantsModal({
   formId,
   formTitle,
@@ -101,8 +112,13 @@ export default function RegistrantsModal({
   const people = payload?.registrants ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 p-0 sm:p-6" role="dialog" aria-modal="true">
-      <div className="w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white shadow-xl">
+    <div
+      className="nobo-layer-modal fixed inset-0 flex items-end sm:items-center justify-center bg-slate-900/40 p-0 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Registrations for ${formTitle}`}
+    >
+      <div className="nobo-sheet-safe-bottom w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white shadow-xl">
         <div className="flex items-start gap-3 px-5 py-4 border-b border-slate-100">
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-black text-slate-900 truncate">Registered for {formTitle}</h3>

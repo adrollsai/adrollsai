@@ -321,6 +321,8 @@ export async function POST(request: Request) {
     let targetUserId = '';
     try {
         let user: any = null;
+        /** Did the caller prove itself with an agent Bearer token rather than a browser session? */
+        let didBearerAuth = false;
         const authHeader = request.headers.get('Authorization') || request.headers.get('authorization');
         if (authHeader && authHeader.startsWith('Bearer ')) {
             const token = authHeader.replace('Bearer ', '').trim();
@@ -328,6 +330,7 @@ export async function POST(request: Request) {
                 const { data: userData, error: tokenErr } = await supabaseAdmin.auth.getUser(token);
                 if (!tokenErr && userData?.user) {
                     user = userData.user;
+                    didBearerAuth = true;
                 }
             }
         }
@@ -340,6 +343,27 @@ export async function POST(request: Request) {
 
         if (!user) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
+        /**
+         * VIDEO GENERATION SPENDS CREDITS, AND THIS ROUTE ACCEPTS A BEARER TOKEN.
+         *
+         * That combination made it the one spend endpoint the agent's sandbox could already reach
+         * without passing any gate at all — v2 covered it by wrapping the `create_ad_video` tool, and
+         * v3 has no tool to wrap. A Bearer caller must now hold an approval; a browser session is the
+         * human clicking Generate and passes on its own.
+         */
+        const { requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+        const approval = await requireApprovalFor(
+            supabaseAdmin,
+            { userId: user.id, via: didBearerAuth ? 'bearer' : 'cookie' },
+            'create_asset',
+        );
+        if (!approval.ok) {
+            return NextResponse.json(
+                { error: approval.reason, approvalRequired: true, actionType: 'create_asset' },
+                { status: 403 },
+            );
         }
 
         const body = await request.json();

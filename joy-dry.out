@@ -1,0 +1,41 @@
+
+=== BLUE SQUARE REAL-LEAD BATCH (DRY RUN) ===
+total leads            16396
+eligible to dial       559
+skipped                {"already_contacted":358,"not_in_audience":5341,"lost_or_ni":8867,"stage_excluded":1196,"already_booked":25,"bad_phone":50}
+campaign               0e4a36d9-50ad-4718-b51f-a38fde6dc082 (default script, Aoede, hinglish)
+from                   +917965480905
+pace                   1 call / 38s  (line concurrency 3)
+max calls              150
+stop at                20:00 IST  ->  2026-11-23T14:30:00.000Z
+now                    2026-11-23T12:35:41.641Z
+
+[dry] would dial these, newest first:
+    1. Amit                     stage=Requirement Taken    knownAnswers=0
+    2. Rajan                    stage=Contacted            knownAnswers=0
+    3. Neeraj                   stage=Contacted            knownAnswers=2
+    4. Bhushan                  stage=Requirement Taken    knownAnswers=1
+    5. MANJU                    stage=Plan Postponed       knownAnswers=0
+    6. Rajinder                 stage=Plan Postponed       knownAnswers=0
+    7. naresh                   stage=Requirement Taken    knownAnswers=1
+    8. Sunil                    stage=Contacted            knownAnswers=2
+    9. Sunny love               stage=Contacted            knownAnswers=0
+   10. Pushpinder               stage=Requirement Taken    knownAnswers=0
+   11. Randhir                  stage=Requirement Taken    knownAnswers=0
+   12. Anurag                   stage=Contacted            knownAnswers=1
+   13. Manoj                    stage=Contacted            knownAnswers=0
+   14. Hemant                   stage=Contacted            knownAnswers=0
+   15. Sony                     stage=Requirement Taken    knownAnswers=0
+   16. Kamal                    stage=Contacted            knownAnswers=0
+   17. Dalip Kumar              stage=Requirement Taken    knownAnswers=1
+   18. Sunesh                   stage=Plan Postponed       knownAnswers=0
+   19. Prushotam                stage=Plan Postponed       knownAnswers=1
+   20. Kulwant                  stage=Plan Postponed       knownAnswers=0
+   21. Thomas                   stage=Contacted            knownAnswers=0
+   22. Vanit                    stage=Contacted            knownAnswers=2
+   23. Vikram                   stage=Requirement Taken    knownAnswers=1
+   24. Ravi                     stage=Contacted            knownAnswers=2
+   25. Karan                    stage=Contacted            knownAnswers=0
+  ... and 125 more
+
+[dry] window left: 114.3 min -> approx 180 calls at this pace

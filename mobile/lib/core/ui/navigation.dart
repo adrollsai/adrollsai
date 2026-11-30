@@ -7,26 +7,96 @@ import '../platform/nobo_platform.dart';
 
 /// One destination, mirroring the web app's navigation exactly.
 ///
-/// Labels, icons and order are taken from the PWA's `components/BottomNav.tsx`
-/// so the native app uses the same vocabulary and the same sequence the owner
-/// already knows.
+/// Labels, icons, order and role gates are taken from the PWA's
+/// `components/BottomNav.tsx` so the native app uses the same vocabulary and the
+/// same sequence the owner already knows.
+///
+/// [branchIndex] is what makes role filtering safe: the router keeps a fixed set
+/// of branches, and a destination points at the branch it opens. Hiding a
+/// destination therefore never renumbers the others, which is the bug that makes
+/// role-filtered tab bars jump to the wrong screen.
 class NoboDestination {
   const NoboDestination({
     required this.label,
     required this.route,
     required this.icon,
     required this.iconSelected,
+    required this.branchIndex,
+    this.badge,
+    this.requiresDistribution = false,
   });
 
   final String label;
   final String route;
   final IconData icon;
   final IconData iconSelected;
+
+  /// Index into the router's `StatefulShellBranch` list.
+  final int branchIndex;
+
+  /// Small uppercase badge drawn on the icon, as the web app does for Nobo AI.
+  final String? badge;
+
+  /// Only shown when the account has lead distribution switched on.
+  final bool requiresDistribution;
+
+  /// The web app hides every administrative tab from the staff role that works
+  /// the leads. Their day is Analytics, Catalog, CRM, WhatsApp, Assets and their
+  /// own Profile; the owner's business-level surfaces are not theirs to see.
+  static const Set<String> _fieldAgentTabs = <String>{
+    'Analytics',
+    'Catalog',
+    'CRM',
+    'WhatsApp',
+    'Assets',
+    'Profile',
+  };
+
+  /// Mirrors the web app's `featureKeyMap`: a client account sees a tab only
+  /// when that feature is listed for it.
+  static const Map<String, String> _featureKeys = <String, String>{
+    'Analytics': 'analytics',
+    'Catalog': 'inventory',
+    'Creation': 'creation',
+    'Ads': 'ads',
+    'CRM': 'crm',
+    'WhatsApp': 'whatsapp',
+  };
+
+  /// Visibility for a given account, using the same three rules the web app
+  /// applies: role, distribution switch, then per-client feature list.
+  bool visibleFor({required String? role, required bool distributionEnabled, required List<String> clientFeatures, required String? featureOwnerRole}) {
+    if (requiresDistribution && !distributionEnabled) return false;
+
+    final String r = (role ?? '').toLowerCase();
+
+    if (r == 'agent' || r == 'team_member') {
+      return _fieldAgentTabs.contains(label);
+    }
+
+    if (r == 'client' && clientFeatures.isNotEmpty) {
+      final String? key = _featureKeys[label];
+      if (key != null && !clientFeatures.contains(key)) return false;
+    }
+
+    // The web app additionally requires an agency/super-admin role for the
+    // distribution surface, because it hands leads between accounts.
+    if (requiresDistribution &&
+        featureOwnerRole != 'super_admin' &&
+        featureOwnerRole != 'agency') {
+      return false;
+    }
+
+    return true;
+  }
 }
 
-/// The web app's eleven destinations, in the web app's order:
-/// Analytics, Nobogent, Catalog, Creation, Ads, CRM, WhatsApp, GBP Suite,
-/// GBP Audit, Assets, Profile.
+/// The web app's eleven destinations, in the web app's order.
+///
+/// Taken from `components/BottomNav.tsx`, including the two tabs the native app
+/// was missing (CEO and Distribute) and excluding the two the web app no longer
+/// advertises (GBP Suite and GBP Audit — their screens still exist, they are
+/// simply not in the bar).
 ///
 /// Nothing is reordered and nothing is merged. The mobile bar scrolls
 /// horizontally exactly as the web app's does.
@@ -36,66 +106,81 @@ const List<NoboDestination> noboDestinations = <NoboDestination>[
     route: '/analytics',
     icon: Icons.bar_chart_outlined,
     iconSelected: Icons.bar_chart_rounded,
+    branchIndex: 0,
   ),
   NoboDestination(
-    label: 'Nobogent',
+    label: 'Nobo AI',
     route: '/nobogent',
     icon: Icons.smart_toy_outlined,
     iconSelected: Icons.smart_toy_rounded,
+    branchIndex: 1,
+    // The web app marks the agent as alpha, because it is the newest and least
+    // settled surface and the owner should see that at a glance.
+    badge: 'Alpha',
+  ),
+  NoboDestination(
+    label: 'CEO',
+    route: '/ceo',
+    icon: Icons.workspace_premium_outlined,
+    iconSelected: Icons.workspace_premium_rounded,
+    branchIndex: 2,
   ),
   NoboDestination(
     label: 'Catalog',
     route: '/catalog',
     icon: Icons.grid_view_outlined,
     iconSelected: Icons.grid_view_rounded,
+    branchIndex: 3,
   ),
   NoboDestination(
     label: 'Creation',
     route: '/creation',
     icon: Icons.auto_awesome_outlined,
     iconSelected: Icons.auto_awesome,
+    branchIndex: 4,
   ),
   NoboDestination(
     label: 'Ads',
     route: '/ads',
     icon: Icons.bolt_outlined,
     iconSelected: Icons.bolt_rounded,
+    branchIndex: 5,
   ),
   NoboDestination(
     label: 'CRM',
     route: '/crm',
     icon: Icons.people_outline_rounded,
     iconSelected: Icons.people_rounded,
+    branchIndex: 6,
   ),
   NoboDestination(
     label: 'WhatsApp',
     route: '/whatsapp',
     icon: Icons.chat_bubble_outline_rounded,
     iconSelected: Icons.chat_bubble_rounded,
+    branchIndex: 7,
   ),
   NoboDestination(
-    label: 'GBP Suite',
-    route: '/gbp',
-    icon: Icons.place_outlined,
-    iconSelected: Icons.place_rounded,
-  ),
-  NoboDestination(
-    label: 'GBP Audit',
-    route: '/gbp-audit',
-    icon: Icons.travel_explore_outlined,
-    iconSelected: Icons.travel_explore_rounded,
+    label: 'Distribute',
+    route: '/distribute',
+    icon: Icons.share_outlined,
+    iconSelected: Icons.share_rounded,
+    branchIndex: 8,
+    requiresDistribution: true,
   ),
   NoboDestination(
     label: 'Assets',
     route: '/assets',
     icon: Icons.grid_on_outlined,
     iconSelected: Icons.grid_on_rounded,
+    branchIndex: 9,
   ),
   NoboDestination(
     label: 'Profile',
     route: '/profile',
     icon: Icons.person_outline_rounded,
     iconSelected: Icons.person_rounded,
+    branchIndex: 10,
   ),
 ];
 
@@ -109,13 +194,20 @@ const List<NoboDestination> noboDestinations = <NoboDestination>[
 /// iOS items use the tap-dip the platform expects.
 class NoboBottomNav extends StatefulWidget {
   const NoboBottomNav({
-    required this.currentIndex,
-    required this.onSelected,
+    required this.destinations,
+    required this.selectedBranchIndex,
+    required this.onBranchSelected,
     super.key,
   });
 
-  final int currentIndex;
-  final ValueChanged<int> onSelected;
+  /// The destinations this account may see, already filtered by role.
+  final List<NoboDestination> destinations;
+
+  /// Which of the router's branches is active, or null when the active screen is
+  /// not reachable from the bar (a deep link into a hidden tab).
+  final int? selectedBranchIndex;
+
+  final ValueChanged<int> onBranchSelected;
 
   @override
   State<NoboBottomNav> createState() => _NoboBottomNavState();
@@ -123,6 +215,12 @@ class NoboBottomNav extends StatefulWidget {
 
 class _NoboBottomNavState extends State<NoboBottomNav> {
   final ScrollController _controller = ScrollController();
+
+  int get _selectedVisibleIndex => widget.selectedBranchIndex == null
+      ? -1
+      : widget.destinations.indexWhere(
+          (NoboDestination d) => d.branchIndex == widget.selectedBranchIndex,
+        );
 
   @override
   void initState() {
@@ -133,14 +231,15 @@ class _NoboBottomNavState extends State<NoboBottomNav> {
   @override
   void didUpdateWidget(NoboBottomNav old) {
     super.didUpdateWidget(old);
-    if (old.currentIndex != widget.currentIndex) _revealActive();
+    if (old.selectedBranchIndex != widget.selectedBranchIndex) _revealActive();
   }
 
   void _revealActive() {
     if (!_controller.hasClients) return;
+    final int index = _selectedVisibleIndex;
+    if (index < 0) return;
     const double itemWidth = 78;
-    final double target =
-        (widget.currentIndex * itemWidth) - (itemWidth * 1.6);
+    final double target = (index * itemWidth) - (itemWidth * 1.6);
     final double clamped = target.clamp(
       0.0,
       _controller.position.maxScrollExtent,
@@ -161,6 +260,7 @@ class _NoboBottomNavState extends State<NoboBottomNav> {
   @override
   Widget build(BuildContext context) {
     final NoboColors c = context.nobo;
+    final int selected = _selectedVisibleIndex;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: c.surface.withValues(alpha: 0.97),
@@ -175,12 +275,15 @@ class _NoboBottomNavState extends State<NoboBottomNav> {
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: NoboSpace.sm),
-            itemCount: noboDestinations.length,
-            itemBuilder: (BuildContext context, int i) => _NavItem(
-              destination: noboDestinations[i],
-              selected: i == widget.currentIndex,
-              onTap: () => widget.onSelected(i),
-            ),
+            itemCount: widget.destinations.length,
+            itemBuilder: (BuildContext context, int i) {
+              final NoboDestination destination = widget.destinations[i];
+              return _NavItem(
+                destination: destination,
+                selected: i == selected,
+                onTap: () => widget.onBranchSelected(destination.branchIndex),
+              );
+            },
           ),
         ),
       ),
@@ -222,12 +325,42 @@ class _NavItemState extends State<_NavItem> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(
-            widget.selected
-                ? widget.destination.iconSelected
-                : widget.destination.icon,
-            size: 21,
-            color: tint,
+          Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Icon(
+                widget.selected
+                    ? widget.destination.iconSelected
+                    : widget.destination.icon,
+                size: 21,
+                color: tint,
+              ),
+              if (widget.destination.badge != null)
+                Positioned(
+                  top: -5,
+                  right: -13,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: NoboBrand.amber500,
+                      borderRadius: NoboRadius.rPill,
+                    ),
+                    child: Text(
+                      widget.destination.badge!.toUpperCase(),
+                      style: NoboType.micro.copyWith(
+                        fontSize: 6.5,
+                        height: 1.15,
+                        letterSpacing: 0.3,
+                        fontWeight: FontWeight.w700,
+                        color: NoboBrand.slate950,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 3),
           Text(

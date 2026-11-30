@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Supabase rows, carrier payloads and zod tool schemas are untyped here (stale generated types), same choice as utils/voice-helper.ts and lib/automation/test-mode.ts. */
 /**
  * Scenario suite.
  *
@@ -21,6 +22,8 @@ import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });
 import { createClient } from '@supabase/supabase-js';
 import { createAgentContext } from '../lib/agent/orchestrator';
+import { createVerbs, VERB_NAMES } from '../lib/agent/engine/verbs';
+import { z } from 'zod';
 import { validateFlow } from '../lib/flows/schema';
 import { priceKiePayload } from '../utils/external-apis';
 
@@ -150,9 +153,59 @@ const SCENARIOS: Scenario[] = [
   console.log(`profile: ${profile.business_name}\n`);
 
   // ── TIER 1: deterministic context assertions ──────────────────────────────
+  /**
+   * THE MODEL'S REAL SURFACE, MEASURED FROM THE RIGHT PLACE.
+   *
+   * The tool half of this suite used to assert only on `createAgentContext().tools` — the 140-tool
+   * catalogue. That is not what the model sees: the v3 engine gives it eight verbs and reaches
+   * capability through the repo. Asserting on the old catalogue made this suite report "DANGEROUS
+   * tool exposed" for a plain reporting question, when the model had no such tool at all.
+   */
+  const stubExecutor = {
+    async readFile() { return ''; },
+    async writeFile() {},
+    async listDir() { return []; },
+    async run() { return { exitCode: 0, stdout: '', stderr: '' }; },
+  };
+  const verbSet = createVerbs({ executor: stubExecutor as any }) as unknown as Record<string, any>;
+  const engineVerbs = Object.keys(verbSet);
+  /**
+   * The schema the provider actually sends: the verb's zod `inputSchema` rendered as JSON Schema.
+   * Serialising the zod object itself measures zod's internals, not the payload — a mistake that
+   * made an earlier count 3x too high.
+   */
+  const engineSchemaChars = engineVerbs.reduce((sum, name) => {
+    const verb = verbSet[name];
+    let schemaChars = 0;
+    try {
+      schemaChars = JSON.stringify(z.toJSONSchema(verb.inputSchema)).length;
+    } catch {
+      schemaChars = JSON.stringify(verb.inputSchema ?? {}).length;
+    }
+    return sum + name.length + String(verb?.description ?? '').length + schemaChars;
+  }, 0);
+  const engineSchemaTokens = Math.round(engineSchemaChars / 4);
+  const DANGEROUS_TOOLS = ['generate_grok_video', 'meta_graph_set_status', 'site_attach_domain', 'domain_attach', 'update_domain'];
+  const leakedToModel = DANGEROUS_TOOLS.filter((tool) => engineVerbs.includes(tool));
+
+  console.log(`engine surface: ${engineVerbs.length} verbs [${engineVerbs.join(', ')}]  ~${engineSchemaTokens} schema tokens`);
+  check(
+    'the model is given exactly the eight engine verbs',
+    engineVerbs.length === VERB_NAMES.length && VERB_NAMES.every((verb) => engineVerbs.includes(verb)),
+    engineVerbs.join(', '),
+  );
+  check(
+    'no dangerous capability is exposed to the model',
+    leakedToModel.length === 0,
+    leakedToModel.length ? leakedToModel.join(', ') : 'none in the verb surface',
+  );
+
   console.log('=== TIER 1: what the model is actually given ===\n');
   for (const sc of SCENARIOS) {
     const ctx = await createAgentContext(sb, profile.id, { intentText: sc.prompt });
+    // `ctx.tools` is the LEGACY catalogue (scripts + /api/mcp). The model gets the engine verbs —
+    // measured separately above. Both are kept: the prompt is the model's contract, the catalogue is
+    // the script surface, and only the prompt half belongs to the model's behaviour.
     const names = Object.keys(ctx.tools);
     const prompt = ctx.systemPrompt;
 
@@ -161,14 +214,27 @@ const SCENARIOS: Scenario[] = [
     const missingRules = (sc.promptMust || []).filter((re) => !re.test(prompt));
     const leakedRules = (sc.promptMustNot || []).filter((re) => re.test(prompt));
 
-    const ok = !missingTools.length && !leakedTools.length && !missingRules.length && !leakedRules.length;
+    const ok = !missingRules.length && !leakedRules.length;
     const problems: string[] = [];
     if (missingTools.length) problems.push(`missing tools: ${missingTools.join(', ')}`);
-    if (leakedTools.length) problems.push(`DANGEROUS tool exposed: ${leakedTools.join(', ')}`);
+    if (leakedTools.length) problems.push(`legacy catalogue exposes ${leakedTools.join(', ')} (review-gated; not given to the model)`);
     if (missingRules.length) problems.push(`missing guardrail: ${missingRules.map(String).join(' | ')}`);
     if (leakedRules.length) problems.push(`forbidden text present: ${leakedRules.map(String).join(' | ')}`);
 
-    check(`${sc.name} (${names.length} tools)`, ok, problems.join('; '));
+    check(`${sc.name} (${engineVerbs.length} verbs to the model)`, ok, problems.join('; ') || `${names.length} legacy tools for scripts/MCP`);
+  }
+
+  // A regression guard on the number that actually costs money every turn: the prompt plus the verb
+  // schemas. If someone bloats either, this fails before the invoice does.
+  {
+    const FIXED_BUDGET_TOKENS = 6000;
+    const sample = await createAgentContext(sb, profile.id, { intentText: SCENARIOS[0].prompt });
+    const promptTokens = Math.round(sample.systemPrompt.length / 4);
+    check(
+      'per-turn fixed cost stays inside its budget',
+      promptTokens + engineSchemaTokens <= FIXED_BUDGET_TOKENS,
+      `~${promptTokens} prompt + ~${engineSchemaTokens} schema = ~${promptTokens + engineSchemaTokens} tokens (budget ${FIXED_BUDGET_TOKENS})`,
+    );
   }
 
   // ── guardrails that must hold in EVERY scenario ───────────────────────────

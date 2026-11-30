@@ -25,7 +25,7 @@ dotenv.config({ path: '.env.local' });
 
 import { createClient } from '@supabase/supabase-js';
 import { claimRun, finishRun, heartbeatRun, reapRuns, queueStats } from '../lib/agent/harness/runs';
-import { executeRunSlice } from '../lib/agent/harness/runner';
+import { executeEngineSlice } from '../lib/agent/engine/worker';
 
 const int = (name: string, fallback: number) => {
   const raw = (process.env[name] || '').replace(/^["']|["']$/g, '').trim();
@@ -127,11 +127,31 @@ async function main() {
 
     let result;
     try {
-      result = await executeRunSlice(admin, run, {
+      /**
+       * WHICH ENGINE DRAINS A QUEUED RUN.
+       *
+       * Every scheduled thing the product does — routines, the morning briefing, a continuation
+       * after a slice budget ran out — arrives here. Until this switch existed, all of it ran the v2
+       * loop: 58–136 tool schemas, the discovery proxy, the 19.5k-token prompt. So the automated half
+       * of the product was still the old agent even after the chat surface moved to v3.
+       *
+       * Default is v3, because the point of the rebuild is that there is one agent. `AGENT_ENGINE=v2`
+       * is the rollback, kept explicit so a bad slice in production is one environment variable away
+       * from the previous behaviour rather than a redeploy.
+       */
+      /**
+       * ONE ENGINE. The `AGENT_ENGINE` switch is gone with the loop it selected.
+       *
+       * It existed for one release so a bad slice in production was one environment variable away
+       * from the previous behaviour. That is no longer a choice: `lib/agent/harness/runner.ts` — the
+       * v2 loop, 891 lines, the discovery proxy and the 19.5k prompt — has been deleted, along with
+       * the regex router and the v2 chat route. There is nothing to roll back to, and pretending
+       * otherwise would leave a flag that silently does nothing.
+       */
+      result = await executeEngineSlice(admin, run, {
         worker: WORKER_ID,
         budgetMs: SLICE_BUDGET_MS,
         maxSteps: SLICE_MAX_STEPS,
-        onHeartbeat: () => heartbeatRun(admin, run.id, WORKER_ID, LEASE_SECONDS),
       });
     } catch (err: any) {
       result = { status: 'failed' as const, steps: 0, error: String(err?.message || err) };

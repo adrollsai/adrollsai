@@ -15,8 +15,8 @@ Set-Location 'C:\Users\Adrolls\Desktop\nobogent-app\nobogent'
 $env:VOBIZ_MACHINE_DETECTION = 'off'   # never validated on this trunk; off is safer
 
 $TARGET     = if ($args.Count -ge 1) { [int]$args[0] } else { 999 }
-$LOG        = '.tmp-joyB-run.out'
-$ERRLOG     = '.tmp-joyB-run.err'
+$LOG        = 'joy-campaign-run.log'
+$ERRLOG     = 'joy-campaign-run.err'
 $deadline   = (Get-Date).Date.AddHours(20)
 $chunk      = 0
 $connected  = 0
@@ -26,7 +26,7 @@ while ((Get-Date) -lt $deadline) {
 
     $before = if (Test-Path $LOG) { (Select-String -Path $LOG -Pattern '^\s+ok').Count } else { 0 }
 
-    cmd /c "node .tmp-bs-batch.cjs --group=Joy --include-worked --max=15 --pace=40 1>> $LOG 2>> $ERRLOG"
+    cmd /c "node scripts/joy-dialer.cjs --group=Joy --include-worked --max=15 --pace=40 1>> $LOG 2>> $ERRLOG"
     $code = $LASTEXITCODE
 
     $after = (Select-String -Path $LOG -Pattern '^\s+ok').Count
@@ -50,5 +50,6 @@ while ((Get-Date) -lt $deadline) {
 }
 
 Write-Host "FINISHED at $((Get-Date).ToString('HH:mm:ss')): $connected connected calls."
+
 
 

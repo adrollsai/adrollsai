@@ -122,6 +122,94 @@ export async function POST(req: Request) {
             }
         }
 
+        /**
+         * WHAT THIS CONNECTION ACTUALLY IS, BEFORE IT OVERWRITES A WORKING ONE.
+         *
+         * Two failures measured in production:
+         *
+         *  1. **Duplicate WABAs.** Every completion of Meta's signup creates a new WhatsApp Business Account,
+         *     and nothing reused the old one. The Nobogent portfolio ended up with FIVE WABAs named
+         *     "Nobogent" — three of them pointing at the same number in PENDING, one with no number at all,
+         *     plus the one that actually works. Re-running the flow wrote the newest id over the working one,
+         *     so an account could lose a live number by clicking Connect again.
+         *
+         *  2. **Meta's test number counted as "connected".** Eleven accounts are on `+1 555 663 3659`,
+         *     which cannot message a real phone, yet the app recorded `whatsapp_connected_at` and treated
+         *     them as live.
+         *
+         * So the new connection is inspected first, and if it is weaker than what the account already has,
+         * the existing one is kept and the caller is told why.
+         */
+        const warnings: string[] = [];
+        let connectionState: 'connected' | 'test_number' | 'no_number' = 'connected';
+        let connectionNote: string | null = null;
+
+        // Details of the number we are about to save (works whether the frontend passed ids or we discovered them).
+        let numberStatus = '';
+        if (finalPhoneId && accessToken) {
+            try {
+                const detailRes = await fetch(
+                    `https://graph.facebook.com/v20.0/${finalPhoneId}?fields=display_phone_number,status,quality_rating&access_token=${accessToken}`
+                );
+                const detail: any = await detailRes.json();
+                if (detail?.display_phone_number) displayPhoneNumber = detail.display_phone_number;
+                numberStatus = String(detail?.status || '');
+            } catch {
+                /* the number may still be fine; the register step below reports the truth */
+            }
+        }
+
+        const digits = String(displayPhoneNumber || '').replace(/\D/g, '');
+        if (!finalPhoneId || !digits) {
+            connectionState = 'no_number';
+            connectionNote = 'This WhatsApp account has no phone number attached.';
+        } else if (/^1?555\d{7}$/.test(digits) || /^1555/.test(digits)) {
+            connectionState = 'test_number';
+            connectionNote =
+                'Meta test number — it can only message numbers added in the Meta app dashboard, not real customers.';
+        }
+
+        // What does the account already have?
+        const { data: currentProfile } = await supabase
+            .from('profiles')
+            .select('whatsapp_waba_id, whatsapp_phone_number_id, whatsapp_phone_number, whatsapp_connection_state')
+            .eq('id', effectiveUserId)
+            .maybeSingle();
+        const existing: any = currentProfile;
+        const existingIsReal =
+            Boolean(existing?.whatsapp_phone_number_id) &&
+            Boolean(String(existing?.whatsapp_phone_number || '').replace(/\D/g, '')) &&
+            existing?.whatsapp_connection_state !== 'test_number' &&
+            existing?.whatsapp_connection_state !== 'no_number';
+
+        if (connectionState !== 'connected' && existingIsReal) {
+            console.log(
+                `[WHATSAPP ONBOARD] Keeping the existing connected number ${existing.whatsapp_phone_number} ` +
+                    `instead of the weaker one being connected now (${connectionState}).`
+            );
+            await supabase
+                .from('profiles')
+                .update({
+                    whatsapp_connection_state: existing.whatsapp_connection_state || 'connected',
+                    whatsapp_connection_note: 'A second, weaker WhatsApp account was connected and ignored.',
+                } as any)
+                .eq('id', effectiveUserId);
+
+            return NextResponse.json({
+                ok: true,
+                keptExisting: true,
+                phoneNumber: existing.whatsapp_phone_number,
+                wabaId: existing.whatsapp_waba_id,
+                warnings: [
+                    `Your working number ${existing.whatsapp_phone_number} was kept. The WhatsApp account you just ` +
+                        `connected (${connectionNote || connectionState}) would not have been able to message customers.`,
+                    'Meta created an extra WhatsApp Business Account for that attempt — harmless, but you can delete ' +
+                        'empty duplicates in Meta Business settings to keep it tidy.',
+                ],
+            });
+        }
+        if (connectionNote) warnings.push(connectionNote);
+
         // 3. Save details to Supabase
         const { error: dbError } = await supabase
             .from('profiles')
@@ -130,7 +218,9 @@ export async function POST(req: Request) {
                 whatsapp_waba_id: finalWabaId || null,
                 whatsapp_phone_number_id: finalPhoneId || null,
                 whatsapp_phone_number: displayPhoneNumber || null,
-                whatsapp_connected_at: new Date().toISOString()
+                whatsapp_connected_at: new Date().toISOString(),
+                whatsapp_connection_state: connectionState,
+                whatsapp_connection_note: connectionNote,
             } as any) // cast as any to handle possible temporary typescript schema desync
             .eq('id', effectiveUserId);
 
@@ -270,7 +360,13 @@ export async function POST(req: Request) {
             success: true, 
             phone: displayPhoneNumber,
             wabaId: finalWabaId,
-            phone_number_id: finalPhoneId
+            phone_number_id: finalPhoneId,
+            /**
+             * The state, and the warnings, go back to the caller so the UI can say "this is a test number"
+             * instead of showing a green Connected badge on an account that cannot message anyone.
+             */
+            connectionState,
+            warnings,
         });
     } catch (err: any) {
         console.error('[WHATSAPP ONBOARD] Unexpected Server Error:', err);

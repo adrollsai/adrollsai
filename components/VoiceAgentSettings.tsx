@@ -41,6 +41,7 @@ import { createClient } from '@/utils/supabase/client'
 import { toast } from 'sonner'
 import { type VobizAvailableNumber } from '@/utils/vobiz-catalog'
 import CreateAudienceGroupModal from '@/components/CreateAudienceGroupModal'
+import SarvamEngineCard from '@/components/voice/SarvamEngineCard'
 import { openPhoneDialer } from '@/utils/dialer'
 import {
   CALL_SCENARIOS,
@@ -1879,6 +1880,11 @@ export default function VoiceAgentSettings({ userId, onBack }: VoiceAgentSetting
                 </div>
 
 
+
+                {/* Voice engine switch — Super Admin only. Renders nothing for everyone else, and
+                    the routes behind it refuse non-admins independently, because a hidden control
+                    is not a permission. Saves on flip (it is a mode change, not a draft). */}
+                <SarvamEngineCard userId={userId} />
 
                 <div className="flex gap-4">
                   <button

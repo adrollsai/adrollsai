@@ -31,7 +31,7 @@ import { describeTarget, matchesAudienceTarget, selectCampaignRecipients } from 
 import { buildTemplatePayload, cleanTemplateName } from '../lib/whatsapp/templates';
 import { normaliseEmailList, normalisePhoneList } from '../lib/agent/mcp/meta-graph';
 import { REVIEW_POLICY } from '../lib/agent/review-gate';
-import { selectToolGroups } from '../lib/agent/tool-groups';
+import { ALL_GROUPS } from '../lib/agent/tool-groups';
 import { editSection, ensureSections, replaceTextOnce, verifyEdit } from '../lib/site/page-sections';
 
 let passed = 0;
@@ -268,13 +268,19 @@ check(
 );
 check('archiving is not deletion, and is not gated', !REVIEW_POLICY.crm_archive_lead && Boolean(REVIEW_POLICY.crm_delete_lead));
 
-console.log('\nthe capability surface — the tools are actually reachable from a turn');
-const audienceTurn = selectToolGroups('make me an audience group of the Diwali leads and message them');
-check('an audience request selects the automation group', audienceTurn.groups.includes('automation'), audienceTurn.groups);
-const crmTurn = selectToolGroups('move those three leads to site visit');
-check('a CRM request selects the automation group', crmTurn.groups.includes('automation'), crmTurn.groups);
-const pageTurn = selectToolGroups('change the phone number in the footer of my landing page');
-check('a page edit selects the sites group', pageTurn.groups.includes('sites'), pageTurn.groups);
+// THE ROUTER IS DELETED, SO ROUTING IS NOT TESTABLE — REGISTRATION IS.
+//
+// These three checks used to assert that a phrasing selected the group a capability lives in. That
+// mechanism is gone (see lib/agent/tool-groups.ts): every group is present on every call, because the
+// v3 engine does not select a tool surface at all. Asserting "this phrasing routes to automation" would
+// now be vacuously true, and a green test that cannot fail is worse than no test.
+//
+// What still matters, and is checked below against a real tenant's context, is that the MODULE is
+// registered — the v2 bug this file was written for was a fully implemented tool that the orchestrator
+// never imported (`lib/agent/tools/crm.ts`, `lib/agent/tools/whatsapp.ts`), so the capability existed
+// in a file and was unreachable.
+console.log('\nthe capability surface — with no router, every group is present');
+check('every group is available to a turn', ALL_GROUPS.length >= 12, ALL_GROUPS.join(','));
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
   auth: { persistSession: false },

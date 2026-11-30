@@ -163,6 +163,12 @@ export async function GET(req: Request) {
             default_calling_language: profile?.default_calling_language || biKyc?.default_calling_language || 'hinglish',
             voice_provider: profile?.voice_provider || 'gemini',
             voice_name: profile?.voice_name || 'Aoede',
+            /**
+             * WHICH ENGINE ANSWERS THE CALL — separate from `voice_provider`, which is polluted with
+             * telephony values ('vobiz') by the provisioning route and cannot be trusted as an engine.
+             * Defaults to Gemini Live, i.e. exactly the behaviour every account has today.
+             */
+            voice_engine: biKyc?.voice_engine === 'sarvam' ? 'sarvam' : 'gemini_live',
             // Per-scenario overrides, so the page can show what is set and what is inherited.
             voice_scenarios: biKyc?.voice_scenarios ?? null,
             hasClaimedVobizNumber: !!vobizNumber,
@@ -246,6 +252,33 @@ export async function POST(req: Request) {
             else delete bi.voice_scenarios
         }
 
+        /**
+         * THE VOICE ENGINE SWITCH IS SUPER-ADMIN ONLY, ENFORCED HERE.
+         *
+         * This route has no field-level authorisation — any signed-in account can POST any of the
+         * other fields for its own profile — so hiding the switch in the UI would be decoration.
+         * A non-admin sending `voice_engine` is ignored (not rejected) and told so in the response,
+         * because the same request legitimately saves their other settings.
+         */
+        let voiceEngineRejected = false
+        if (body?.voice_engine !== undefined) {
+            const { data: callerProfile } = await supabase
+                .from('profiles')
+                .select('role, email')
+                .eq('id', user.id)
+                .maybeSingle()
+            const callerEmail = String(callerProfile?.email || user.email || '').toLowerCase()
+            const isPlatformAdmin =
+                String(callerProfile?.role || '').toLowerCase() === 'super_admin' ||
+                callerEmail === 'rchopra489@gmail.com'
+            const requested = String(body.voice_engine || '').trim().toLowerCase()
+            if (!isPlatformAdmin) {
+                voiceEngineRejected = true
+            } else if (requested === 'sarvam' || requested === 'gemini_live') {
+                bi.voice_engine = requested
+            }
+        }
+
         const updatePayload: any = {
             auto_call_new_leads: !!auto_call_new_leads,
             business_info: JSON.stringify(bi)
@@ -272,7 +305,9 @@ export async function POST(req: Request) {
 
         return NextResponse.json({
             success: true,
-            message: 'Voice settings saved successfully'
+            message: 'Voice settings saved successfully',
+            voice_engine: bi.voice_engine === 'sarvam' ? 'sarvam' : 'gemini_live',
+            ...(voiceEngineRejected ? { voice_engine_rejected: 'Only a Super Admin can change the voice engine.' } : {}),
         })
     } catch (e: any) {
         console.error('[VOICE SETTINGS POST ERROR]', e)

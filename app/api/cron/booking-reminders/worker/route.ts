@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient } from '@supabase/supabase-js'
 import { sendReminderEmail } from '@/utils/email-helper'
 
@@ -72,10 +73,19 @@ export async function POST(request: NextRequest) {
   try {
     // 1. Security check
     const authHeader = request.headers.get('authorization')
-    if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-      console.warn('[CRON REMINDERS WORKER] Unauthorized worker execution attempt.')
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+// FAIL-CLOSED CRON AUTH.
+        //
+        // This used to be `if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET)`,
+        // which skipped the check entirely when the secret was unset AND when the caller simply carried
+        // no Authorization header — so an unauthenticated GET passed even with the secret configured. On a
+        // route that debits a card or messages every customer, "skipped" is the whole vulnerability.
+        //
+        // `cronAuthGuard` answers 503 when nothing is configured, 401 when the secret is missing or wrong,
+        // and accepts both CRON_SECRET and CRON_SECRET_NEXT so a rotation does not 401 every cron job.
+        {
+            const denied = cronAuthGuard(request);
+            if (denied) return denied as unknown as Response;
+        }
 
     const body = await request.json()
     const { id: leadId, type: reminderType } = body

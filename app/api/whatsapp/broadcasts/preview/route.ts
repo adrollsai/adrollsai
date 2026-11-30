@@ -13,7 +13,6 @@
  * number of recipients the campaign will have. Not "similar": identical, because it is the same call.
  */
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { describeAudience, readAudience, resolveBroadcastAudience } from '@/lib/whatsapp/audience';
 
@@ -29,9 +28,22 @@ function admin() {
 
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const db = admin();
+    if (!db) return NextResponse.json({ error: 'Not configured' }, { status: 500 });
+
+    /**
+     * A COUNT IS A READ, SO A COOKIE OR A BEARER BOTH PASS.
+     *
+     * This route used to authenticate from cookies only, which meant the agent — which holds a Bearer
+     * token and no cookie jar — could not ask the one question it must ask before proposing a broadcast:
+     * how many people does this actually reach? It was reduced to counting leads itself with
+     * `count=exact` on a hand-written filter, which is exactly the second copy of the matching rules
+     * this file's header explains was wrong. Reading a number costs nothing and reaches nobody, so no
+     * approval row is required here; only the send does.
+     */
+    const { resolveActionCaller } = await import('@/lib/agent/engine/approval-guard');
+    const caller = await resolveActionCaller(req, db);
+    if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const body = await req.json().catch(() => ({} as any));
 
@@ -40,18 +52,15 @@ export async function POST(req: Request) {
      * and using it as the audience scope let any signed-in user preview — and therefore enumerate —
      * another account's leads.
      */
-    let targetUserId = user.id;
+    let targetUserId = caller.userId;
     const requested = body?.impersonate ?? body?.impersonateId;
-    if (requested && requested !== 'null' && requested !== 'undefined' && requested !== user.id) {
+    if (requested && requested !== 'null' && requested !== 'undefined' && requested !== caller.userId) {
       const { canActForUser } = await import('@/utils/route-auth');
-      if (!(await canActForUser(user.id, String(requested)))) {
+      if (!(await canActForUser(caller.userId, String(requested)))) {
         return NextResponse.json({ error: 'Forbidden: you cannot view this account.' }, { status: 403 });
       }
       targetUserId = String(requested);
     }
-
-    const db = admin();
-    if (!db) return NextResponse.json({ error: 'Not configured' }, { status: 500 });
 
     // One shape, from either the new audience object or the legacy filter fields.
     const audience = readAudience(body?.audience ?? body?.audienceFilter ?? body);

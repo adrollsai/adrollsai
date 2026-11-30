@@ -15,11 +15,11 @@ import '../../core/ui/adaptive.dart';
 import '../../core/ui/agent_widgets.dart';
 import '../../core/ui/controls.dart';
 import '../../core/ui/feedback.dart';
-import '../../core/ui/nobo_mark_loader.dart';
 import '../../core/ui/orbit_mark.dart';
 import '../../core/ui/surfaces.dart';
 import '../../data/models/agent.dart';
 import '../../data/repositories/agent_repository.dart';
+import '../pwa/agent_composer.dart';
 
 /// A single independent task session.
 ///
@@ -556,11 +556,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                 '&video=${a.kind == ArtifactKind.videoPlayer ? 1 : 0}',
               ),
             ),
-          _Composer(
+          AgentComposer(
             controller: _input,
             focusNode: _focus,
             busy: _busy,
-            onSend: () => _send(_input.text),
+            hint: 'Ask Nobo anything…',
+            showSafeArea: false,
+            onSend: _send,
           ),
         ],
       ),
@@ -974,103 +976,6 @@ class _SessionEmpty extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _Composer extends StatelessWidget {
-  const _Composer({
-    required this.controller,
-    required this.focusNode,
-    required this.busy,
-    required this.onSend,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final bool busy;
-  final VoidCallback onSend;
-
-  @override
-  Widget build(BuildContext context) {
-    final NoboColors c = context.nobo;
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        NoboSpace.gutter,
-        NoboSpace.md,
-        NoboSpace.gutter,
-        NoboSpace.md + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SafeArea(
-        top: false,
-        bottom: MediaQuery.viewInsetsOf(context).bottom == 0,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: c.surfaceSunken,
-                  borderRadius: BorderRadius.circular(NoboRadius.lg),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: NoboSpace.base,
-                  vertical: 4,
-                ),
-                child: TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  minLines: 1,
-                  maxLines: 5,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: NoboType.body.copyWith(color: c.ink),
-                  cursorColor: c.primary,
-                  decoration: InputDecoration(
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    hintText: 'Tell Nobogent what you need…',
-                    hintStyle: NoboType.body.copyWith(color: c.inkTertiary),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: NoboSpace.sm),
-            SizedBox(
-              width: 42,
-              height: 42,
-              child: Material(
-                color: busy ? c.surfaceSunken : c.primary,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: busy ? null : onSend,
-                  child: Center(
-                    child: busy
-                        ? NoboMarkLoader(
-                            size: 16,
-                            color: c.primary,
-                            semanticLabel: 'Sending',
-                          )
-                        : Icon(
-                            Icons.arrow_upward_rounded,
-                            size: 20,
-                            color: c.onPrimary,
-                          ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

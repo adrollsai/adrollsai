@@ -8,6 +8,7 @@ import '../core/design/nobo_theme.dart';
 import '../core/platform/nobo_platform.dart';
 import '../core/providers.dart';
 import '../core/ui/boot_splash.dart';
+import '../features/settings/recording_auto_sync.dart';
 import 'router.dart';
 
 /// Root widget.
@@ -81,7 +82,12 @@ class NoboApp extends ConsumerWidget {
                 child: NoboBootGate(
                   animation: bootAnimation,
                   ready: booted,
-                  child: child ?? const SizedBox.shrink(),
+                  // Sits above the router so a foregrounding app quietly picks
+                  // up any call recordings the phone made since last time,
+                  // without any screen having to remember to ask.
+                  child: RecordingAutoSync(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),

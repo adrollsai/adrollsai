@@ -18,6 +18,10 @@ class NoboProfile {
     required this.industry,
     required this.onboardingCompleted,
     required this.clientFeatures,
+    required this.parentId,
+    required this.agencyId,
+    required this.enableDistribution,
+    required this.callingCredits,
   });
 
   final String id;
@@ -34,6 +38,38 @@ class NoboProfile {
   final String? industry;
   final bool onboardingCompleted;
   final List<String> clientFeatures;
+
+  /// Who this account belongs to, when it is a team member rather than the owner.
+  ///
+  /// The server treats `agency_id` as the newer name and `parent_id` as the
+  /// legacy one; either can be set, so both are read and the workspace id is
+  /// resolved from whichever is present.
+  final String? parentId;
+  final String? agencyId;
+
+  /// Whether the lead-distribution surface is switched on for this account.
+  /// The web app shows a "Distribute" tab only when this is true.
+  final bool enableDistribution;
+
+  /// Calling balance, kept separate from generation `credits`.
+  final double callingCredits;
+
+  /// The workspace this account's rows belong to.
+  String get workspaceId =>
+      (agencyId?.isNotEmpty ?? false) ? agencyId! : (parentId ?? id);
+
+  /// True for the role that works leads but does not own the business.
+  bool get isFieldAgent => role == 'agent' || role == 'team_member';
+
+  bool get isOwnerRole =>
+      role == 'super_admin' ||
+      role == 'agency' ||
+      role == 'admin' ||
+      role == 'client';
+
+  /// True when the account may manage other accounts (the web app's
+  /// "Accounts" settings row).
+  bool get canManageAccounts => role == 'super_admin' || role == 'agency';
 
   /// The AI agent is currently restricted to super-admin accounts server-side.
   /// The client surfaces this honestly rather than failing with a raw 403.
@@ -73,6 +109,10 @@ class NoboProfile {
       industry: jStr(json['industry']),
       onboardingCompleted: jBool(json['onboarding_completed']),
       clientFeatures: jListStrs(json['client_features']),
+      parentId: jStr(json['parent_id']),
+      agencyId: jStr(json['agency_id']),
+      enableDistribution: jBool(json['enable_distribution']),
+      callingCredits: jDbl(json['calling_credits']),
     );
   }
 }

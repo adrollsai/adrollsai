@@ -16,9 +16,26 @@ const FALLBACK_TEMPLATES = [
 
 export async function GET(req: Request) {
     try {
-        const supabase = await createClient()
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        /**
+         * A COOKIE OR A BEARER TOKEN — EITHER WAY THIS IS A READ.
+         *
+         * Cookie-only authentication meant the agent could not list the account's approved template names,
+         * and that is the first fact needed to send a template message at all. Measured on a real request —
+         * "send this image with the latest approved 1st Dec webinar template to my number" — the agent found
+         * this endpoint, got `401 {"error":"Unauthorized"}`, correctly refused to guess a template name, and
+         * ran out of steps. Listing templates reaches nobody and costs nothing, so no approval is required;
+         * only sending does (see /api/whatsapp/test-send).
+         */
+        const { createClient: createAdmin } = await import('@supabase/supabase-js')
+        const admin = createAdmin(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!,
+            { auth: { persistSession: false } }
+        )
+        const { resolveActionCaller } = await import('@/lib/agent/engine/approval-guard')
+        const caller = await resolveActionCaller(req, admin)
+        if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        const user = { id: caller.userId }
 
         const url = new URL(req.url)
         const impersonateId = url.searchParams.get('impersonate')
@@ -26,11 +43,11 @@ export async function GET(req: Request) {
         // Resolve effective user ID (support impersonation for super_admin/agency)
         let effectiveUserId = user.id
         if (impersonateId && impersonateId !== user.id) {
-            const { data: authProfile } = await supabase
+            const { data: authProfile } = await admin
                 .from('profiles')
                 .select('role')
                 .eq('id', user.id)
-                .single()
+                .maybeSingle()
             const authRole = authProfile?.role?.toLowerCase() || ''
             if (['super_admin', 'agency', 'admin'].includes(authRole)) {
                 effectiveUserId = impersonateId
@@ -38,11 +55,11 @@ export async function GET(req: Request) {
         }
 
         // Fetch WhatsApp credentials
-        const { data: profile } = await supabase
+        const { data: profile } = await admin
             .from('profiles')
             .select('whatsapp_access_token, whatsapp_waba_id, facebook_token, email')
             .eq('id', effectiveUserId)
-            .single()
+            .maybeSingle()
 
         const isMasterDefaultUser = profile?.email === 'rchopra489@gmail.com' || profile?.email === 'infobluesquareinfra@gmail.com'
         let whatsappToken = profile?.whatsapp_access_token || profile?.facebook_token || (isMasterDefaultUser ? process.env.DEV_WHATSAPP_ACCESS_TOKEN : null)

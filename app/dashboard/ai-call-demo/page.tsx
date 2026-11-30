@@ -42,6 +42,17 @@ export default function AiCallDemoPage() {
   const [prospectName, setProspectName] = useState('Rohan Sharma')
   const [businessName, setBusinessName] = useState('Bioque Estates International')
   const [customPrompt, setCustomPrompt] = useState('')
+  /**
+   * WHICH ENGINE RUNS THE DEMO.
+   *
+   * 'gemini' keeps the existing Vobiz + Gemini Live pipeline. 'sarvam' hands the whole call to
+   * Sarvam's agent — telephony, listening, thinking and speaking — with the demo script as its
+   * objective. Both write the same lead, transcript and call log, so the result panel below works
+   * either way.
+   */
+  const [demoEngine, setDemoEngine] = useState<'gemini' | 'sarvam'>('gemini')
+  /** Sarvam binds the voice to the STARTING language, so the demo picks it explicitly. */
+  const [demoLanguage, setDemoLanguage] = useState('Hindi')
 
   // --- Call Execution State ---
   const [isCalling, setIsCalling] = useState(false)
@@ -170,7 +181,9 @@ export default function AiCallDemoPage() {
           templateId: selectedTemplateId,
           templateTitle: tpl?.title || 'Custom AI Demo',
           businessName: businessName.trim() || 'Nobogent Client',
-          customPrompt
+          customPrompt,
+          engine: demoEngine,
+          ...(demoEngine === 'sarvam' ? { language: demoLanguage } : {})
         })
       })
 
@@ -346,6 +359,70 @@ export default function AiCallDemoPage() {
                   1
                 </div>
                 <h3 className="font-bold text-base text-slate-900">Prospect Destination & Identity</h3>
+              </div>
+
+              {/* Which engine answers. Both write the same lead + transcript, so the result panel
+                  below is identical — only the voice and the pipeline behind it change. */}
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">Voice engine</p>
+                    <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+                      {demoEngine === 'sarvam'
+                        ? 'Sarvam runs the whole call: their line dials, their agent listens, thinks and speaks.'
+                        : 'Our carrier dials and the Gemini Live bridge speaks (the default pipeline).'}
+                    </p>
+                  </div>
+                  <div className="bg-white p-1 rounded-full flex items-center border border-slate-200/70 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDemoEngine('gemini')}
+                      className={`px-3.5 py-1.5 rounded-full text-[11px] font-black transition-all cursor-pointer ${
+                        demoEngine === 'gemini' ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Gemini Live
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDemoEngine('sarvam')}
+                      className={`px-3.5 py-1.5 rounded-full text-[11px] font-black transition-all cursor-pointer ${
+                        demoEngine === 'sarvam' ? 'bg-purple-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Sarvam
+                    </button>
+                  </div>
+                </div>
+
+                {demoEngine === 'sarvam' && (
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                      Starting language
+                    </label>
+                    <select
+                      value={demoLanguage}
+                      onChange={(e) => setDemoLanguage(e.target.value)}
+                      className="w-full bg-white border border-slate-200 focus:border-purple-500 rounded-xl py-2 px-3 text-xs font-bold text-slate-900 outline-none transition-all cursor-pointer"
+                    >
+                      <option value="Hindi">Hindi / Hinglish — best quality</option>
+                      <option value="English">Indian English</option>
+                      <option value="Punjabi">Punjabi</option>
+                      <option value="Gujarati">Gujarati</option>
+                      <option value="Marathi">Marathi</option>
+                      <option value="Tamil">Tamil</option>
+                      <option value="Telugu">Telugu</option>
+                      <option value="Kannada">Kannada</option>
+                      <option value="Bengali">Bengali</option>
+                      <option value="Malayalam">Malayalam</option>
+                    </select>
+                    <p className="text-[9.5px] text-slate-500 font-medium leading-relaxed">
+                      Sarvam picks the speaker from this language and keeps it for the whole call, so pick the
+                      language the prospect actually speaks. Only languages with a mapped voice in the Sarvam
+                      agent will sound native.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

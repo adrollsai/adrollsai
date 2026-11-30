@@ -10,15 +10,38 @@ import { analyseCreatives } from '@/lib/ads/creative-performance';
 const FB_GRAPH = META_GRAPH_URL;
 
 export async function POST(request: Request) {
-    const supabase = await createClient();
+    const { createClient: createAdminClient } = await import('@supabase/supabase-js');
+    const adminClient = createAdminClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
+    const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+    const caller = await resolveActionCaller(request, adminClient);
+    if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+    const approval = await requireApprovalFor(adminClient, caller, 'ad_spend');
+    if (!approval.ok) {
+        return NextResponse.json(
+            { error: approval.reason, approvalRequired: true, actionType: 'ad_spend' },
+            { status: 403 },
+        );
+    }
+    const user = { id: caller.userId } as { id: string; email?: string | null };
 
     const body = await request.json();
     console.log("[Optimize] Request Body:", JSON.stringify(body, null, 2));
     const { campaignId, step = 'analyze', variations: requestedVariations, winningImageUrls: passedWinningImages, count = 5, style = 'hyper', userInstructions = '' } = body;
     if (!campaignId) return NextResponse.json({ error: 'Missing Campaign ID' }, { status: 400 });
+    /**
+     * The cookie-scoped client the rest of this handler reads through.
+     *
+     * The gate above decides whether the CALL may proceed; this client decides which ROWS it can see.
+     * Those are different questions, and answering the first with the admin client — then reusing it
+     * for reads — would quietly widen the second.
+     */
+    const supabase = await createClient();
     let targetUserId = user.id;
 
     try {

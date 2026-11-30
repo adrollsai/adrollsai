@@ -40,6 +40,20 @@ export interface SettingsCategory {
 
 const iconBox = 'bg-slate-100 text-slate-600 p-2.5 rounded-xl shrink-0';
 
+/**
+ * Who owns the business's settings.
+ *
+ * An `agent` is a team member: the person who works the leads. They need their own profile and their own
+ * notifications, and nothing else on this page — not the brand kit, not billing, not broadcasts, not the
+ * account audit trail. Reported from a real agent login, where every admin option was visible because only
+ * two links ever carried a `roles` list.
+ *
+ * Written as one constant rather than a `roles` array per link, because the failure mode is exactly that:
+ * a new admin option gets added and nobody remembers to gate it. A link with no `roles` is visible to
+ * everyone, so the rule going forward is: admin options name their roles, personal ones do not.
+ */
+const OWNER_ROLES = ['super_admin', 'agency', 'admin', 'client'];
+
 export function buildSettingsCategories(opts: { flaggedCount: number }): SettingsCategory[] {
   return [
     {
@@ -54,6 +68,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           icon: <ClipboardList size={18} />,
           section: 'forms',
           badge: 'New',
+          roles: OWNER_ROLES,
         },
         {
           id: 'automations',
@@ -61,6 +76,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Follow-ups, drip sequences and AI calling',
           icon: <Workflow size={18} />,
           href: '/dashboard/automations',
+          roles: OWNER_ROLES,
         },
         {
           id: 'whatsapp',
@@ -68,6 +84,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Templates, broadcasts and inbound replies',
           icon: <MessageCircle size={18} />,
           section: 'whatsapp',
+          roles: OWNER_ROLES,
         },
       ],
     },
@@ -82,6 +99,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Voice, language and the script it speaks',
           icon: <Phone size={18} />,
           section: 'voice',
+          roles: OWNER_ROLES,
         },
         {
           id: 'calendar',
@@ -89,6 +107,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Available slots and how bookings are confirmed',
           icon: <Calendar size={18} />,
           section: 'calendar',
+          roles: OWNER_ROLES,
         },
       ],
     },
@@ -103,6 +122,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Colour, artwork the AI copies, and the rules it must follow',
           icon: <Palette size={18} />,
           href: '/dashboard/profile/brand',
+          roles: OWNER_ROLES,
         },
       ],
     },
@@ -117,7 +137,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Agents, permissions and assignment',
           icon: <Users size={18} />,
           href: '/dashboard/team',
-          roles: ['super_admin', 'agency', 'admin', 'client'],
+          roles: OWNER_ROLES,
         },
         {
           id: 'accounts',
@@ -140,6 +160,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Plan, invoices and card',
           icon: <CreditCard size={18} />,
           href: '/dashboard/billing',
+          roles: OWNER_ROLES,
         },
         {
           id: 'usage',
@@ -147,6 +168,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Credits spent on images, video, calls and messages',
           icon: <BarChart3 size={18} />,
           href: '/dashboard/usage',
+          roles: OWNER_ROLES,
         },
       ],
     },
@@ -161,8 +183,10 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Lead transfers, AI generations, launches and credit movements',
           icon: <Clock size={18} />,
           href: '/dashboard/profile/history',
+          roles: OWNER_ROLES,
         },
         {
+          // Personal, not administrative: an agent must be able to say where their own alerts go.
           id: 'notifications',
           label: 'Notifications',
           hint: 'Which alerts reach you and where',
@@ -175,6 +199,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Webhooks and connections to other systems',
           icon: <Plug size={18} />,
           href: '/dashboard/plugins',
+          roles: OWNER_ROLES,
         },
         {
           id: 'flagged',
@@ -182,6 +207,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'Answers the AI was unsure about',
           icon: <AlertCircle size={18} />,
           section: 'flagged',
+          roles: OWNER_ROLES,
           ...(opts.flaggedCount > 0 ? { badge: String(opts.flaggedCount) } : {}),
         },
         {
@@ -190,10 +216,25 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
           hint: 'The policy attached to every form and message',
           icon: <ShieldCheck size={18} />,
           section: 'legal',
+          roles: OWNER_ROLES,
         },
       ],
     },
   ];
+}
+
+/**
+ * Is this section the agent's to open?
+ *
+ * Hiding a link is not the same as closing a door: the sections are addressable as
+ * `/dashboard/profile?section=forms`, and a URL is easy to paste. The profile page asks this before it
+ * renders an administrative section, so the gate does not depend on which buttons happened to be drawn.
+ */
+export function sectionAllowedForRole(section: string, role: string | null): boolean {
+  if (!section) return true;
+  if (String(role || '') !== 'agent') return true;
+  // The agent's own areas. `main` is their profile itself; notifications live on their own page.
+  return ['main'].includes(section);
 }
 
 const STORAGE_KEY = 'nobogent_settings_collapsed';

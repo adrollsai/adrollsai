@@ -1,12 +1,40 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
 
+/**
+ * Send ONE WhatsApp template (with an optional image header) to one number — the "test it on my phone"
+ * button.
+ *
+ * WHO MAY CALL THIS
+ * -----------------
+ * A browser session, or an agent holding a Bearer token. It used to be cookie-only, which made a trivial
+ * request impossible: measured on a live session, "send this image with the latest approved 1st Dec webinar
+ * template to my own number for testing" died because this route answered 401 to the agent's token. The
+ * agent then correctly refused to guess a template name and ran out of its step budget hunting for a way in.
+ *
+ * Because a template send is a real message to a real phone number, the Bearer path needs an approval for
+ * `whatsapp_broadcast` — the same gate as a broadcast, because a mistyped number is a stranger receiving
+ * unsolicited marketing. A cookie caller is the owner clicking, and passes on its own.
+ */
 export async function POST(req: Request) {
     try {
-        const supabase = await createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
+        const { createClient: createAdmin } = await import('@supabase/supabase-js');
+        const admin = createAdmin(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!,
+            { auth: { persistSession: false } }
+        );
+        const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+        const caller = await resolveActionCaller(req, admin);
+        if (!caller) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
+        const approval = await requireApprovalFor(admin, caller, 'whatsapp_broadcast');
+        if (!approval.ok) {
+            return NextResponse.json(
+                { error: approval.reason, approvalRequired: true, actionType: 'whatsapp_broadcast' },
+                { status: 403 }
+            );
         }
 
         const { recipient, templateName, isSandboxTest, parameters, variableValues, language, headerMediaUrl } = await req.json();
@@ -14,12 +42,12 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Recipient phone number is required' }, { status: 400 });
         }
 
-        // Fetch WhatsApp credentials
-        const { data: profile } = await supabase
+        // Fetch WhatsApp credentials for the calling account (admin client: the token, not a cookie, decides).
+        const { data: profile } = await admin
             .from('profiles')
             .select('whatsapp_access_token, whatsapp_phone_number_id, whatsapp_waba_id, facebook_token, email')
-            .eq('id', user.id)
-            .single();
+            .eq('id', caller.userId)
+            .maybeSingle();
 
         const isMasterDefaultUser = profile?.email === 'rchopra489@gmail.com' || profile?.email === 'infobluesquareinfra@gmail.com';
         const whatsappToken = profile?.whatsapp_access_token || profile?.facebook_token || (isMasterDefaultUser ? process.env.DEV_WHATSAPP_ACCESS_TOKEN : null);
@@ -220,18 +248,18 @@ export async function POST(req: Request) {
             const nowIso = new Date().toISOString();
 
             // 1. Get or create WhatsApp chat
-            let { data: existingChat } = await supabase
+            let { data: existingChat } = await admin
                 .from('whatsapp_chats')
                 .select('id')
-                .eq('user_id', user.id)
+                .eq('user_id', caller.userId)
                 .eq('recipient_phone', rawPhoneDigits)
                 .maybeSingle();
 
             if (!existingChat) {
-                const { data: newChat } = await supabase
+                const { data: newChat } = await admin
                     .from('whatsapp_chats')
                     .insert({
-                        user_id: user.id,
+                        user_id: caller.userId,
                         recipient_phone: rawPhoneDigits,
                         recipient_name: '+' + rawPhoneDigits,
                         unread_count: 0,
@@ -242,7 +270,7 @@ export async function POST(req: Request) {
                     .single();
                 existingChat = newChat;
             } else {
-                await supabase
+                await admin
                     .from('whatsapp_chats')
                     .update({
                         last_message_text: `Sent Template: ${payloadTemplateName}`,
@@ -251,13 +279,20 @@ export async function POST(req: Request) {
                     .eq('id', existingChat.id);
             }
 
-            // 2. Insert WhatsApp message record
+            // 2. Insert WhatsApp message record.
+            //
+            // `meta_message_id` is what makes delivery answerable later: Meta's delivered / read / failed
+            // callback carries this wamid, and the webhook now matches it back to this row. Without it,
+            // "accepted" was the last thing anyone could ever know about a one-off send.
             if (existingChat?.id) {
-                await supabase.from('whatsapp_messages').insert({
+                await admin.from('whatsapp_messages').insert({
                     chat_id: existingChat.id,
                     direction: 'outbound',
                     message_text: `Sent Template: ${payloadTemplateName}`,
-                    created_at: nowIso
+                    created_at: nowIso,
+                    ...(messageId ? { meta_message_id: messageId } : {}),
+                    delivery_status: 'accepted',
+                    delivery_at: nowIso,
                 });
             }
         } catch (dbErr) {
@@ -275,6 +310,18 @@ export async function POST(req: Request) {
                 componentCount: components.length,
                 messageStatus: messageStatus || 'accepted',
                 headerMediaUrl: headerMediaUrl || null,
+                /**
+                 * What "accepted" does and does not mean, said out loud.
+                 *
+                 * `contacts` carries Meta's acknowledgement that the number is a WhatsApp account. It is
+                 * NOT proof of delivery — delivery arrives later on the webhook, and now lands in
+                 * `whatsapp_messages.delivery_status` against this message id. The old response let a
+                 * reader (and the agent) treat `success: true` as "they got it".
+                 */
+                recipientIsOnWhatsApp: Array.isArray(metaData.contacts) && metaData.contacts.length > 0,
+                next: messageId
+                    ? `Accepted, not delivered. Check whatsapp_messages.delivery_status for meta_message_id ${messageId} before saying it arrived.`
+                    : 'Meta accepted the call but returned no message id — treat this as unconfirmed.',
             }
         });
     } catch (err: any) {

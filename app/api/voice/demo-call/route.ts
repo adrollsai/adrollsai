@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js'
 import { triggerVobizOutboundCall } from '@/utils/vobiz-helper'
+import { triggerSarvamOutboundCall } from '@/lib/voice/sarvam/dial'
+import { normaliseLanguage } from '@/lib/voice/sarvam/config'
 
 const supabaseAdmin = createSupabaseAdmin(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -48,7 +50,10 @@ export async function POST(req: Request) {
             templateId = 'generic',
             templateTitle = 'Nobogent AI Demo',
             businessName = 'Nobogent',
-            customPrompt
+            customPrompt,
+            // Which voice engine answers the demo. Gemini is the default so nothing changes unless asked.
+            engine = 'gemini',
+            language
         } = body
 
         if (!prospectPhone || typeof prospectPhone !== 'string' || prospectPhone.trim().length < 8) {
@@ -188,7 +193,62 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Failed to initialize prospect record: ' + (leadErr?.message || 'Unknown') }, { status: 500 })
         }
 
-        // 3. Initiate the call via Vobiz using Bioque Estates virtual caller ID
+        /**
+         * 3a. THE SARVAM DEMO PATH.
+         *
+         * Same lead, same campaign, same demo protections — only the engine differs. The number is
+         * dialled exactly as typed (`allowAnyRecipient`), because a demo is a human pressing call for
+         * a specific prospect, not automated outreach. The demo script becomes the agent's objective,
+         * and the greeting becomes `initial_bot_message`.
+         */
+        if (String(engine).toLowerCase() === 'sarvam') {
+            const sarvamRes = await triggerSarvamOutboundCall(supabaseAdmin, {
+                leadId: lead.id,
+                profileId: BIOQUE_USER_ID,
+                campaignId: campaign?.id || null,
+                // The demo's own language choice wins; otherwise the script's detected language.
+                language: language ? normaliseLanguage(language) : normaliseLanguage(detectedLanguage),
+                greeting: initialGreeting,
+                objective: customPrompt,
+                allowAnyRecipient: true,
+                // The demo must work without switching the account's engine — that switch is per-tenant.
+                force: true,
+            })
+
+            if (!sarvamRes.success) {
+                await supabaseAdmin.from('leads').update({ voice_call_status: 'failed' }).eq('id', lead.id)
+                return NextResponse.json(
+                    { error: sarvamRes.error || 'Sarvam could not place the demo call.', engine: 'sarvam' },
+                    { status: 502 },
+                )
+            }
+
+            try {
+                await supabaseAdmin.from('lead_history').insert({
+                    lead_id: lead.id,
+                    user_id: BIOQUE_USER_ID,
+                    action_type: 'REMARK',
+                    description:
+                        `🎙️ AI Demo Call (Sarvam) initiated to ${prospectName} (${cleanPhone}). ` +
+                        `Attempt: ${sarvamRes.callSid}. Template: ${templateTitle}. Zero credit deduction active.`,
+                })
+            } catch (hErr) {
+                console.warn('[AI CALL DEMO] History log warning:', hErr)
+            }
+
+            return NextResponse.json({
+                success: true,
+                engine: 'sarvam',
+                leadId: lead.id,
+                attemptId: sarvamRes.callSid,
+                callerNumber: null,
+                language: language || detectedLanguage,
+                campaignId: campaign?.id,
+                message: `Sarvam demo call dialled to ${cleanPhone}. The transcript arrives on the webhook when the call ends.`,
+            })
+        }
+
+        // 3b. Initiate the call via Vobiz using Bioque Estates virtual caller ID
         const vobizRes = await triggerVobizOutboundCall(supabaseAdmin, {
             leadId: lead.id,
             profileId: BIOQUE_USER_ID,

@@ -11,8 +11,129 @@ const supabaseAdmin = createSupabaseAdmin(
     process.env.SUPABASE_SERVICE_ROLE_KEY!
 )
 
+/**
+ * Publish HTML exactly as given. The companion to `scripts/make-landing-page.ts`.
+ *
+ * What it will NOT do, deliberately:
+ *  - call a model (nothing here needs one, and the whole point is that the words survive untouched);
+ *  - charge a credit (nothing was generated);
+ *  - accept a page with no visible text, or one that is obviously a fragment, because a live URL that
+ *    renders an empty box is worse than a refusal.
+ *
+ * Caller: a browser cookie OR an agent Bearer token. Publishing is a write to the owner's own site, not
+ * a spend and not a message to a customer, so it does not need an approval row — but it does need a
+ * token that proves which account it is.
+ */
+async function publishVerbatim(request: Request, body: any) {
+    const { resolveActionCaller } = await import('@/lib/agent/engine/approval-guard')
+    const caller = await resolveActionCaller(request, supabaseAdmin)
+    if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    let targetUserId = caller.userId
+    const requested = body?.impersonate ?? new URL(request.url).searchParams.get('impersonate')
+    if (requested && String(requested) !== caller.userId) {
+        const { canActForUser } = await import('@/utils/route-auth')
+        if (!(await canActForUser(caller.userId, String(requested)))) {
+            return NextResponse.json({ error: 'Forbidden: you cannot publish to this account.' }, { status: 403 })
+        }
+        targetUserId = String(requested)
+    }
+
+    const html = typeof body?.html === 'string' ? body.html : ''
+    if (html.trim().length < 80) {
+        return NextResponse.json({ error: 'Pass the full page in `html` (it was empty or too short to be a page).' }, { status: 400 })
+    }
+    if (!/<html[\s>]/i.test(html) && !/<body[\s>]/i.test(html)) {
+        return NextResponse.json({ error: 'That `html` is a fragment — it has no <html> or <body>. Send a complete page.' }, { status: 400 })
+    }
+    // A page with no visible text after the tags are stripped is an empty box on a live URL.
+    const text = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&[a-z#0-9]+;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    if (text.length < 20) {
+        return NextResponse.json({ error: 'That page has no readable text in it — it would render as a blank page.' }, { status: 400 })
+    }
+
+    const { data: profile } = await supabaseAdmin
+        .from('profiles')
+        .select('business_name, custom_domain, contact_number')
+        .eq('id', targetUserId)
+        .maybeSingle()
+
+    const businessName = String(profile?.business_name || 'Your Business')
+    const title = String(body?.title || businessName)
+    const slugSource = String(body?.slug || title)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+    const slug = body?.slug ? slugSource : `${slugSource || 'page'}-${Date.now().toString().slice(-4)}`
+
+    const { data: page, error } = await supabaseAdmin
+        .from('landing_pages')
+        .upsert(
+            {
+                user_id: targetUserId,
+                slug,
+                title: `${title} | ${businessName}`,
+                product_name: title,
+                html_content: html,
+                updated_at: new Date().toISOString(),
+                created_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id, slug' }
+        )
+        .select('id, slug, title')
+        .single()
+
+    if (error) {
+        console.error('[Lander API] verbatim publish failed:', error)
+        return NextResponse.json({ error: `Could not save the page: ${error.message}` }, { status: 500 })
+    }
+
+    const domainBase = profile?.custom_domain || `app.nobogent.com/shared/${targetUserId}`
+    const publicUrl = `https://${domainBase}/${page?.slug ?? slug}`
+
+    return NextResponse.json({
+        success: true,
+        mode: 'html',
+        pageId: page?.id ?? null,
+        slug: page?.slug ?? slug,
+        publicUrl,
+        bytes: html.length,
+        creditsCharged: 0,
+        next: `Fetch ${publicUrl} and confirm the headline text is present. Do not report the page as live without that check.`,
+    })
+}
+
 export async function POST(request: Request) {
     try {
+        /**
+         * ── MODE "html": PUBLISH HTML THAT IS ALREADY WRITTEN ─────────────────────────────────────
+         *
+         * Both other modes hand the copy to a model, and both charge a credit to do it. That made
+         * "build me a landing page" impossible to finish: a measured run built a clean, honest page in
+         * the sandbox, read the generate route, found that publishing it would rewrite its words and
+         * invent testimonial names, stats and FAQs, and stopped rather than fabricate. It was right —
+         * and the job had no completion path at all.
+         *
+         * This branch stores the HTML it is given, verbatim. No model call, no credit charge (nothing
+         * was generated — the work already happened and was billed in the agent's own run), and no
+         * rewriting of what the owner approved.
+         *
+         * It accepts a Bearer token as well as a browser cookie, because the agent's sandbox has no
+         * cookie jar — and it is placed before the credit check on purpose: this path spends nothing.
+         */
+        // Read the body exactly once: `await request.json()` twice throws, so the mode branch and the
+        // generation branch share this one parse.
+        const parsedBody = await request.json().catch(() => null as any)
+        if (parsedBody?.mode === 'html') {
+            return await publishVerbatim(request, parsedBody)
+        }
+
         const supabase = await createClient()
         let user: any = null
         const mockUserHeader = request.headers.get('x-mock-user')
@@ -55,7 +176,7 @@ export async function POST(request: Request) {
             }
         }
 
-        const body = await request.json()
+        const body = parsedBody ?? {}
         const { 
             id,
             slug: requestSlug,

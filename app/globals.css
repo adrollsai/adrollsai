@@ -138,3 +138,29 @@ button:active, a:active, [role="button"]:active {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ── Layer scale ────────────────────────────────────────────────────────────────────────────────
+ *
+ * THE BUG THIS PREVENTS, because it has now happened three times.
+ *
+ * The app's navigation is `fixed z-[70]`. A modal written as `z-50` therefore renders UNDERNEATH it:
+ * the sheet's last rows are hidden behind the nav bar and the close button can be covered. Measured on
+ * the Forms page ("Registered for …" list, last registrant behind the bottom nav), and documented in
+ * BroadcastComposerModal's own header after the same thing happened to its Launch button.
+ *
+ * Naming the layers once means the question "is this above the nav?" is answered by reading a word
+ * instead of comparing two numbers in two files. Use these classes instead of raw z-index utilities.
+ */
+.nobo-layer-nav { z-index: 70; }      /* bottom navigation, sticky headers */
+.nobo-layer-sheet { z-index: 90; }    /* drawers and sheets that must cover the nav */
+.nobo-layer-modal { z-index: 120; }   /* dialogs: always above the nav */
+.nobo-layer-toast { z-index: 200; }   /* toasts and anything that must beat a dialog */
+
+/* A bottom sheet on a phone must not end underneath the nav bar. Once the overlay is above the nav this
+ * is belt-and-braces, and it is what makes the last list row reachable when the sheet is flush. */
+.nobo-sheet-safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+}
+@media (max-width: 639px) {
+  .nobo-sheet-safe-bottom { padding-bottom: calc(env(safe-area-inset-bottom) + 12px); }
+}

@@ -1,0 +1,370 @@
+# Recipes — the eleven jobs that used to be explored
+
+Read **only the recipe for the job you are doing**, then work. Do not read this file end to end.
+
+Two rules that apply to all of them:
+
+- **Read the file the recipe names before calling it.** A recipe tells you *where*, the code tells you *what arguments*. If the two disagree, the code wins and this recipe is out of date - say so.
+- **Every recipe ends by proving the result.** Reading the row back, fetching the file, looking at the image. A recipe followed without proof is just a longer guess.
+
+Every recipe here exists because a measured run fumbled that exact job: the step counts are from real
+turns, and the "don't" lines are the specific steps that were wasted. They are short on purpose — the
+hard part of most jobs is knowing the door, not the whole building.
+
+- **Never `cd`, and always use absolute paths for your own files.** Measured: `npx tsx scratch/x.ts`
+  from the workspace root resolves the path twice and fails with
+  `Cannot find module '/home/user/ws/scratch/scratch/x.ts'`, and `out/x.png` fails the same way. Use
+  `npx tsx /home/user/ws/scratch/x.ts` and write to `/home/user/ws/out/x.png`. That form worked first
+  time, every time. Chasing the relative form cost 5 steps across two runs.
+- **`scratch/` is cleared at the start of each turn** and `scratch/package.json` (which makes it an ES
+  module) is preserved. Files you did not create this turn are not yours — ignore them.
+
+---
+
+## 1. Make an image, poster or greeting
+
+**Measured: 23 steps → the current shape.** The searching is gone. What still costs steps, and the
+answers, are below — read them before you start rather than discovering them.
+
+**The brand kit** returns exactly three things (`brandKitFor(supabase, userId)` in
+`repo/lib/agent/media/brand-kit.ts`): `logoUrl`, `brandColor`, and `rules` (sentences to append to a
+generation prompt, via `withBrandRules`). **There are no fonts in the kit** — do not go looking for them.
+
+**The business's products live in the `properties` table** — `title`, `price`, `description`, `images`,
+`brochure_url`. There is no `catalog` or `products` table; searching for one costs four steps and finds
+nothing. Read `properties` for the real offer name and price.
+
+**Hindi/Devanagari fonts are already installed.** Use `font-family: 'Noto Sans Devanagari', 'Tiro
+Devanagari Hindi', sans-serif` in the SVG and they will render. Do not run `fc-list`, do not
+`apt-get install`, do not download a `.ttf` — measured, that hunt cost ten steps on one poster.
+
+**A. One command — use this unless the ask is unusual.** A poster is a mechanical job, so it is a script,
+not something to compose by hand:
+
+```
+npx tsx /home/user/repo/scripts/make-poster.ts \
+  --out /home/user/ws/out/diwali.png \
+  --headline "Diwali Dhamaka" \
+  --subheadline "Limited plots, limited time" \
+  --eyebrow "Festive offer" \
+  --price "Starting Rs 45 L" \
+  --footer "GNR Homes" \
+  --size 1080x1350 \
+  --use-brand --use-offer
+```
+
+- `--use-brand` fills the logo and brand colour from the account's own brand kit.
+- `--use-offer` fills the headline and price from their newest `properties` row.
+- It prints JSON saying **what it inferred**. Read that: it tells you whether the brand kit and the
+  catalogue were actually found. A poster built on defaults when the kit exists is a miss.
+- Then `see` the PNG. That check is still yours — the script cannot tell whether the poster is *good*.
+
+Any flag you pass beats what it infers, so you can correct the headline or price by hand.
+
+**B. Compose it yourself** — only when the ask does not fit that shape (a collage, a reference to copy,
+an unusual layout):
+
+1. Read the brand kit (`logoUrl`, `brandColor`, `rules`) and `properties` for the offer.
+2. Fetch the logo into `scratch/`, write an SVG at the exact size, rasterise with `sharp`.
+3. `see` the result.
+
+**Do not use playwright or chromium for a static graphic.** It looks easier for HTML and then costs five
+steps fighting headless fonts and paths. `sharp` renders an SVG in one call.
+
+**C. Vendor generation — costs credits, needs approval.** Only for photoreal imagery a composer cannot
+draw. It goes through one endpoint, which is also the only thing that charges the account:
+
+```
+# 1. ask for approval first — kind "approval", action "create_asset"
+# 2. then, with the grant in place:
+curl -sS -X POST "$NOBOGENT_APP_URL/api/agent/v3/media/image" \
+  -H "Authorization: Bearer $SUPABASE_USER_JWT" -H "Content-Type: application/json" \
+  -d '{"brief":"a warm photoreal photo of a family outside a new home at golden hour","aspectRatio":"1:1"}'
+```
+
+The body is `{ brief, aspectRatio?, referenceUrls?, runId? }` — `brief` says what the image is **for**, in
+the business's own words, not a keyword list. The approval is spent by the call, so a second image needs a
+second approval.
+
+It returns `{ ok, url, credits, next }` — the URL is the image, and `credits` is what was charged. The
+route checks the balance first and answers **402 with nothing generated** when it is short, so a refusal
+costs no credits. Don't hunt for `KIE_API_KEY`: the sandbox has no vendor keys by design, and calling the
+vendor directly would give away an image the owner was never billed for.
+
+Then `see` the URL you got back. Do not describe the image from the prompt — the prompt is what you asked
+for, not what was made.
+## 2. Diagnose why something stopped sending or spending
+
+**Measured: 31 steps.** The answer is almost never "the API is down" — it is a row.
+
+1. Search `map/lib.md` for the job's slice/worker module (broadcast, campaign, calling) and read it —
+   the stop condition is in the code, not in the data.
+2. Read the state: the job row, then its **recipient rows grouped by status**
+   (`select=status` with `Prefer: count=exact`, one call per status that matters).
+3. Report counts with the evidence: "1,336 recipients — 749 sent, 587 failed, of which 589 are
+   `failed` on the last attempt."
+
+**Don't:** page through thousands of rows to count them. A `HEAD` count with `Prefer: count=exact` is
+one call.
+
+---
+
+## 3. Launch an ad campaign
+
+**Measured: 19–30 steps.** It used to read three tables to discover the account had no ad account.
+
+1. Read readiness first: `resolveLaunchContext(db, userId)` in `repo/lib/ads/launch-service.ts`. If it
+   reports missing ad account / no page / no payment, **stop and say which one** — that is the answer.
+2. Read `repo/app/api/meta-ads/launch-campaign/route.ts` for the exact body it expects.
+3. `ask` approval: kind "approval", action `ad_spend`, with a summary naming the daily budget, the
+   duration and the total. Nothing is spent by asking.
+4. Only once the owner approves: `POST $NOBOGENT_APP_URL/api/meta-ads/launch-campaign` with
+   `Authorization: Bearer $SUPABASE_USER_JWT`.
+5. Prove it: read `agent_ad_campaigns` for the new row and quote its `status` and `fb_campaign_id`.
+
+**Don't:** call `launchCampaignAsAgent()` directly. It bypasses the approval gate that the route
+enforces.
+
+---
+
+## 4. Send a WhatsApp broadcast
+
+**Measured: 19–27 steps → one command to prepare.** Preparing is arithmetic and pre-flight checks; the
+decision to send is a human's.
+
+**A. Prepare it — always start here.**
+
+```
+npx tsx /home/user/repo/scripts/prepare-broadcast.ts \
+  --audience '{"stages":["New"],"tags":["diwali"]}' \
+  --title "Diwali offer" --template "<template name>" \
+  --out /home/user/ws/out/broadcast-plan.json
+```
+
+It prints and writes a plan with **the recipient count from the same resolver the launch uses** (so the
+number is the number of people who would actually be messaged, not an estimate), what is being skipped
+and why (duplicates, no phone, opted out, WhatsApp off), a sample of who is in it, the approved templates,
+and any **blockers** — WhatsApp disconnected, template not approved, audience reaches nobody. It counts
+through the app's own preview endpoint; do not re-derive the audience with your own filter, because a
+second copy of those rules is a bug this codebase already paid for.
+
+**B. Then report, and wait.** Put the count and the template in front of the owner and `ask` for approval
+(action `whatsapp_broadcast`, naming the recipient count). Nothing has been sent at this point and
+`"sent": false` in the plan says so.
+
+**C. Only after approval:** `POST $NOBOGENT_APP_URL/api/whatsapp/broadcasts` with the Bearer token to
+create it, then `POST /api/whatsapp/broadcasts/actions` with `{ broadcastId, action }` to drive it. Read
+the route for the exact action names.
+
+**D. Prove it:** read the broadcast row's `status` and its recipient counts. "Launched" without a
+recipient count read back is not proof.
+
+**Don't:** send per-recipient with a loop. The broadcast worker exists and is idempotent; a hand-rolled
+loop double-sends on retry.
+
+---
+
+## 5. Change one part of a live page
+
+**Measured: 23–25 steps.** The old failure was regenerating the whole page to change a phone number.
+
+1. Find the page (slug/status) and read its **sections**, not its HTML.
+2. Change only the section named. Use `repo/app/api/landing-page/edit/route.ts`, which is built for
+   section-level edits.
+3. Prove it: fetch the live URL and show the changed line **and** confirm the hero/other sections are
+   byte-identical to before.
+
+**Don't:** regenerate the page. That re-picks the hero image and changes things nobody asked about.
+
+---
+
+## 6. Set up, or change, a recurring job
+
+**"Make me a creative every morning at 9", "send me a report every Monday".** The app has a scheduler and a
+cron already — `business_routines` plus `app/api/cron/routine-runner`, which fires every ten minutes and
+produces the work with a deterministic pipeline (no model in the loop, so it costs credits but almost no
+tokens). Your job is to write the row correctly, not to run the work.
+
+1. Read what exists first: `GET $NOBOGENT_APP_URL/api/agent/routines` with the Bearer token. One routine
+   per account — if there is one, saying "change it to 8" means updating it, not adding a second.
+2. `ask` approval: kind `approval`, action **`create_routine`**, and in the summary name the hour, the
+   cadence and the daily credit ceiling. A schedule spends every time it fires with nobody watching, which
+   is why it needs its own approval — and it is one-shot, so a second change needs a second approval.
+3. Create it:
+
+```
+curl -sS -X POST "$NOBOGENT_APP_URL/api/agent/routines" \
+  -H "Authorization: Bearer $SUPABASE_USER_JWT" -H "Content-Type: application/json" \
+  -d '{"name":"Daily creative","cadence":"daily","run_at_hour":9,
+       "intent":"Make one strong creative each morning for the current offer.","dailyCreditCap":200}'
+```
+
+   `cadence` is `daily` / `weekly` / `monthly`; `run_at_hour` is 0–23 in the account's **own** timezone;
+   a non-integer or out-of-range hour is a 400 rather than a quiet default, because a job at the wrong hour
+   is invisible for a week. The route returns `nextRunAt` — that is the wall-clock slot, not "in 24 hours".
+4. Prove it: read the row back and quote `run_at_hour`, `cadence`, `enabled` and `next_run_at` to the owner.
+   **Do not** say the creative will arrive until the schedule exists; the first creative appears when the
+   cron fires, and the run lands in `routine_runs` with its status.
+
+**Don't** try to hold a schedule inside a conversation, a cron entry of your own, or a sandbox process. The
+sandbox is destroyed between turns, and a `sleep` loop is not a scheduler — this table is.
+
+---
+
+## 7. Change a routine's schedule
+
+Same endpoint as above: read it, `ask` for `create_routine`, POST the new hour or cadence. If there is no
+routine, that is the finding — do not create one to satisfy "change".
+
+**Don't:** update the row directly with a PATCH to `business_routines`. That skips the approval and the
+`next_run_at` recalculation, so the change silently does not take effect until tomorrow.
+
+---
+
+## 8. Turn a spreadsheet into leads or an audience
+
+**Measured: 16 steps.**
+
+1. Find the file: an `assets` row, or a file already in `scratch/`. If there is no file, **stop** — say
+   exactly where you looked.
+2. Parse it in the sandbox (`python3 -c` with openpyxl, or unpivot a CSV) and **report the column
+   mapping you inferred** before writing anything.
+3. Insert through the app's lead-import path so dedupe and tagging apply — read
+   `repo/lib/agent/tools/leads-import.ts` for the function.
+4. Prove it: count the rows you created and confirm no duplicate phones were created.
+
+**Don't:** write rows straight into `leads` with your own SQL insert; that skips phone normalisation
+and creates the duplicates the account then has to clean up.
+
+---
+
+## 9. Build or publish a landing page
+
+**Measured: 23 steps → one command for the page, your judgement for the words.** A page is a hero, some
+bullets, a call to action and a phone number; the templating is not the work, the copy is.
+
+**A. Build it — this is the default, not a suggestion.**
+
+```
+npx tsx /home/user/repo/scripts/make-landing-page.ts \
+  --out /home/user/ws/out/diwali-page.html \
+  --business "GNR Homes" --headline "Diwali Offer" \
+  --subheadline "Plots at Sector 82" \
+  --bullet "Ready to move" --bullet "RERA approved" --bullet "Flexible payment plan" \
+  --cta "Book a site visit" --phone "+919999999999" \
+  --color "<brand kit brandColor>" --logo "<brand kit logoUrl>"
+```
+
+**Do not hand-write the HTML.** Measured twice: an agent that composed the page itself from scratch spent
+23 steps and produced something the script would have produced in one — the templating is not the work.
+Write by hand only when the ask is genuinely not a hero-plus-bullets-plus-CTA page.
+
+Self-contained HTML with inline CSS and no external requests except the logo, so it cannot 404 on a
+missing stylesheet. Take `--headline`, prices and the business name from `properties` and the brand kit
+(see recipe 1); a page with invented prices is worse than no page. **An empty brand kit and a missing
+offer are normal** — no logo, no colour and no price on file means you pass a neutral colour, skip
+`--logo`, and say so in your reply. That is a fact about the account, not a reason not to build.
+
+**B. Review the wording.** That is the only part the script cannot judge. If a reference URL was given,
+fetch it for its tokens and voice — do not design from the URL's title.
+
+**C. Publish the page you built** — `mode: "html"` stores it **verbatim**, charges **no credit** and
+rewrites **nothing**:
+
+```
+node -e "const fs=require('fs');process.stdout.write(JSON.stringify({mode:'html',title:'Diwali offer',html:fs.readFileSync('/home/user/ws/out/diwali-page.html','utf8')}))" > /home/user/ws/out/publish.json
+curl -sS -X POST "$NOBOGENT_APP_URL/api/landing-page/generate" \
+  -H "Authorization: Bearer $SUPABASE_USER_JWT" -H "Content-Type: application/json" \
+  --data @/home/user/ws/out/publish.json
+```
+
+It returns `{ success, publicUrl, slug, creditsCharged: 0 }`. Reusing the same `slug` updates that page
+instead of making a new one.
+
+**Do not use `mode: "generate"` for a page you already built.** It hands the copy to a model, which
+invents testimonial names, statistics and FAQs, and it costs a credit — measured, an agent correctly
+refused to do this and the job stalled instead of shipping. Use it only when the owner wants the model to
+write the page from scratch.
+
+**D. Prove it:** `curl` the `publicUrl` and confirm it returns 200 with the headline text actually present
+in the response.
+
+---
+
+## 10. Read an attached file — a chat export, a spreadsheet, a PDF
+
+**The file is already on disk.** Anything the owner attached arrives in `scratch/attachments/`, downloaded
+before your first step, and the prompt names it. Do not fetch the URL in the message and do not ask them to
+paste the contents — the file is the bigger truth, and the inline preview in the message is capped.
+
+**A handful of messages? Just read it.** Measured on exactly that: eleven chat messages, read them and
+answer — 2 steps, one `read`. Do not run a script to save yourself a read you were going to do anyway.
+
+**A real export? Use the script.** A month in a broker group is hundreds of messages, and that is where
+eyeballing fails:
+
+```
+npx tsx /home/user/repo/scripts/categorise-property-chat.ts \
+  --file /home/user/ws/scratch/attachments/property-group.txt \
+  --out /home/user/ws/out/properties.json \
+  --csv /home/user/ws/out/properties.csv
+```
+
+That one is for **WhatsApp group exports** — "categorise the properties in my broker groups". It splits the
+messages, pulls out locality, type, size, price and rent, normalises `45 lakh` / `4.5L` / `45,00,000` to the
+same number, groups by locality + type + price band, and **flags the same property posted by several
+brokers** — which is the answer to the question people actually ask. Rentals are kept out of the sale
+bands. It also returns every message it could not classify, with the reason, so nothing disappears silently.
+
+For anything else: `read` it if it is text, and `run` a parser if it is not (a `.xlsx` is a zip — use
+`python3 -c` with openpyxl; a PDF needs a text extraction step). Then report **what is actually in the file
+before you act on it**, especially if it does not contain what the person assumed.
+
+**Don't** answer from the first screenful of a long file. A month of chat messages truncated to two thousand
+characters looks like a complete answer and is a wrong one.
+
+**If there is no file** — no `scratch/attachments/` and no file path in the message — say exactly where you
+looked and ask for the export. Do not invent the contents of a file you were told about but never received.
+
+---
+
+## 11. Send one WhatsApp template, with an image, to one number
+
+**"Send this picture with the <name> template to my number for testing."** Two calls, both with the Bearer
+token. There is no template table in the database: templates live in Meta and are listed by the app.
+
+**A. Find the template.** Do not guess a name, and do not infer one from an old broadcast row (a broadcast's
+`template_name` records a past send; it is not proof the template is still approved):
+
+```
+curl -sS "$NOBOGENT_APP_URL/api/whatsapp/templates?limit=100" \
+  -H "Authorization: Bearer $SUPABASE_USER_JWT"
+```
+
+Pick the one whose name and status match what was asked ("latest approved 1st dec webinar" -> a name
+containing `1st_dec` or `webinar`, with `status: APPROVED`). If several match, say which you chose and why.
+If none match, that is the answer: do not send a near-miss template to a real phone.
+
+**B. Ask, then send.** One template to one number is still a message to a real phone, so it needs approval
+(kind `approval`, action `whatsapp_broadcast`, summary naming the template AND the number):
+
+```
+curl -sS -X POST "$NOBOGENT_APP_URL/api/whatsapp/test-send" \
+  -H "Authorization: Bearer $SUPABASE_USER_JWT" -H "Content-Type: application/json" \
+  -d '{"recipient":"8288835235","templateName":"<exact name>","language":"en","headerMediaUrl":"<image url>"}'
+```
+
+- `headerMediaUrl` is required when the template's header is IMAGE, VIDEO or DOCUMENT. The route reads the
+  template definition from Meta and refuses without it. Pass the attachment's URL unchanged.
+- `recipient` may be 10 digits (it gets the `91` country code) or full international.
+- It returns `{ success, messageId, debug }`. Meta's own errors come back as `{ error, details }` - quote the
+  message instead of paraphrasing it.
+
+**C. Prove it.** `messageId` means Meta accepted the message, and the send is recorded in
+`whatsapp_messages` for that chat. Quote the id. "Sent" without a `messageId` is not proof.
+
+**Don't** try to reach Meta directly: the sandbox holds no WhatsApp token, by design. If a WhatsApp route
+answers 401, that action's door has not been opened - say which route and stop, rather than spending your
+budget looking for another way in. That is exactly what happened on a live request before this recipe
+existed: templates and test-send were cookie-only, the agent correctly refused to guess, and burned its
+budget probing for a door.

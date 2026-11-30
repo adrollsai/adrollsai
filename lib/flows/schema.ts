@@ -47,10 +47,28 @@ export const NODE_SPECS: NodeSpec[] = [
   { type: 'trigger_fb_messenger', label: 'Messenger DM', category: 'trigger', support: 'trigger' },
   { type: 'trigger_crm_lead', label: 'New CRM lead', category: 'trigger', support: 'trigger' },
   { type: 'trigger_whatsapp_template_button', label: 'Template / quick-reply button', category: 'trigger', support: 'trigger', config: ['templateName', 'buttons', 'button_text', 'button_id'] },
+  /**
+   * Appointment booked — the one event whose timing belongs to the customer.
+   *
+   * This was understood everywhere EXCEPT here: `lib/flows/capabilities.ts` documents it,
+   * `canvas-translation.ts` maps the canvas nodes `booking`/`appointment` onto it, and
+   * `booking-trigger.ts` fires it (with reschedule and cancellation handling). It had no entry in
+   * this registry, so `validateFlow` rejected every flow built on it with "Unknown node type — the
+   * engine has no handler" — which made "remind them 24h/4h/30m before the visit", the whole second
+   * half of a booking journey, impossible to save even though the machinery existed.
+   */
+  { type: 'trigger_booking_created', label: 'Appointment / site visit booked', category: 'trigger', support: 'trigger', config: ['campaignId'], note: 'Fires when a booking is created in the CRM and carries the appointment time, so steps timed relative to the visit (24h, 4h, 30m, at the visit) are schedulable. A reschedule re-plans them; a cancellation cancels them.' },
   { type: 'triggerNode', label: 'Trigger (node wrapper)', category: 'trigger', support: 'trigger', note: 'Wrapper used by the canvas; the real trigger type lives in data.triggerType.' },
 
   // ── messages ────────────────────────────────────────────────────────────
   { type: 'whatsappMessageNode', label: 'Send WhatsApp message', category: 'message', support: 'executed', config: ['message'] },
+  /**
+   * Approved template send. `lib/flows/start.ts` plans this node and `canvas-translation.ts` emits it,
+   * but it was missing from this registry, so every flow containing one was rejected as "the engine
+   * has no handler" — and a template is the ONLY thing Meta delivers outside the 24-hour window, so
+   * the flows that need it most were the ones that could not be saved.
+   */
+  { type: 'whatsappTemplateNode', aliases: ['action_template', 'templateNode'], label: 'Send WhatsApp template', category: 'message', support: 'executed', config: ['templateName', 'message'], note: 'Outside the 24-hour reply window a template is the only message Meta will deliver.' },
   { type: 'action_whatsapp_msg', aliases: ['action_send_whatsapp'], label: 'Send WhatsApp message (with CTA)', category: 'message', support: 'executed', config: ['message', 'body', 'buttonText', 'buttonUrl'] },
   { type: 'inventoryDeliveryNode', label: 'Deliver inventory / catalogue', category: 'message', support: 'executed', config: ['message'] },
   { type: 'emailNode', aliases: ['action_send_email', 'action_email'], label: 'Send email', category: 'message', support: 'executed', config: ['subject', 'recipient', 'customEmail'] },

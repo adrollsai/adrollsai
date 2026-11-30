@@ -1,0 +1,313 @@
+# The HTTP surface
+
+296 route handlers. If the question is "can you do X", check here first —
+the answer may already be an endpoint, and reading it beats rebuilding it.
+
+## /api
+
+- `GET /api/admin/costing` — Helper to list all objects in R2 bucket and aggregate file sizes by User ID prefix
+- `GET/POST/PUT/PATCH/DELETE /api/admin/ledger` — No user id: the plan table, so the console can price a fix-up without a
+- `POST /api/agent` — Literal on purpose — Next reads segment config statically.
+- `GET /api/agent/ceo/findings` — Filed where the owner will read it, as an ordinary agent event so it shows in the
+- `POST /api/agent/ceo/fix`
+- `GET /api/agent/ceo/today`
+- `POST /api/agent/live/session` — Ephemeral tokens keep the long-lived key on the server.
+- `POST /api/agent/live/settle` — What has already been charged for this conversation, per the ledger we keep on the
+- `POST /api/agent/live/tool` — A question needs a number in about five seconds, not a full agent expedition.
+- `GET /api/agent/reference-templates`
+- `GET/POST /api/agent/routines`
+- `GET/POST/PATCH/DELETE /api/agent/skills` — First real paragraph after the heading, stripped of prose padding.
+- `POST /api/agent/strategy`
+- `GET/POST /api/agent/transcribe` — gemini-2.0-flash is retired (HTTP 404: "no longer available"); this is
+- `GET/POST /api/agent/v2/action` — `pending` is the row's own state before anyone decides; anything else is a decision already made.
+- `GET/POST /api/agent/v2/runs` — Confirm the session belongs to the account being run before queueing work against it.
+- `GET/PATCH/DELETE /api/agent/v2/runs/:id` — Ownership check before touching the row.
+- `GET /api/agent/v2/runs/health` — A cheap health verdict so an uptime monitor does not need to know the shape.
+- `GET/POST /api/agent/v2/sessions` — Migration not applied yet: report empty rather than erroring the UI.
+- `GET/PATCH/DELETE /api/agent/v2/sessions/:id` — Read with a client that can see the acting account's rows (see lib/agent/harness/acting-db.ts).
+- `GET/POST /api/agent/v2/sessions/:id/events`
+- `GET /api/agent/v3/approvals` — Pending approvals for the signed-in owner — what the dock above the composer shows.
+- `POST /api/agent/v3/chat` — The v3 chat endpoint.
+- `POST /api/agent/v3/media/image` — The sanctioned way to make a real (vendor-generated) image.
+- `GET/POST /api/agent/v3/runs/stream` — The v3 live-turn stream — the endpoint the chat UI actually uses.
+- `GET /api/analytics` — Fetch current session user's profile
+- `POST /api/analytics/ai` — Fetch session user's role and workspace mapping
+- `GET/DELETE /api/assets` — Strict Data Isolation:
+- `POST /api/assets/analyze-upload` — Fetch business context
+- `POST /api/assets/cleanup` — Find assets in 'Processing' state, scoped to user unless cron
+- `POST /api/assets/compress` — Resolve current profile and target user
+- `POST /api/assets/direct-post` — Increase body size limit for video uploads
+- `POST /api/assets/generate-caption` — 1.
+- `GET/POST/DELETE /api/audiences` — Helper to normalize phone digits
+- `POST /api/audiences/count` — 1.
+- `POST /api/auth/forgot-password` — Determine current origin (e.g.
+- `GET /api/auth/google/callback` — Exchange auth code for tokens
+- `GET /api/auth/google/gbp` — Use the standard authorized redirect URI
+- `GET /api/auth/google/signin`
+- `GET /api/auth/linkedin` — Use current browsing origin so redirectUri matches browser domain
+- `GET /api/auth/linkedin/callback` — 1.
+- `GET/PATCH /api/automation/settings` — Row should exist (onboarding/provisioning creates it) — create defensively.
+- `POST /api/background-worker` — IMPORTANT: Prevents Vercel from timing out the request before generation finishes
+- `POST /api/booking/:lead_id` — 1.
+- `GET /api/booking/:lead_id/slots` — Helper to refresh Google Calendar Access Token
+- `GET /api/booking/preview/profile`
+- `POST /api/chat`
+- `POST /api/check-status` — adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/check-status/route.ts
+- `POST /api/contact` — Initialize Supabase Admin Client using the service role key to bypass row-level security
+- `GET/POST /api/creatives/picker-session` — Fetch user profile
+- `GET /api/creatives/picker-session/locations` — Get user's facebook token from profile or campaign job
+- `POST /api/creatives/upload-direct` — Register into assets table
+- `GET /api/crm/audiences/metadata` — In-memory cache to make repeated calls instantaneous
+- `POST /api/crm/backfill-whatsapp` — 1.
+- `POST /api/crm/bulk-transfer` — Authentication: session cookie or Bearer token only.
+- `GET/POST /api/crm/bulk-transfer/reverse`
+- `GET/POST /api/crm/call-logs` — Helper to normalize phone numbers for fuzzy matching (returns last 10 digits)
+- `POST /api/crm/call-recordings` — 1.
+- `POST /api/crm/capi-event` — 1.
+- `POST /api/crm/followup` — Fast-path: Check Bearer token in Authorization header
+- `POST /api/crm/lead-action` — NOTE: this route used to fall back to treating `body.userId` /
+- `GET /api/crm/leads` — Fetch current user profile
+- `POST /api/crm/notify-assignment` — Dispatch full multi-channel notification (in-app, push & email) to the assigned agent
+- `POST /api/crm/recalculate-score`
+- `POST /api/crm/sync` — Read body for specific form ID
+- `POST /api/crm/update-stage` — Initialize admin client to securely bypass RLS for hierarchical checks and updates
+- `GET/POST /api/cron/agent-evals` — The paid tier is capped by default.
+- `GET /api/cron/agent-events` — Autonomous lead evaluation agent cron is strictly disabled to prevent runaway AI tokens.
+- `GET/POST /api/cron/analyze-campaigns` — Admin client to bypass RLS for background cron execution
+- `GET/POST /api/cron/auto-blog` — app/api/cron/auto-blog/route.ts
+- `GET/POST /api/cron/auto-generate` — Force dynamic execution to bypass Vercel static build cache
+- `GET/POST /api/cron/auto-generate-video` — 1.
+- `GET/POST /api/cron/auto-generate/festival` — 1.
+- `POST /api/cron/auto-generate/worker` — Force dynamic execution to bypass Vercel static build cache
+- `GET /api/cron/booking-reminders` — Force dynamic execution to bypass Vercel static build cache
+- `POST /api/cron/booking-reminders/worker` — Force dynamic execution to bypass Vercel static build cache
+- `GET /api/cron/ceo-digest` — FAIL-CLOSED CRON AUTH.
+- `GET /api/cron/ceo-rollups` — Nightly CEO rollup: one small row per tenant per day.
+- `GET/POST /api/cron/eod-report` — Force dynamic execution to bypass Vercel static build cache
+- `POST /api/cron/eod-report/worker` — Force dynamic execution to bypass Vercel static build cache
+- `GET/POST /api/cron/flows` — Who has work due right now?
+- `GET/POST /api/cron/harness-runner` — Housekeeping: dead-letter over-deadline runs and abandoned ones first.
+- `GET /api/cron/meta-ad-issues` — No notifications table / query failure must not stop the sweep.
+- `GET /api/cron/meta-warmup` — Initialize Supabase Admin
+- `GET/POST /api/cron/ops-watchdog` — A dry run is genuinely read-only.
+- `GET /api/cron/optimize-ads` — Cron job permanently disabled from modifying live Meta ad/campaign statuses.
+- `GET/POST /api/cron/pending-leads` — Force dynamic execution to bypass Vercel static build cache
+- `GET/POST /api/cron/recording-sweep` — Collect recordings the hangup callback could not.
+- `GET /api/cron/recurring-debit` — --- AUTH CHECK FOR CRON ---
+- `GET/POST /api/cron/remind-post` — 1.
+- `GET /api/cron/reminders` — Force dynamic execution to bypass Vercel static build cache
+- `POST /api/cron/reminders/worker` — Force dynamic execution to bypass Vercel static build cache
+- `GET /api/cron/routine-runner`
+- `GET /api/cron/subscription-reminders` — WhatsApp template names (approved on Nobogent WABA)
+- `GET/POST /api/cron/sync-meta-leads` — FAIL-CLOSED CRON AUTH.
+- `GET/POST /api/cron/video-watchdog` — syncVideoTasksForUser accepts an array of user ids and builds its own
+- `GET/POST /api/cron/voice-caller` — Refuse to run unauthenticated in production.
+- `POST /api/cron/voice-caller/worker` — Bypasses static build cache for Vercel deployment
+- `GET/POST /api/cron/website-builder` — Targeting one tenant.
+- `GET/POST /api/cron/whatsapp-broadcasts` — FAIL-CLOSED CRON AUTH.
+- `GET/POST /api/cron/whatsapp-followup` — Force dynamic execution to bypass Next.js static build cache
+- `GET/POST /api/cron/whatsapp-templates` — Connected tenants only.
+- `GET /api/debug-session`
+- `GET /api/demo/audio-status` — Inspect audio duration from WAV header byte rate (24000Hz 16-bit mono = 48,000 bytes/sec)
+- `GET /api/demo/creative-status` — Attempt to persist the creative to Cloudflare R2 for high availability & caching
+- `POST /api/demo/generate-creatives`
+- `GET /api/demo/lead-status` — Signed, not raw: the column is a key or a private-bucket path, neither of which a
+- `POST /api/demo/send-whatsapp` — Fallback high-resolution architectural photo for WhatsApp template header
+- `POST /api/demo/trigger-call` — Active virtual calling infrastructure
+- `GET /api/demo/video-status`
+- `GET/POST /api/demo/website`
+- `POST/DELETE /api/domains` — Helper to keep Supabase Auth uri_allow_list in sync with whitelabel domains
+- `GET/POST /api/facebook/callback` — Standardized dynamic baseUrl resolution matching connect route
+- `GET /api/facebook/connect` — Resolve dynamic baseUrl from host headers prioritizing public domain over internal proxies
+- `GET/POST /api/facebook/forms` — Resolve Target User ID
+- `GET /api/facebook/pages` — 1.
+- `POST /api/facebook/pixels` — 1.
+- `POST /api/facebook/subscribe`
+- `POST /api/feed/notify` — 1.
+- `GET /api/fetch-image` — app/api/fetch-image/route.ts
+- `GET /api/final-repair` — 1.
+- `GET/POST/PUT/DELETE /api/flows` — Helper to resolve effective user ID (supporting impersonation)
+- `GET/POST /api/flows/deliveries` — Whose queue this is.
+- `POST /api/flows/generate` — System Prompt for DeepSeek v4-flash to generate enterprise-grade automation flows
+- `GET/POST /api/flows/mcp` — MCP Tool Definitions for Nobogent Flow Builder
+- `POST /api/flows/start` — Resolve the flow and its owner.
+- `GET /api/force-sync` — Maintenance endpoint that mass-rewrites profiles.agency_id — super admin only.
+- `GET/POST /api/forms` — GET /api/forms — the account's registration forms, with how many people each has brought in.
+- `PATCH/DELETE /api/forms/:id` — PATCH /api/forms/[id] — edit a form (or switch it off).
+- `GET /api/forms/:id/registrations` — GET /api/forms/[id]/registrations — everyone who registered, as people, not as a number.
+- `GET/POST /api/forms/public/:slug` — The PUBLIC registration endpoint — no session, because the people registering do not have accounts.
+- `GET /api/gbp/audit/:id` — Also fetch associated campaign for white-label branding
+- `POST /api/gbp/audit/generate` — Resolve campaign to find agency_user_id
+- `GET/POST /api/gbp/campaigns` — If specific campaign slug requested
+- `POST /api/gbp/geotag` — Helper: Convert decimal degrees to rational DMS string format for EXIF GPS IFD
+- `GET /api/gbp/keywords/suggest`
+- `POST /api/gbp/optimize-ai` — Fetch existing target profile & suite data
+- `GET /api/gbp/places/search` — 1.
+- `GET/POST/DELETE /api/gbp/posts` — Accept both naming conventions.
+- `GET/POST /api/gbp/suite` — Determine target profile ID (with impersonation permission check)
+- `POST /api/gbp/website-audit` — Fetch website HTML with timeout
+- `GET /api/health/vision` — Presence, not the secret: enough to tell "not configured" from "configured but failing".
+- `GET/POST /api/inbound/line` — ---- 1.
+- `GET/POST /api/inventory` — 1.
+- `GET/POST/PUT/PATCH/DELETE /api/landing-page/edit`
+- `POST /api/landing-page/generate` — A page with no visible text after the tags are stripped is an empty box on a live URL.
+- `GET /api/linkedin/pages` — Resolve Target User ID (including impersonation)
+- `GET /api/manifest` — app/api/manifest/route.ts
+- `GET/POST /api/mcp` — The whole agent tool catalogue is reachable over HTTP here, including spend,
+- `POST /api/meta-ads` — adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/meta-ads/route.ts (New File)
+- `GET/POST /api/meta-ads/analyze-campaign` — Admin client to bypass RLS when performing service tasks
+- `GET /api/meta-ads/campaign-details` — Nested Graph API call: Fetch Campaign, its Ad Sets, its Ads, and dynamic insights (delivery stats) for each
+- `GET /api/meta-ads/campaign-insights` — Fetch aggregate insights, daily breakdown, ads list, campaign metadata, and ad-level insights in parallel
+- `GET /api/meta-ads/campaign-job-status` — The job must belong to the caller's workspace.
+- `GET /api/meta-ads/campaigns` — 1.
+- `GET /api/meta-ads/check-account` — has_payment_method requires restricted permissions and triggers OAuthException.
+- `POST /api/meta-ads/confirm-leadgen-tos`
+- `POST /api/meta-ads/create-pixel` — A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+- `GET/POST /api/meta-ads/custom-audiences` — Hashing Helpers for Meta Custom Audience User Uploads
+- `POST /api/meta-ads/delete-campaign` — A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+- `POST /api/meta-ads/generate-variations` — Fire off all tasks simultaneously
+- `POST /api/meta-ads/launch-campaign` — --- 0.
+- `POST /api/meta-ads/launch-remarketing` — Extend Vercel serverless function timeout for heavy Meta API operations
+- `GET /api/meta-ads/learning-status`
+- `POST /api/meta-ads/optimize-campaign` — A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+- `GET /api/meta-ads/page-lead-forms`
+- `POST /api/meta-ads/process-campaign-job` — This endpoint does the heavy Meta API work — runs long, doesn't face user-timeout
+- `POST /api/meta-ads/push-optimized-ads` — A browser session is the owner clicking; a Bearer caller (the agent) must hold a grant.
+- `POST /api/meta-ads/remarketing-strategy` — --- SUBSCRIPTION CHECK ---
+- `GET /api/meta-ads/search-interests` — Resolve token if not provided in query param
+- `GET /api/meta-ads/search-locations` — Older clients still send `token`; it is deliberately ignored.
+- `POST /api/meta-ads/update-campaign-node` — If updating an ad, fetch current ad status and creative from Meta first
+- `POST /api/meta-ads/update-status` — adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/meta-ads/update-status/route.ts
+- `GET /api/meta-ads/video-source` — Get profile Meta access token with hierarchy fallback
+- `GET /api/migrate-db` — This endpoint runs DDL through the service-role client over a plain GET,
+- `GET/PATCH/DELETE /api/notifications` — Check if current user is admin/super_admin or impersonating
+- `GET/POST/PATCH /api/notifications/preferences` — GET: Fetch notification preferences & admin status
+- `POST /api/onboarding/complete` — 1.
+- `POST /api/onboarding/extract-website` — Clean & normalize URL
+- `GET/POST/PUT/PATCH/DELETE /api/onboarding/status` — Who owns this workspace is not `user.id` for a team member, and there is only
+- `GET/POST /api/ops/ask` — ── who is asking
+- `GET/PATCH /api/ops/incidents` — Default is the live board, not the archive: an owner opening this wants to know what is
+- `GET /api/org-icon` — In-memory cache to serve repeated splash & icon requests with 0ms latency
+- `POST /api/payment/callback` — --- 1.
+- `POST /api/payment/custom-lead` — Standard lead capture from body
+- `POST /api/payment/initiate` — AdRolls Transaction ID
+- `POST /api/payment/razorpay/create-order` — Check if user has already purchased the trial package
+- `POST /api/payment/razorpay/verify` — 1.
+- `POST /api/payment/razorpay/webhook` — Verify webhook signature
+- `GET/POST /api/payment/redirect` — In standard PG redirect, PhonePe returns transaction parameters
+- `POST /api/payment/verify` — 1.
+- `POST /api/plugins/generate-webhook` — Admin client to bypass RLS
+- `POST /api/post-instagram` — adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/post-instagram/route.ts
+- `POST /api/post-social` — adrollsai/adrollsai/adrollsai-adrollsai-version3/app/api/post-social/route.ts
+- `POST /api/post-universal` — 1.
+- `POST /api/post/linkedin` — Resolve Target User ID
+- `GET/POST /api/profile/brand-kit`
+- `GET /api/profile/calendars`
+- `GET/POST /api/profile/creation-automation` — 1.
+- `GET /api/profile/history` — Resolve target account
+- `GET/POST /api/profile/pipeline-stages` — First, fetch current profile to obtain existing badges
+- `POST /api/profile/update` — Check R2 cache first
+- `POST /api/projects/allocate-delivery` — 1.
+- `GET /api/public/booking-profile`
+- `GET /api/public/booking/:lead_id`
+- `GET /api/public/website-data` — If e.g.
+- `POST /api/questions/enrich` — Each call costs a paid Gemini request, so it may not be anonymous.
+- `GET /api/questions/list` — If user session is unauthenticated or refreshing (e.g.
+- `POST /api/questions/resolve` — This route writes into a tenant's AI context and can place a real
+- `GET/POST /api/review/feedback` — Public POST endpoint to capture private review feedback (< 4 stars)
+- `POST /api/shared/booking/create` — Book appointment using central helper (handles Google Calendar, Meet link, Emails, Admin alerts, and WhatsApp confirmations)
+- `GET /api/shared/booking/profile`
+- `POST /api/shared/booking/public-create` — 1.
+- `GET /api/shared/booking/slots` — Load Host Profile
+- `POST /api/shared/capi-event` — 1.
+- `GET /api/shared/catalog` — Decode URL and normalize potential space-separated UUIDs
+- `POST /api/shared/inquiry` — Clean phone number
+- `POST /api/shared/landing-page/lead` — We use an admin client to bypass RLS so that external landing page submissions
+- `GET /api/subscription/usage` — Whose usage this is.
+- `GET/POST/PATCH/DELETE /api/team` — We use the Service Role key to securely bypass RLS for administrative tasks
+- `POST /api/team/create` — Initialize a privileged client for admin actions
+- `POST /api/team/credits/allocate` — This route moves credits with the service-role client and previously had
+- `POST /api/team/features` — Feature flags gate whole tabs.
+- `PATCH /api/team/update` — ── who is asking, and may they touch this member
+- `POST /api/test-notification` — Dispatch immediately to avoid Vercel 504 Timeouts
+- `POST /api/upload`
+- `POST /api/upload-scene`
+- `POST /api/upload/sign` — Native clients (the Flutter app) hold no SSR cookies, so they send
+- `POST /api/upload/video` — Run FFmpeg to compress the video
+- `POST /api/video/callback` — 1.
+- `POST /api/video/captions/generate` — 1.
+- `POST /api/video/concepts` — 1.
+- `POST /api/video/generate` — Call Cloud Run microservice first if configured
+- `POST /api/video/grok/tts`
+- `POST /api/video/render` — Create Supabase Admin client to manage credits
+- `POST /api/video/render/callback` — 1.
+- `POST /api/video/script` — 1.
+- `POST /api/video/sync` — 1.
+- `GET /api/video/thumbnail` — 1.
+- `POST /api/voice/audience-group` — Normalize and extract unique 10-digit phone numbers
+- `POST /api/voice/bill-call` — Bypassing RLS with Admin Key
+- `POST /api/voice/call` — Check if caller is an agent account
+- `GET/POST/PATCH/DELETE /api/voice/campaign` — Fetch campaigns using the server-side admin client (bypassing client RLS policies if impersonating)
+- `GET/POST /api/voice/campaign/progress` — Cadence: the caller ticks every 5 minutes and dials up to N per tenant per tick.
+- `POST /api/voice/campaign/start` — Fetch campaign details using admin client to bypass RLS select policy
+- `GET/POST /api/voice/demo-call` — Verify Super Admin privileges
+- `GET/POST /api/voice/kyc`
+- `GET /api/voice/numbers` — 1.
+- `POST /api/voice/post-call-notify` — 1.
+- `POST/DELETE /api/voice/provision` — Empty body for default 1-click assignment
+- `GET /api/voice/recording/stream` — Two ways in, and BOTH are now checked.
+- `GET /api/voice/sample` — 1.
+- `GET/POST /api/voice/settings` — Separate Twilio International number vs Vobiz Indian DID
+- `POST /api/voice/status-callback` — Delay helper
+- `POST /api/voice/test-call` — ── who is asking ────────────────────────────────────────────────────────────────────────────
+- `GET/POST /api/voice/tts-flash/call` — NOTE: profiles has no voice_vobiz_number column — the Vobiz caller ID
+- `POST /api/voice/tts-flash/preview`
+- `GET /api/voice/tts-flash/status` — The bridge stores the full transcript + latency profile as CALL_JSON.
+- `GET/POST /api/voice/tts-flash/voice`
+- `POST /api/voice/twiml` — Using service role client because this is a public webhook requested by Twilio
+- `POST /api/voice/vobiz/agent-call` — Native clients (the Flutter app) hold no SSR cookies, so they send
+- `POST /api/voice/vobiz/call`
+- `GET /api/voice/vobiz/numbers`
+- `GET/POST /api/voice/vobiz/status-callback` — Fetch lead and account profile to resolve correct Vobiz sub-account credentials
+- `GET/POST /api/voice/vobiz/tts-flash-xml` — Vobiz posts the call metadata as JSON/form on the answer webhook.
+- `GET/POST /api/voice/vobiz/xml` — URL searchParams fallback
+- `POST /api/web-push/subscribe` — A device subscription must belong to a signed-in user, and `ownerId` (the
+- `GET/POST /api/webhooks/99acres/:token` — Admin client — webhooks have no user session
+- `POST /api/webhooks/elevenlabs` — Webhook signature verification if secret and header are present
+- `GET/POST /api/webhooks/facebook` — P7 lead journey: ONE classifier for "opt-out" / "wants a human", and the
+- `GET/POST /api/webhooks/housing/:token` — Admin client — webhooks have no user session
+- `GET/POST /api/webhooks/magicbricks`
+- `GET/POST /api/webhooks/magicbricks/:token`
+- `GET /api/whatsapp/audiences` — GET /api/whatsapp/audiences — what can actually be broadcast to, with counts.
+- `GET /api/whatsapp/broadcast-audiences` — GET /api/whatsapp/broadcast-audiences — everything the audience builder can pick from, with counts.
+- `GET/POST /api/whatsapp/broadcasts` — If specific broadcastId stats requested
+- `POST /api/whatsapp/broadcasts/actions` — `email` is only available on the cookie path (the Bearer path verifies a token, not a profile),
+- `POST /api/whatsapp/broadcasts/preview` — POST /api/whatsapp/broadcasts/preview — how many people this audience reaches, and who they are.
+- `POST /api/whatsapp/broadcasts/worker` — Authorization: a valid cron / QStash secret, or an authenticated user
+- `GET/POST /api/whatsapp/chat` — Resolve the effective user ID and the appropriate DB client
+- `GET/POST/PUT/DELETE /api/whatsapp/flows` — Fetch properties to match names in frontend
+- `GET /api/whatsapp/health`
+- `GET /api/whatsapp/media-proxy` — Get user's WhatsApp access token
+- `POST /api/whatsapp/onboard` — 1.
+- `GET/POST /api/whatsapp/profile` — Resolve effective user ID (support impersonation for super_admin/agency)
+- `GET/POST/PUT/DELETE /api/whatsapp/question-flows` — Validate question structure
+- `GET/POST /api/whatsapp/send-products` — Resolve all associated team profile IDs for this workspace
+- `GET /api/whatsapp/status` — 1.
+- `GET/POST /api/whatsapp/templates` — Seeded local template list fallback for seamless developer sandbox experience
+- `POST /api/whatsapp/templates/auto-seed`
+- `POST /api/whatsapp/test-send` — Fetch WhatsApp credentials for the calling account (admin client: the token, not a cookie, decides).
+
+## /auth
+
+- `GET /auth/callback` — The destination rules live in lib/auth/redirects.ts: `/update-password` (which the login page asked
+
+## /shared
+
+- `GET /shared/:user_id/:slug` — 1.
+- `GET /shared/:user_id/properties` — 1.
+- `GET /shared/:user_id/properties/:id` — 1.
+
+## /website
+
+- `GET /website/:user_id` — Check if identifier is custom domain or uuid
+

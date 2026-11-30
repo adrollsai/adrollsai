@@ -98,18 +98,23 @@ void main() {
         noboDestinations.map((NoboDestination d) => d.label).toList(),
         <String>[
           'Analytics',
-          'Nobogent',
+          'Nobo AI',
+          'CEO',
           'Catalog',
           'Creation',
           'Ads',
           'CRM',
           'WhatsApp',
-          'GBP Suite',
-          'GBP Audit',
+          'Distribute',
           'Assets',
           'Profile',
         ],
       );
+      // Branch indices must stay aligned with the order, or the bar opens the
+      // wrong screen for every tab after the one that moved.
+      for (int i = 0; i < noboDestinations.length; i++) {
+        expect(noboDestinations[i].branchIndex, i);
+      }
     });
 
     noboTestWidgets('renders the scrollable bottom bar', (
@@ -120,8 +125,9 @@ void main() {
         Scaffold(
           body: const SizedBox.shrink(),
           bottomNavigationBar: NoboBottomNav(
-            currentIndex: 2,
-            onSelected: (_) {},
+            destinations: noboDestinations,
+            selectedBranchIndex: 3,
+            onBranchSelected: (_) {},
           ),
         ),
         platform: NoboPlatformKind.android,

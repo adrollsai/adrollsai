@@ -17,19 +17,37 @@ export async function POST(request: Request) {
         process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
 
-    let user = null;
+    /**
+     * WHO IS CALLING, AND MAY THEY SPEND?
+     *
+     * v2 gated this action by wrapping the agent's TOOL. v3 has no tools — it acts by calling this
+     * endpoint — so the gate belongs here. A browser session is a human clicking Launch, and the click
+     * is the consent. A Bearer token, which is the only thing the agent's sandbox can present, must
+     * carry an approval a human granted.
+     */
+    const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+
+    let actionAuth: { userId: string; via: 'cookie' | 'bearer' } | null = null;
     const mockUserHeader = request.headers.get('X-Mock-User');
     if (mockUserHeader && !process.env.VERCEL) {
-        user = { id: mockUserHeader };
+        actionAuth = { userId: mockUserHeader, via: 'cookie' };
     } else {
-        const clientSupabase = await createClient();
-        const { data: { user: authUser } } = await clientSupabase.auth.getUser();
-        user = authUser;
+        actionAuth = await resolveActionCaller(request, supabaseAdmin);
     }
 
-    if (!user) {
+    if (!actionAuth) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    const approval = await requireApprovalFor(supabaseAdmin, actionAuth, 'ad_spend');
+    if (!approval.ok) {
+        return NextResponse.json(
+            { error: approval.reason, approvalRequired: true, actionType: 'ad_spend' },
+            { status: 403 },
+        );
+    }
+
+    const user: { id: string } | null = { id: actionAuth.userId };
 
     // --- 0. Resolve Target User ID ---
     const url = new URL(request.url);

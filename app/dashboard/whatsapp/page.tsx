@@ -161,7 +161,10 @@ export default function AutomationPage() {
         const bodyComp = t.components?.find((c: any) => c.type === 'BODY' || c.type === 'body');
         if (bodyComp?.text) {
           const cleanTplBody = bodyComp.text.replace(/\{\{\d+\}\}/g, '').trim();
-          if (cleanTplBody && text.includes(cleanTplBody.slice(0, 35))) return true;
+          if (!cleanTplBody) return false;
+          // Short template bodies (e.g. "test") must match the full message, not a substring like "latest".
+          if (cleanTplBody.length < 15) return text.trim() === cleanTplBody;
+          if (text.includes(cleanTplBody.slice(0, 35))) return true;
         }
         return false;
       });
