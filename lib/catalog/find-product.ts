@@ -233,10 +233,9 @@ export function judgeMatches(matches: Array<{ score: number }>): MatchVerdict {
  * and forbids the five-script spiral that made one session unusable.
  */
 export const CATALOGUE_LOOKUP_RULE =
-  'When the owner names a project, property or product, it is almost always in `properties.configurations.tags` — ' +
-  '`properties` has NO tags column, and the title is generic ("4+1BHK Luxury Apartment"). Owners misspell their ' +
-  'own projects ("Gulnar" for "Gulnaar"), so NEVER match the whole name: read the catalogue once ' +
-  '(`select=id,title,description,configurations`) and run `findCatalogueMatches(query, rows)` from ' +
-  '`repo/lib/catalog/find-product.ts`, which reads tags through the app\'s own reader and tolerates a doubled ' +
-  'or dropped letter. One lookup, not five scripts. If it returns nothing, say you looked in the catalogue and ' +
-  'ask them for the name as it appears under Products & Services — do not conclude their project does not exist.';
+  'The name is almost never the title — `properties` has no tags column, and the real project name lives in ' +
+  '`configurations.tags`. Owners misspell their own projects ("Gulnar" for "Gulnaar"), so never match the whole ' +
+  'name: read the catalogue once and run `findCatalogueMatches(query, rows)` from ' +
+  '`repo/lib/catalog/find-product.ts`, which reads tags via the app\'s own reader and tolerates a wrong letter. ' +
+  'One lookup, not five scripts. If it finds nothing, say you looked under Products & Services and ask for the ' +
+  'name there — never tell an owner their own project does not exist.';

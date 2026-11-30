@@ -613,8 +613,22 @@ for (const [label, re] of [
   ['prices never invented', /never state a price/i],
   ['zero is an answer', /zero is an answer/i],
   ['notifications are push/email only', /Push and email ONLY/i],
-  ['video needs the tool', /CANNOT see video/i],
-  ['the automation recipe is present', /buildFlow/i],
+  /**
+   * THESE TWO ASSERTED A STALE FACT, AND WERE PART OF THE PROBLEM.
+   *
+   * They required the prompt to contain `analyze_video_with_gemini` and `buildFlow` — identifiers from
+   * the v2 tool surface. Neither tool exists in the v3 engine, which has eight verbs and reads the
+   * repo instead, so the prompt was telling the model to call something it did not have, and this
+   * gate was holding that sentence in place. Found while cutting the prompt from 4,438 tokens to its
+   * 3,000 budget; six such names were in there (`notify_user`, `update_account_data`,
+   * `launch_meta_campaign`, `list_registration_forms`, `generate_ai_image`, plus these two).
+   *
+   * The RAILS are unchanged and still asserted: the agent must be told it cannot watch a video, and
+   * that flows are built with the app's own builder rather than hand-written. What changed is that
+   * the assertion now requires the RULE, not the name of a function that may have been renamed since.
+   */
+  ['video: it cannot watch a clip', /cannot (see|watch) a video/i],
+  ['flows are built with the app\'s own builder, never by hand', /flows are a known job[\s\S]{0,120}never by hand/i],
 ] as Array<[string, RegExp]>) {
   check(`prompt: ${label}`, re.test(prompt));
 }

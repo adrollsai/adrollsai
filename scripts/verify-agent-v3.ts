@@ -23,7 +23,7 @@ import {
   WORKSPACE,
 } from '../lib/agent/engine/workspace';
 import { assessProof, claimsCompletion } from '../lib/agent/engine/proof';
-import { SHAPE_BUDGETS, classifyTask, deadlineNudge, describeTurn, midTurnNudge, wanderNudge } from '../lib/agent/engine/loop';
+import { RUNAWAY_STEP_CEILING, SHAPE_BUDGETS, classifyTask, deadlineNudge, describeTurn, midTurnNudge, wanderNudge } from '../lib/agent/engine/loop';
 import { buildSystemPrompt } from '../lib/agent/engine/prompt';
 
 let passed = 0;
@@ -284,44 +284,49 @@ for (const [prompt, want] of shapeCases) {
     return got === want ? true : `got ${got}`;
   });
 }
-check('a look task cannot exceed its budget', () => {
-  // 14, measured twice. 6 and 10 both cut a MULTI-TABLE question off mid-query, which produced an
-  // honest "I won't quote a count I haven't read" — the right sentence, from the wrong cause. A budget
-  // below the floor cost of a legitimate question is a bug, not a brake. See SHAPE_BUDGETS.
-  const b = SHAPE_BUDGETS.look;
-  return b.maxSteps <= 14 && b.budgetMs <= 180_000 ? true : `look budget is ${JSON.stringify(b)}`;
-});
 /**
- * The build shapes must be able to finish a real job.
+ * THE SHAPE IS NOT A CAP ANY MORE — and these assertions say so.
  *
- * Measured floor, not a guess: a real poster request ("make a creative like this", with a reference
- * attached) took 95 tool calls — 9 of them lost to a workspace path bug and 5 to re-reading the map.
- * At the old 25 it could not finish inside one turn by construction, so it ran as four slices and
- * the owner was told nothing at the end of each. 60 is that job with one honest continuation in
- * reserve, and the time budgets below are what actually stop a runaway.
+ * The old ones pinned `look.maxSteps <= 14` and `make.maxSteps >= 60`, i.e. they were arguing about
+ * the size of the counter. The counter was the bug: a poster job that needs ~90 calls was cut at 25 by
+ * arithmetic, ran as four slices, and left the owner with silence at the end of each. A measurement
+ * cannot tell "nearly finished" from "no such thing", so both ended the same way.
+ *
+ * What must be true now:
+ *   1. the shape carries an EXPECTED cost (measured, used for pacing and logs), not a ceiling;
+ *   2. exactly one hard ceiling exists, and it is far above any real job — so it can only mean "this
+ *      run looped", which is a different event from "the work needed more room";
+ *   3. the caller's cap (the durable worker's slice limit) does not silently undercut it again.
  */
-check('a build is given room to finish a measured job', () => {
-  const b = SHAPE_BUDGETS.make;
-  return b.maxSteps >= 60 ? true : `make budget is ${JSON.stringify(b)} — a 95-call poster job cannot fit`;
+check('the shape describes an expected cost, not a ceiling', () => {
+  const b = SHAPE_BUDGETS.make as unknown as Record<string, unknown>;
+  if ('maxSteps' in b) return 'a shape still carries maxSteps — that is the counter this removes';
+  return typeof b.expectedSteps === 'number' && b.expectedSteps > 0 ? true : `expectedSteps is ${b.expectedSteps}`;
 });
-check('the worker slice cap does not silently undercut the shape budgets', () => {
+check('the runaway ceiling is far above any real job', () => {
+  const biggestReal = Math.max(...Object.values(SHAPE_BUDGETS).map((b) => b.expectedSteps));
+  // The largest measured real job was 97 calls. The ceiling must be well clear of that.
+  return RUNAWAY_STEP_CEILING >= 200 && RUNAWAY_STEP_CEILING > biggestReal * 2
+    ? true
+    : `ceiling ${RUNAWAY_STEP_CEILING} vs biggest expected ${biggestReal}`;
+});
+check('the worker slice cap does not silently undercut the runaway ceiling', () => {
   /**
-   * `runEngineTurn` takes `Math.min(shapeBudget, maxStepsPerSessionCap)`, and the durable worker's
-   * slice limit IS the cap. It sat at 30 while shapes asked for more, which made every shape budget
-   * above 30 decorative — so this asserts the two numbers agree, in the file where the cap lives.
+   * `runEngineTurn` takes `Math.min(callerCap, maxStepsPerSessionCap)`, and the durable worker's slice
+   * limit IS the caller cap. It sat at 30 while shapes asked for 60, which made the shape numbers
+   * decorative. A worker cap below the ceiling would bring the counter straight back.
    */
   const src = readFileSync('app/api/cron/harness-runner/route.ts', 'utf8');
   const m = src.match(/DEFAULT_SLICE_MAX_STEPS\s*=\s*envInt\([^,]+,\s*(\d+)\)/);
   if (!m) return 'could not read DEFAULT_SLICE_MAX_STEPS from the worker route';
   const cap = Number(m[1]);
-  const biggestShape = Math.max(...Object.values(SHAPE_BUDGETS).map((b) => b.maxSteps));
-  return cap >= biggestShape
+  return cap >= RUNAWAY_STEP_CEILING
     ? true
-    : `the worker caps a slice at ${cap} steps while a shape asks for ${biggestShape} — the shape budget is decorative`;
+    : `the worker caps a slice at ${cap} steps while the engine ceiling is ${RUNAWAY_STEP_CEILING}`;
 });
-check('no shape is given room to run for hours', () => {
+check('time is still a real brake, because a turn holds a lease', () => {
   const worst = Math.max(...Object.values(SHAPE_BUDGETS).map((b) => b.budgetMs));
-  return worst <= 900_000 ? true : `longest budget is ${worst}ms`;
+  return worst <= 900_000 ? true : `longest time budget is ${worst}ms`;
 });
 
 console.log('\n── the proof gate ──');
@@ -398,30 +403,42 @@ check('a productive run does not trigger the brake', () => {
   return wanderNudge(steps, new Set()) === null ? true : 'fired on a healthy run';
 });
 
-console.log('\n── the deadline brake ──');
+console.log('\n── the deadline brake (time-driven, since steps are no longer a cap) ──');
 check('nothing is said at the start of a turn', () => {
-  const n = deadlineNudge({ taken: 1, maxSteps: 10, elapsedMs: 1000, budgetMs: 100_000, sent: new Set() });
+  const n = deadlineNudge({ taken: 1, expectedSteps: 14, elapsedMs: 1000, budgetMs: 100_000, sent: new Set() });
   return n === null ? true : `fired too early: ${n}`;
 });
-check('60% of the budget triggers a checkpoint nudge', () => {
-  const n = deadlineNudge({ taken: 6, maxSteps: 10, elapsedMs: 1000, budgetMs: 100_000, sent: new Set() });
-  return n && /used 6 of 10 steps/.test(n) ? true : `got ${n}`;
+check('60% of the TIME budget triggers a checkpoint nudge', () => {
+  const n = deadlineNudge({ taken: 6, expectedSteps: 14, elapsedMs: 61_000, budgetMs: 100_000, sent: new Set() });
+  return n && /Check yourself/.test(n) ? true : `got ${n}`;
 });
-check('85% tells it to answer or state the absence', () => {
-  const n = deadlineNudge({ taken: 9, maxSteps: 10, elapsedMs: 1000, budgetMs: 100_000, sent: new Set() });
-  return n && /nearly out of room/i.test(n) && /does not exist|cannot be done/i.test(n) ? true : `got ${n}`;
+check('85% of the time budget tells it to answer or state the absence', () => {
+  const n = deadlineNudge({ taken: 9, expectedSteps: 14, elapsedMs: 86_000, budgetMs: 100_000, sent: new Set() });
+  return n && /nearly out of time/i.test(n) && /does not exist|cannot be done/i.test(n) ? true : `got ${n}`;
 });
-check('a fast turn is warned on steps even when time is short of the mark', () => {
-  const n = deadlineNudge({ taken: 9, maxSteps: 10, elapsedMs: 10, budgetMs: 900_000, sent: new Set() });
-  return n && /nearly out of room/i.test(n) ? true : `got ${n}`;
+/**
+ * THE ASSERTION THAT PINNED THE OLD BEHAVIOUR, INVERTED ON PURPOSE.
+ *
+ * It used to read "a fast turn is warned on steps even when time is short of the mark" — i.e. it
+ * required that burning steps alone forced a wrap-up. That is exactly the counter that killed the
+ * poster job, and its removal is the point of this change. A turn that has used a lot of steps and
+ * little time must NOT be told to stop: it is working.
+ */
+check('burning steps with time still on the clock does NOT trigger a wrap-up', () => {
+  const n = deadlineNudge({ taken: 90, expectedSteps: 14, elapsedMs: 10_000, budgetMs: 900_000, sent: new Set() });
+  return n === null ? true : `it told a working turn to stop: ${n}`;
 });
-check('a time-bound turn is warned on elapsed time too', () => {
-  const n = deadlineNudge({ taken: 1, maxSteps: 30, elapsedMs: 950, budgetMs: 1000, sent: new Set() });
-  return n && /nearly out of room/i.test(n) ? true : `got ${n}`;
+check('but it does say where it is, once time is half gone', () => {
+  const n = deadlineNudge({ taken: 90, expectedSteps: 14, elapsedMs: 600_000, budgetMs: 900_000, sent: new Set() });
+  return n && /used 90 steps/.test(n) ? true : `got ${n}`;
+});
+check('a time-bound turn is warned on elapsed time', () => {
+  const n = deadlineNudge({ taken: 1, expectedSteps: 30, elapsedMs: 950, budgetMs: 1000, sent: new Set() });
+  return n && /nearly out of time/i.test(n) ? true : `got ${n}`;
 });
 check('each deadline nudge fires only once', () => {
   const sent = new Set(['deadline-late', 'deadline-early']);
-  return deadlineNudge({ taken: 10, maxSteps: 10, elapsedMs: 1000, budgetMs: 1000, sent }) === null
+  return deadlineNudge({ taken: 10, expectedSteps: 10, elapsedMs: 1000, budgetMs: 1000, sent }) === null
     ? true
     : 'repeated';
 });
@@ -430,12 +447,12 @@ check('the deadline brake outranks the search brakes', () => {
   const n = midTurnNudge({
     steps: emptySearchSteps,
     taken: 9,
-    maxSteps: 10,
-    elapsedMs: 1000,
-    budgetMs: 100_000,
+    expectedSteps: 10,
+    elapsedMs: 900,
+    budgetMs: 1000,
     sent,
   });
-  return n && /nearly out of room/i.test(n) ? true : `got ${n}`;
+  return n && /nearly out of time/i.test(n) ? true : `got ${n}`;
 });
 
 console.log('\n── read-before-write ──');

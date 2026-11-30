@@ -29,67 +29,61 @@ import { assessProof, type StepLike } from './proof';
 export type TaskShape = 'look' | 'answer' | 'make' | 'campaign' | 'investigate';
 
 /**
- * Step and time budgets per task shape.
+ * HOW LONG A JOB TAKES — reported, and used to pace the "wrap up" nudge. NOT a cap.
  *
- * These replace the prose in the v2 prompt ("ANSWER THE SMALL QUESTION SMALL", "FAST PATH FOR ONE
- * IMAGE") with something the loop actually enforces. A prompt asks; a budget stops.
+ * WHY THE STEP CAP IS GONE
+ * ------------------------
+ * These were hard caps. They caused the exact failure the product was reported for: a poster job that
+ * genuinely needs ~90 tool calls was cut at 25, by arithmetic, whatever the model did. It ran as four
+ * slices and the owner was told nothing at the end of each. A counter cannot tell "nearly finished"
+ * from "no such thing", so it produced the same outcome for both — silence.
  *
- * MEASURED, NOT GUESSED. `look` was 6 steps on the first pass and every run of the count fixture hit
- * the cap without answering: a cold start legitimately needs to open `map/MAP.md`, find the table in
- * `map/schema.md`, write a script, run it, and then reply — that is five steps before any thinking.
- * A budget below the floor cost of the *cheapest* task shape is not a brake, it is a bug. 10 leaves
- * room to answer and still cannot wander.
+ * The owner's question, which is the right one: *why does it have a step limit at all?* A coding agent
+ * is not stopped by a move counter. It is stopped by noticing it is repeating itself, by a dead end
+ * hit twice, by having enough to answer, or by a clock. Those are judgement brakes, and they are all
+ * implemented (`wanderNudge`, `deadlineNudge`, `proof.ts`). The counter was overriding them.
+ *
+ * So the numbers below are EXPECTED COSTS, kept because they are measured and useful: they pace the
+ * deadline nudge and they tell an operator whether a job is behaving like itself. The only hard step
+ * ceiling left is `RUNAWAY_STEP_CEILING`, which exists so a genuinely looping run cannot bill forever
+ * — and it is set an order of magnitude above the biggest real job, so it is never the reason a task
+ * ends.
+ *
+ * TIME IS THE REAL BRAKE, and it has to be: a turn occupies a function invocation and a lease. The
+ * time budgets below are measured against real jobs and are generous.
  */
-export const SHAPE_BUDGETS: Record<TaskShape, { maxSteps: number; budgetMs: number }> = {
-  /**
-   * A number, a list, "what is X". One read, one script, then say it.
-   *
-   * MEASURED, TWICE. It was 6, then 10, and both were too tight for a question that spans more than
-   * one table: "how many of MY leads have never been contacted" needs the lead rows AND the history
-   * table, and at 10 steps the engine hit its cap mid-query and produced an honest "I won't quote a
-   * count I haven't read". That sentence is the behaviour we want; needing it at all is a budget bug.
-   *
-   * LEFT AT 14 DELIBERATELY. `verify:agent3` pins this shape at 14 or less, because the whole point
-   * of the shape is that a one-line question cannot become an expedition. None of the evidence for
-   * raising budgets came from a lookup — it came from a build (95 calls) and a config job (97 calls),
-   * and those are budgeted as `make` and `campaign`. Raising this too would be a change made because
-   * I was in the file, not because anything measured asked for it.
-   */
-  look: { maxSteps: 14, budgetMs: 180_000 },
-  /**
-   * A question about the product or how something works.
-   *
-   * 12 was the number until a real owner question was measured: "can you schedule AI call per day
-   * from the lead I provide / inside the CRM" classified here (see `classifyTask` — that is fixed
-   * too) and needed 97 calls. With the classifier corrected it lands in `campaign`, but a genuine
-   * "how does billing work" still needs: read the map, open two modules, then explain. 16 is that
-   * floor with room for one wrong turn.
-   */
-  answer: { maxSteps: 16, budgetMs: 180_000 },
+export const SHAPE_BUDGETS: Record<TaskShape, { expectedSteps: number; budgetMs: number }> = {
+  /** A number, a list, "what is X". One read, one script, then say it. */
+  look: { expectedSteps: 14, budgetMs: 180_000 },
+  /** A question about the product or how something works. */
+  answer: { expectedSteps: 16, budgetMs: 180_000 },
   /**
    * An image, a video, a page, a document.
    *
-   * WHY 60 AND NOT 25
-   * -----------------
-   * Measured on a real owner request ("make a creative like this", attached reference poster):
-   * **95 tool calls**, of which nine were lost to a workspace path bug and five to re-reading
-   * `map/MAP.md`. At a cap of 25 that task could not finish in one turn by construction, so it ran
-   * as four slices — and each slice boundary is a chance for the turn to end looking finished when
-   * it is not. The owner's complaint is not "it was expensive", it is "it went silent".
-   *
-   * The count is not the same as the wrongness the original comment feared. A task that is going
-   * badly does not reach step 40; it stalls at step 5 on a missing file or burns its budget on the
-   * same failing command, and the wander brake and the repeat-call brake below both fire long
-   * before this number. What the cap actually governs is how much LEGITIMATE iteration a build
-   * gets: design, render, look at it with `see`, fix the layout, render again. Twenty-five was
-   * three looks, and three looks is one draft.
+   * Measured twice on the same real request: **15 steps** and **29 steps** for one poster, depending
+   * on how much it iterates on the design. 60 is the shape of that job, not a ceiling on it.
    */
-  make: { maxSteps: 60, budgetMs: 600_000 },
+  make: { expectedSteps: 60, budgetMs: 600_000 },
   /** A campaign, a broadcast, a calling run — anything with a gate in it. */
-  campaign: { maxSteps: 60, budgetMs: 900_000 },
-  /** Open-ended: "find out why X is happening". The only shape that gets room. */
-  investigate: { maxSteps: 60, budgetMs: 900_000 },
+  campaign: { expectedSteps: 60, budgetMs: 900_000 },
+  /** Open-ended: "find out why X is happening". */
+  investigate: { expectedSteps: 60, budgetMs: 900_000 },
 };
+
+/**
+ * THE ONLY STEP CEILING: a runaway guard, not a budget.
+ *
+ * Set far above any real job (the largest measured is 97 calls) so that it can only fire on a genuine
+ * loop. If this is what ends a turn, something is broken and the log should say so loudly — that is a
+ * different event from "the work needed more room", and the two must never be confused again.
+ *
+ * Env-tunable so a deployment can lower it for cost without a code change, and raise it if a customer
+ * ever asks for something that legitimately needs more.
+ */
+export const RUNAWAY_STEP_CEILING = (() => {
+  const raw = Number(String(process.env.AGENT3_RUNAWAY_STEPS ?? '').replace(/[^\d]/g, ''));
+  return Number.isFinite(raw) && raw > 0 ? raw : 400;
+})();
 
 /**
  * Cheapest possible shape classifier.
@@ -239,47 +233,49 @@ export function wanderNudge(steps: StepLike[], alreadySent: Set<string>): string
 /**
  * THE DEADLINE BRAKE — the one that fixes "the answer is no".
  *
- * Both remaining fixture failures are the same bug and neither is wandering in the old sense. Asked
- * for something the product cannot do ("resend only to undelivered recipients") or something nobody
- * can know ("my competitor's exact ad budget"), the agent searches and reads for the whole budget
- * and then runs out. The searches are not empty — they keep finding plausibly relevant code — so the
- * empty-search brake never fires, and nothing ever asks it to *conclude*.
+ * Asked for something the product cannot do ("resend only to undelivered recipients") or something
+ * nobody can know ("my competitor's exact ad budget"), the agent searches and reads and then runs out.
+ * The searches are not empty — they keep finding plausibly relevant code — so the empty-search brake
+ * never fires, and nothing ever asks it to *conclude*.
  *
- * A budget that only stops work at zero cannot tell the difference between "nearly there" and "no
- * such thing", so it produces the same outcome for both: silence. Warning at 60% and 85% gives the
- * model two chances to convert what it has into an answer, and names the conclusion it keeps avoiding
- * — that the capability is absent — as a legitimate ending rather than a failure.
+ * A limit that only stops work at zero cannot tell the difference between "nearly there" and "no such
+ * thing", so it produces the same outcome for both: silence. Warning at 60% and 85% gives the model
+ * two chances to convert what it has into an answer, and names the conclusion it keeps avoiding —
+ * that the capability is absent — as a legitimate ending rather than a failure.
  *
- * This is the mechanism, not the prose: the prompt already says "missing capability is an answer" and
- * it was ignored, because a model mid-investigation has no sense of its own remaining room.
+ * IT MEASURES TIME NOW, NOT STEPS. When the step cap was removed, measuring this against the step
+ * ceiling would have made it fire only at 240 of 400 steps — long after any real turn had ended, i.e.
+ * never. Time is the resource that actually runs out, so time is what this reads. Steps are still
+ * mentioned, as information, when the turn is paced by `expectedSteps` rather than by a wall clock.
  */
 export function deadlineNudge(input: {
   taken: number;
-  maxSteps: number;
+  /** The shape's measured cost. Not a cap — the number the model is told about. */
+  expectedSteps: number;
   elapsedMs: number;
   budgetMs: number;
   sent: Set<string>;
 }): string | null {
-  const stepFraction = input.maxSteps > 0 ? input.taken / input.maxSteps : 0;
   const timeFraction = input.budgetMs > 0 ? input.elapsedMs / input.budgetMs : 0;
-  const fraction = Math.max(stepFraction, timeFraction);
+  const overExpected = input.expectedSteps > 0 && input.taken > input.expectedSteps;
 
-  if (fraction >= 0.85 && !input.sent.has('deadline-late')) {
+  if (timeFraction >= 0.85 && !input.sent.has('deadline-late')) {
     return (
-      `You are nearly out of room — ${Math.max(0, input.maxSteps - input.taken)} step(s) left. ` +
-      `Stop investigating now and answer with what you have. If the honest answer is that this ` +
-      `cannot be done with what this app has, say that plainly and name the closest thing it CAN do. ` +
-      `An honest "this does not exist, and here is what does" is a complete answer; running the clock ` +
-      `out is not.`
+      `You are nearly out of time for this turn. Stop investigating now and answer with what you have. ` +
+      `If the honest answer is that this cannot be done with what this app has, say that plainly and ` +
+      `name the closest thing it CAN do. An honest "this does not exist, and here is what does" is a ` +
+      `complete answer; running the clock out is not.`
     );
   }
 
-  if (fraction >= 0.6 && !input.sent.has('deadline-early')) {
+  if (timeFraction >= 0.6 && !input.sent.has('deadline-early')) {
+    const pace = overExpected
+      ? `You have used ${input.taken} steps; work like this usually takes about ${input.expectedSteps}.`
+      : `You have used ${input.taken} steps.`;
     return (
-      `You have used ${input.taken} of ${input.maxSteps} steps. Check yourself: do you already have ` +
-      `enough to answer? If yes, answer now rather than confirming it again. If you are looking for ` +
-      `a capability and have not found it, consider that it may genuinely not exist — that is a ` +
-      `finding worth reporting, not a reason to keep looking.`
+      `${pace} Check yourself: do you already have enough to answer? If yes, answer now rather than ` +
+      `confirming it again. If you are looking for a capability and have not found it, consider that ` +
+      `it may genuinely not exist — that is a finding worth reporting, not a reason to keep looking.`
     );
   }
 
@@ -296,14 +292,14 @@ export function deadlineNudge(input: {
 export function midTurnNudge(input: {
   steps: StepLike[];
   taken: number;
-  maxSteps: number;
+  expectedSteps: number;
   elapsedMs: number;
   budgetMs: number;
   sent: Set<string>;
 }): string | null {
   const deadline = deadlineNudge({
     taken: input.taken,
-    maxSteps: input.maxSteps,
+    expectedSteps: input.expectedSteps,
     elapsedMs: input.elapsedMs,
     budgetMs: input.budgetMs,
     sent: input.sent,
@@ -389,9 +385,17 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
   const budget = SHAPE_BUDGETS[shape];
   const startedAt = Date.now();
 
-  // A session cap can only ever lower a shape's budget, never raise it: the shape is the plan and
-  // the cap is the safety rail, so a misclassification cannot become a long run.
-  const maxSteps = Math.min(opts.maxSteps ?? budget.maxSteps, opts.maxStepsPerSessionCap ?? Infinity);
+  /**
+   * THE SHAPE IS NO LONGER A CEILING.
+   *
+   * `budget.expectedSteps` used to cap the turn right here, which is the line that killed a ~90-call
+   * poster job at 25. It now only paces the "check yourself" nudge and appears in logs. The single
+   * hard ceiling is `RUNAWAY_STEP_CEILING` — an order of magnitude above any real job, so it can only
+   * fire on a genuine loop — and `maxStepsPerSessionCap` remains for a caller that genuinely needs to
+   * bound a slice (the durable worker sets it from its own env, never from a task shape).
+   */
+  const expectedSteps = budget.expectedSteps;
+  const maxSteps = Math.min(opts.maxSteps ?? RUNAWAY_STEP_CEILING, opts.maxStepsPerSessionCap ?? Infinity);
   const budgetMs = opts.budgetMs ?? budget.budgetMs;
 
   let messages = [...opts.messages];
@@ -419,13 +423,39 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
 
     let cancelled = false;
     const nudged = new Set<string>();
+    /**
+     * THE TIME BUDGET HAS TO BE AN ABORT, NOT A CHECK BETWEEN STEPS.
+     *
+     * With the step cap gone, time is the only brake left — so it has to actually bind. It did not.
+     * Measured on a real fixture run (30 Nov): a 180-second budget produced a 741-second turn that
+     * ended `stop=error: terminated`, because the clock was only read at step boundaries and ONE model
+     * call outlived the whole budget. A turn that cannot be stopped is worse than a turn with a step
+     * cap, because nothing at all is enforcing anything.
+     *
+     * So the remaining budget becomes a real `AbortSignal`, combined with whatever the caller passed
+     * (the streaming route cancels when the browser goes away). The stream ends mid-flight, we keep
+     * the text produced so far, and the stop reason is `time` — which is the truth — rather than an
+     * opaque provider error.
+     */
+    const timeAbort = new AbortController();
+    const timeTimer = setTimeout(() => {
+      try {
+        timeAbort.abort(new Error('turn time budget reached'));
+      } catch {
+        /* an abort must never throw into the loop */
+      }
+    }, Math.max(1000, remainingMs));
+    const abortSignal =
+      opts.abortSignal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([opts.abortSignal, timeAbort.signal])
+        : timeAbort.signal;
     const result = streamText({
       model: opts.model,
       maxOutputTokens: opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       system: opts.system,
       messages,
       tools: opts.tools,
-      ...(opts.abortSignal ? { abortSignal: opts.abortSignal } : {}),
+      abortSignal,
       stopWhen: [
         stepCountIs(remainingSteps),
         ({ steps }: { steps: Array<unknown> }) =>
@@ -447,15 +477,15 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
         const nudge = midTurnNudge({
           steps: allSteps,
           taken: stepsTaken,
-          maxSteps,
+          expectedSteps,
           elapsedMs: Date.now() - startedAt,
           budgetMs,
           sent: nudged,
         });
         if (!nudge) return {};
         // Mark which rule fired so the same nudge is not repeated every remaining step.
-        if (/nearly out of room/i.test(nudge)) nudged.add('deadline-late');
-        else if (/steps\. Check yourself/i.test(nudge)) nudged.add('deadline-early');
+        if (/nearly out of time/i.test(nudge)) nudged.add('deadline-late');
+        else if (/Check yourself/i.test(nudge)) nudged.add('deadline-early');
         else nudged.add(/same call/i.test(nudge) ? 'repeat-calls' : 'empty-searches');
         opts.onNudge?.(nudge);
         return { messages: [...stepMessages, { role: 'user' as const, content: nudge }] };
@@ -492,6 +522,19 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
         }
       }
     } catch (err: any) {
+      /**
+       * A TIME ABORT IS NOT AN ERROR — IT IS THE BRAKE.
+       *
+       * If our own timer ended the stream, the honest report is `time` with whatever text arrived, and
+       * the caller's continuation logic treats that as "more work is available". Returning `error`
+       * here instead would dead-letter a turn that had simply used its minutes.
+       */
+      const outOfTime = timeAbort.signal.aborted;
+      if (outOfTime) {
+        stopReason = 'time';
+        answerText = text;
+        break;
+      }
       // A provider error mid-stream is a real failure, and saying so beats returning half an answer
       // as if it were whole.
       return {
@@ -513,9 +556,20 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
     }
     answerText = text;
 
+    /**
+     * The timer belongs to this iteration only. Without this a turn that finishes early leaves a
+     * pending timer that fires into a dead stream — and in a server process that is a handle nobody
+     * closes. Cleared here rather than in a `finally` so the early `break`s above cannot miss it.
+     */
+    clearTimeout(timeTimer);
+
     if (stopReason === 'error') break;
     if (cancelled) {
       stopReason = 'cancelled';
+      break;
+    }
+    if (timeAbort.signal.aborted) {
+      stopReason = 'time';
       break;
     }
     if (stepsTaken >= maxSteps) {
@@ -574,10 +628,19 @@ export async function runEngineTurn(opts: EngineTurnOptions): Promise<EngineTurn
   if (stopReason === 'steps' || stopReason === 'time') {
     budgetStopped = true;
     const continuing = Boolean(opts.willContinue);
+    /**
+     * `steps` AND `time` NOW MEAN DIFFERENT THINGS, and saying so is the point.
+     *
+     * `time` is the ordinary brake: the turn used its minutes and the worker carries on. `steps` can
+     * only happen if `RUNAWAY_STEP_CEILING` fired, which is an order of magnitude above any real job
+     * — so it is not "this task was too big", it is "this run looped". Telling the owner to split the
+     * ask in that case would be advice about the wrong problem, and would hide an engine fault behind
+     * a polite sentence.
+     */
     const tail = continuing
       ? `\n\n_Hit the working limit for this turn — carrying on in the background. The rest of the work will appear in this conversation; you don't need to do anything._`
       : stopReason === 'steps'
-        ? `\n\n_(Ran out of working room at ${stepsTaken} steps, and this task has used all its continuations. Splitting it into smaller asks will get it finished.)_`
+        ? `\n\n_(Stopped after ${stepsTaken} steps, which is far more than any real task needs — something looped. Please report this; retrying the same ask will probably stop in the same place.)_`
         : `\n\n_(Ran out of time, and this task has used all its continuations. Splitting it into smaller asks will get it finished.)_`;
 
     answerText = answerText.trim() ? `${answerText.trim()}${tail}` : tail.trim();

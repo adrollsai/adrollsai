@@ -211,9 +211,21 @@ check(
  * for the tool registrations, which really are that file's job.
  */
 const MODEL_PROMPT_FILE = 'lib/agent/engine/prompt.ts';
+/**
+ * THIS ASSERTED A V2 TOOL NAME, AND HELD A STALE SENTENCE IN PLACE.
+ *
+ * It required the prompt to contain `launch_meta_campaign` — a v2 tool. The v3 engine has eight verbs
+ * and reaches capabilities through the repo, so that sentence told the model to call a function it did
+ * not have, and this gate is why it could not be deleted. Found while cutting the prompt back to its
+ * own 3,000-token budget, alongside seven other dead identifiers.
+ *
+ * The BAR is unchanged and still enforced: the app's own launch path is the DEFAULT, the primitive is
+ * the answer when it does not model the ask, and refusing on the grounds that no composed tool fits is
+ * forbidden (the next two assertions). Only the identifier is gone.
+ */
 check(
-  'the prompt tells the agent composed-first',
-  /launch_meta_campaign[\s\S]{0,400}DEFAULT for/.test(rawOf(MODEL_PROMPT_FILE)),
+  'the prompt tells the agent to use the app\'s own launch path first',
+  /launch path first[\s\S]{0,220}DEFAULT/.test(rawOf(MODEL_PROMPT_FILE)),
 );
 check(
   'and forbids refusing because no composed tool fits',
@@ -383,11 +395,17 @@ check(
 );
 
 // ── 5. the creative fast path
-console.log('\n▸ one image, two calls');
+console.log('\n▸ one image, not a pipeline');
 const prompt = rawOf(MODEL_PROMPT_FILE);
+/**
+ * The same stale-identifier problem as above: this demanded `build_ad_creative_prompt` and
+ * `generate_ai_image`, neither of which exists in the v3 engine. The RULE it protects — one image is
+ * one prompt and one generation, not a pipeline — is real, measured, and still asserted; the tool
+ * names were the part that rotted.
+ */
 check(
-  'the prompt caps a single ad image at build_ad_creative_prompt -> generate_ai_image',
-  /FAST PATH FOR ONE IMAGE OR AD[\s\S]{0,600}build_ad_creative_prompt[\s\S]{0,200}generate_ai_image/.test(prompt),
+  'the prompt caps a single image at one prompt and one generation',
+  /one prompt and one generation/i.test(prompt),
 );
 check(
   'and names the measured failure it prevents',

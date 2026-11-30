@@ -33,19 +33,21 @@ const WORKER_BUDGET_MS = 1_740_000;
 /** One slice stops well before the worker does, so its checkpoint is safe. */
 const DEFAULT_SLICE_BUDGET_MS = 1_700_000;
 /**
- * THE CEILING THAT ACTUALLY BOUND THE AGENT.
+ * THE CEILING THAT ACTUALLY BOUND THE AGENT — and it is no longer a task budget.
  *
- * `runEngineTurn` takes `Math.min(shapeBudget, maxStepsPerSessionCap)`, and this slice limit is the
- * cap. So for a long time the shape budgets in `lib/agent/engine/loop.ts` were decorative above 30:
+ * `runEngineTurn` takes `Math.min(callerCap, maxStepsPerSessionCap)`, and this slice limit is the
+ * caller cap. It sat at 30 while shapes asked for more, so every shape budget above 30 was decorative:
  * a poster job whose own budget said 25 (and which really needs ~90 calls) was cut at 30 steps no
  * matter what any shape said, every single slice.
  *
- * 30 was chosen when a slice was assumed to be a short interaction. It is not: the slice budget on
- * the line above is 28 MINUTES, so the step cap — not time — is the thing that ends a turn mid-job.
- * Raised to match the largest shape budget, and env-tunable so an account that wants cheaper turns
- * can lower it without a deploy.
+ * The owner's question settled it: *why does it have a step limit at all?* The answer is that it
+ * should not — a coding agent is stopped by noticing it is repeating itself, by a dead end, by having
+ * enough to answer, or by the clock. So a slice now gets the same runaway ceiling the engine uses,
+ * and TIME is the real brake (the line above: 28 minutes per slice).
+ *
+ * Env-tunable, because the only honest reason to lower it is cost, and that is a deployment decision.
  */
-const DEFAULT_SLICE_MAX_STEPS = envInt('HARNESS_SLICE_MAX_STEPS', 60);
+const DEFAULT_SLICE_MAX_STEPS = envInt('HARNESS_SLICE_MAX_STEPS', 400);
 const LEASE_SECONDS = 300;
 
 function envInt(name: string, fallback: number): number {
