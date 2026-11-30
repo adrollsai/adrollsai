@@ -111,6 +111,22 @@ export async function sendWhatsAppTemplate(params: {
 }): Promise<WhatsAppSendResult> {
   const { supabase, userId, templateName } = params;
 
+  /**
+   * A SINGLE MESSAGE TO A REAL PERSON IS STILL A MESSAGE TO A REAL PERSON.
+   *
+   * Inside the app this is the automation path, it runs with the service key, and it passes. Inside a
+   * sandbox script it does not — and must not, because a script that can send one template to any number
+   * is a script that can loop over the account's leads. Guarded at the MODULE because the agent imports
+   * modules, and an import never touches the route that checks for an approval.
+   */
+  const { guardAgentSpend } = await import('@/lib/agent/engine/approval-guard');
+  await guardAgentSpend({
+    supabaseAdmin: supabase,
+    userId,
+    actionType: 'custom',
+    what: 'send a WhatsApp message',
+  });
+
   const requested = String(params.phone || '').replace(/\D/g, '');
   if (!requested) return { success: false, error: 'No phone number was given.' };
 
@@ -244,6 +260,16 @@ export async function sendWhatsAppText(params: {
   buttons?: { id: string; title: string }[];
 }): Promise<WhatsAppTextResult> {
   const { supabase, userId } = params;
+
+  /** Same bar as the template send: one message to one person still reaches a real person. */
+  const { guardAgentSpend } = await import('@/lib/agent/engine/approval-guard');
+  await guardAgentSpend({
+    supabaseAdmin: supabase,
+    userId,
+    actionType: 'custom',
+    what: 'send a WhatsApp message',
+  });
+
   const requested = String(params.phone || '').replace(/\D/g, '');
   if (!requested) return { success: false, error: 'No phone number was given.' };
 
@@ -367,6 +393,16 @@ export async function dispatchVoiceCall(params: {
   useBluesquareDid?: boolean;
 }): Promise<VoiceCallResult> {
   const { supabase, userId, objective } = params;
+
+  /** A phone ringing in someone's pocket. Same bar as a message: the module is the last door. */
+  const { guardAgentSpend } = await import('@/lib/agent/engine/approval-guard');
+  await guardAgentSpend({
+    supabaseAdmin: supabase,
+    userId,
+    actionType: 'bulk_call',
+    what: 'place an AI phone call',
+  });
+
   const requested = String(params.phone || '').replace(/\D/g, '');
   if (!requested) return { success: false, error: 'No phone number was given.' };
 

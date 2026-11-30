@@ -525,6 +525,19 @@ export interface LaunchOutcome {
  * plan limit is a billing fact, not a suggestion.
  */
 export async function launchCampaignAsAgent(db: any, userId: string, request: LaunchRequest): Promise<LaunchOutcome> {
+  /**
+   * MONEY LEAVES HERE, so this is guarded at the MODULE as well as at the route. An agent script that
+   * imports this function skips every HTTP-level check; without this line it could create live spend on
+   * an ad account with no human in the loop.
+   */
+  const { guardAgentSpend } = await import('@/lib/agent/engine/approval-guard');
+  await guardAgentSpend({
+    supabaseAdmin: db,
+    userId,
+    actionType: 'ad_spend',
+    what: 'launch an ad campaign',
+  });
+
   const context = await resolveLaunchContext(db, userId);
   if (!context.ok || !context.ctx) {
     return {

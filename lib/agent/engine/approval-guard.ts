@@ -180,3 +180,70 @@ export async function consumeApproval(
     /* losing the mark is better than failing a spend that already happened */
   }
 }
+
+/**
+ * THE HOLE THIS CLOSES, STATED PLAINLY.
+ *
+ * Everything above gates an HTTP route. But the agent does not only use HTTP: the prompt tells it to
+ * IMPORT the app's own modules and call them, and an imported module runs OUTSIDE the request pipeline,
+ * where every route-level gate evaporates. Measured: of 304 route handlers, 11 call the approval guard.
+ * A sandbox script calling `createAudienceBroadcast` or `launchCampaignAsAgent` directly therefore
+ * bypassed the whole mechanism, not by finding a flaw in it but by walking around it.
+ *
+ * THE SIGNAL IS THE CREDENTIAL WE ALREADY CHOSE NOT TO GIVE IT.
+ *
+ * The sandbox holds the tenant's scoped token and NOT `SUPABASE_SERVICE_ROLE_KEY` — that is the fence
+ * the whole engine is built on. So the service key is also the honest answer to "is this code part of
+ * the app, or is it a script the model wrote?". Inside a route, a cron, or any of our own server code,
+ * the key is present. In a sandbox script it is not, and cannot be.
+ *
+ *   service key present   → we ARE the app. Route-level gates apply exactly as they did before.
+ *   service key absent    → this is a script. A spend or a send needs a human's approval row, or it
+ *                           throws.
+ *
+ * Deliberate consequence: the import path is NOT the way to spend money. The error says so and names the
+ * route to use instead. That is the right shape — a script cannot present a human's consent, and we
+ * should not pretend otherwise by letting it through when the approvals table happens to be readable.
+ */
+export class ApprovalRequired extends Error {
+  constructor(
+    readonly actionType: ActionType,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApprovalRequired';
+  }
+}
+
+/** Is this code part of the app, or a script running with only a tenant token? */
+export function runningInsideTheApp(): boolean {
+  return Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+/**
+ * Call this immediately before anything that spends money or reaches a real customer.
+ *
+ * `what` is a short human phrase ("send a broadcast to 412 leads") — it goes into the refusal so the
+ * agent can tell the owner what it wanted to do and what it needs.
+ */
+export async function guardAgentSpend(input: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  actionType: ActionType;
+  what: string;
+}): Promise<void> {
+  if (runningInsideTheApp()) return;
+
+  const check = await findLiveApproval(input.supabaseAdmin, input.userId, input.actionType);
+  if (!check.ok) {
+    throw new ApprovalRequired(
+      input.actionType,
+      `Refused: ${input.what} needs the owner's approval and there is not a live one for ` +
+        `${input.actionType}. Nothing was done, and nothing was charged. ` +
+        `Ask for it first (the ask verb with an approval for "${input.actionType}"), then use the app's ` +
+        `own endpoint for the action rather than calling this module directly — a script cannot carry a ` +
+        `human's consent.`,
+    );
+  }
+  await consumeApproval(input.supabaseAdmin, input.userId, check.actionId);
+}

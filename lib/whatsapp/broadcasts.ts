@@ -138,6 +138,20 @@ export async function createAudienceBroadcast(
   supabase: SupabaseClient,
   input: BroadcastInput
 ): Promise<BroadcastResult> {
+  /**
+   * A BROADCAST IS THE MOST EXPENSIVE MISTAKE THIS PRODUCT CAN MAKE, so it is guarded at the MODULE and
+   * not only at the route. A sandbox script that imports this function never passes through the HTTP
+   * route that looks for an approval — which is how 300 real people could be messaged by a model with no
+   * human in the loop. Throws when the caller is a script and there is no live grant.
+   */
+  const { guardAgentSpend } = await import('@/lib/agent/engine/approval-guard');
+  await guardAgentSpend({
+    supabaseAdmin: supabase,
+    userId: input.userId,
+    actionType: 'whatsapp_broadcast',
+    what: 'send a broadcast',
+  });
+
   const title = String(input.title ?? '').trim();
   const templateName = String(input.templateName ?? '').trim();
   const groupName = String(input.audienceGroupName ?? '').trim() || null;
