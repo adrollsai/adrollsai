@@ -26,7 +26,7 @@
  * most confusing failure there is.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadEvents } from '../harness/store';
+import { appendEvent, loadEvents } from '../harness/store';
 import { runEngineOnClaimedRun } from './session';
 
 /**
@@ -123,6 +123,30 @@ async function instructionFor(supabase: SupabaseClient, run: any): Promise<strin
  * dead-letter logic keeps working untouched. The run is NOT finished here — the worker owns
  * `finishRun`, and finishing twice would let a completed run be re-marked.
  */
+/**
+ * A failed slice must leave a sentence in the conversation.
+ *
+ * Measured on a real account: a creative task ran 90 tool calls, the workspace setup failed, the run
+ * was recorded as failed — and the owner's screen stayed empty. Silence is the worst outcome there is,
+ * because it is indistinguishable from "still working", "decided not to answer" and "the app is
+ * broken". One honest line fixes all three.
+ *
+ * Best-effort by design: if this write fails there is nothing further to do, and it must not turn a
+ * failed run into a crash.
+ */
+async function sayItFailed(supabase: SupabaseClient, sessionId: string, detail: string): Promise<void> {
+  try {
+    await appendEvent(supabase, sessionId, 'assistant.text', {
+      text:
+        'I could not finish that one. ' +
+        detail +
+        ' Nothing was claimed as done that I did not see for myself — say "try again" and I will pick it up from here.',
+    });
+  } catch {
+    /* nothing more can be done for this run */
+  }
+}
+
 export async function executeEngineSlice(
   supabase: SupabaseClient,
   run: any,
@@ -150,7 +174,9 @@ export async function executeEngineSlice(
   } catch (err: any) {
     // No credential means no turn. Failing here is honest; running anyway produces an agent that
     // "cannot see its data" and blames itself.
-    return { status: 'failed', steps: 0, error: String(err?.message || err).slice(0, 500), incrementAttempt: true };
+    const detail = String(err?.message || err).slice(0, 500);
+    await sayItFailed(supabase, sessionId, 'The turn could not get a credential to read your account.');
+    return { status: 'failed', steps: 0, error: detail, incrementAttempt: true };
   }
 
   const { data: profile } = await supabase
@@ -186,6 +212,17 @@ export async function executeEngineSlice(
       : result.stopReason === 'error'
         ? 'failed'
         : 'completed';
+
+  /**
+   * AND THE SAME GUARANTEE AT THE OTHER EXIT.
+   *
+   * The loop already refuses to end a budget stop in silence, but an ERROR stop can still arrive with
+   * no text — a provider failure, a sandbox that went away, a tool that threw where it could not be
+   * caught. If nothing was said this turn, say it now.
+   */
+  if (status === 'failed' && !String(result.text ?? '').trim()) {
+    await sayItFailed(supabase, sessionId, String(result.error || 'Something broke while I was working.'));
+  }
 
   return {
     status,
