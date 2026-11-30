@@ -26,6 +26,14 @@ async function handleRequest(req: Request) {
         let fromNumber = ''
         let toNumber = ''
         let callUuid = ''
+        /**
+         * THE NUMBER THE CALLER ACTUALLY DIALLED, before the business forwarded it.
+         *
+         * A forwarded call carries two: the line it landed on (To, our shared inbound DID) and the
+         * business's own published number, which is the only thing that says WHICH business is being
+         * called. Each carrier puts it in a different field, so all of them are read.
+         */
+        let originalDialed = ''
 
         try {
             const contentType = req.headers.get('content-type') || ''
@@ -34,12 +42,17 @@ async function handleRequest(req: Request) {
                 fromNumber = json.From || json.from || ''
                 toNumber = json.To || json.to || ''
                 callUuid = json.CallUUID || json.call_uuid || json.callUuid || ''
+                originalDialed = json.Diversion || json.diversion || json.Parent || json.parent || json.OriginalTo || json.original_to || json.Called || json.called || ''
             } else if (contentType.includes('application/x-www-form-urlencoded') || contentType.includes('multipart/form-data')) {
                 const formData = await req.formData().catch(() => null)
                 if (formData) {
                     fromNumber = (formData.get('From') as string) || (formData.get('from') as string) || ''
                     toNumber = (formData.get('To') as string) || (formData.get('to') as string) || ''
                     callUuid = (formData.get('CallUUID') as string) || (formData.get('call_uuid') as string) || (formData.get('callUuid') as string) || ''
+                    originalDialed = (formData.get('Diversion') as string) || (formData.get('diversion') as string)
+                        || (formData.get('Parent') as string) || (formData.get('parent') as string)
+                        || (formData.get('OriginalTo') as string) || (formData.get('original_to') as string)
+                        || (formData.get('Called') as string) || (formData.get('called') as string) || ''
                 }
             } else {
                 const rawText = await req.text().catch(() => '')
@@ -48,10 +61,13 @@ async function handleRequest(req: Request) {
                     fromNumber = json.From || json.from || ''
                     toNumber = json.To || json.to || ''
                     callUuid = json.CallUUID || json.call_uuid || json.callUuid || ''
+                    originalDialed = json.Diversion || json.diversion || json.Parent || json.parent || json.OriginalTo || json.original_to || json.Called || json.called || ''
                 } catch {
                     const params = new URLSearchParams(rawText)
                     fromNumber = params.get('From') || params.get('from') || ''
                     toNumber = params.get('To') || params.get('to') || ''
+                    originalDialed = params.get('Diversion') || params.get('Parent')
+                        || params.get('OriginalTo') || params.get('Called') || ''
                     callUuid = params.get('CallUUID') || params.get('call_uuid') || params.get('callUuid') || ''
                 }
             }
@@ -82,7 +98,15 @@ async function handleRequest(req: Request) {
         if (!profileId && toNumber) {
             try {
                 const { resolveDidOwner, ensureInboundCampaign, recordInboundHit } = await import('@/lib/inbound/receptionist')
-                const owner = await resolveDidOwner(supabaseAdmin, toNumber)
+                const owner = await resolveDidOwner(supabaseAdmin, toNumber, {
+                    originalDialed,
+                    ...(process.env.INBOUND_SHARED_DID ? { sharedDid: process.env.INBOUND_SHARED_DID } : {}),
+                })
+                if (!owner && (originalDialed || toNumber)) {
+                    // An unattributable call leaves no other evidence: the caller just hears an error
+                    // tone. Log both numbers so "who did this call belong to" is answerable.
+                    console.warn('[inbound] unattributed call: to=' + toNumber + ' original=' + originalDialed)
+                }
                 if (owner) {
                     profileId = owner.userId
                     receptionistVoice = owner.config.voiceName || null

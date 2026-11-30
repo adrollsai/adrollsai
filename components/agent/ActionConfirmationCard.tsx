@@ -22,6 +22,16 @@ interface ActionConfirmationCardProps {
    * lives in `agent_events` and the transcript is rebuilt from the harness log.
    */
   onStatusChange?: (actionId: string, status: 'pending' | 'approved' | 'rejected') => void;
+  /**
+   * True when another surface (the approval bar above the composer) is already showing this exact
+   * approval and owns the decision. The card then renders as the RECORD — what was asked, with which
+   * arguments — and points at the bar instead of offering a second pair of buttons.
+   *
+   * Defaults to false, so a card with no bar (an older row the bar's session filter cannot see, or a
+   * transcript rendered outside the chat) keeps working buttons. Hiding them unconditionally would
+   * leave exactly those approvals undecidable, which is worse than a duplicate.
+   */
+  hideDecisionButtons?: boolean;
 }
 
 /** "templateName" / "template_name" -> "Template name". */
@@ -69,7 +79,7 @@ function payloadRows(payload: unknown): Array<{ label: string; value: string }> 
   return rows;
 }
 
-export default function ActionConfirmationCard({ artifact, onDecision, onResume, onStatusChange }: ActionConfirmationCardProps) {
+export default function ActionConfirmationCard({ artifact, onDecision, onResume, onStatusChange, hideDecisionButtons }: ActionConfirmationCardProps) {
   const [status, setStatus] = useState<'pending' | 'approved' | 'rejected'>(artifact.status || 'pending');
   const [loading, setLoading] = useState(false);
 
@@ -351,6 +361,19 @@ export default function ActionConfirmationCard({ artifact, onDecision, onResume,
             /* Decisions anchored bottom-right, secondary first — the reference card's
                "Skip this question" / "Next" pair, carrying the real meanings here. */
             <div className="flex items-center justify-end gap-2 pt-3" style={{ borderTop: '1px solid var(--dsw-alias-border-l1)' }}>
+              {hideDecisionButtons ? (
+                /*
+                  ONE DECISION, ONE PLACE TO MAKE IT.
+                  The approval bar above the composer already owns this approval, so repeating
+                  "Approve & execute" here gave the owner the same question twice — and two buttons
+                  that both post a decision is a double-submit waiting to happen. The card keeps its
+                  job as the record (what was asked and with which arguments) and points at the bar.
+                */
+                <p className="dsh-t-xxxs dsh-label-tertiary">
+                  Waiting for your decision — use the approve bar above the message box.
+                </p>
+              ) : (
+                <>
               <button
                 disabled={loading}
                 onClick={() => handleDecision('rejected')}
@@ -368,6 +391,8 @@ export default function ActionConfirmationCard({ artifact, onDecision, onResume,
                 {loading ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                 Approve &amp; execute
               </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="flex items-center gap-1.5 dsh-t-xs dsh-strong">

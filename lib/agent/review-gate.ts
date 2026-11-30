@@ -553,6 +553,31 @@ export function supabaseApprovalStore(supabase: any, userId: string, sessionId?:
           console.warn('[Review gate] could not record the pending approval:', error.message);
           return null;
         }
+
+        /**
+         * TELL THE OWNER — BY EMAIL AND IN-APP, POINTING AT THE CHAT.
+         *
+         * This used to be silence: the approval appeared in the app and nowhere else, and the only
+         * out-of-app channel was WhatsApp, where the decision could be taken blind. `approval-notify`
+         * sends both channels with a link to the conversation, so the owner arrives somewhere they can
+         * read the drafts and history before deciding. It never offers a yes/no button, and nothing
+         * here can be answered on WhatsApp.
+         *
+         * Fired without awaiting: the approval is already recorded, and a failed notification must not
+         * fail the tool call that staged it.
+         */
+        void (async () => {
+          try {
+            const { notifyPendingApproval } = await import('./approval-notify');
+            await notifyPendingApproval(supabase, {
+              userId,
+              approval: { title, description: `This step cannot run until it is approved, because ${why}.`, actionId, actionType, sessionId: sessionId ?? null },
+            });
+          } catch (notifyErr: any) {
+            console.warn('[Review gate] could not notify the owner:', notifyErr?.message || notifyErr);
+          }
+        })();
+
         return { actionId };
       } catch (error: any) {
         console.warn('[Review gate] could not record the pending approval:', error?.message || error);

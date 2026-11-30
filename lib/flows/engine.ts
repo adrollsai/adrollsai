@@ -18,6 +18,8 @@
  *  - Pure. No network, no database — callers pass what they know.
  */
 
+import { descendPath, readJsonObject } from './json-column';
+
 export type ConditionOperator =
   | 'equals'
   | 'not_equals'
@@ -27,10 +29,119 @@ export type ConditionOperator =
   | 'ends_with'
   | 'greater_than'
   | 'less_than'
+  | 'greater_or_equal'
+  | 'less_or_equal'
   | 'exists'
   | 'is_empty'
   | 'is_true'
   | 'is_false';
+
+/**
+ * THE ONE OPERATOR VOCABULARY.
+ *
+ * This list existed in three places and disagreed with itself. `branching.ts` translated the
+ * canvas's `>=` into `greater_or_equal` and could evaluate it; this file could not, so it returned
+ * `unknown operator` and the condition was treated as NOT MET. The consequence was not a warning:
+ * "if the lead's budget is >= 25000 send the premium brochure" took the FALSE branch for every
+ * lead, and the same condition evaluated one way at plan time and the other way at step time.
+ *
+ * Every comparison now resolves through `normaliseOperator` + `compareValues` below, from both the
+ * planner and the branch gates, so a symbol means one thing everywhere.
+ */
+export const OPERATOR_ALIASES: Record<string, string> = {
+  '>=': 'greater_or_equal',
+  '>': 'greater_than',
+  '<=': 'less_or_equal',
+  '<': 'less_than',
+  '==': 'equals',
+  '===': 'equals',
+  '=': 'equals',
+  '!=': 'not_equals',
+  '!==': 'not_equals',
+  '<>': 'not_equals',
+  contains_any: 'contains',
+  contains_all: 'contains',
+  like: 'contains',
+  greater_or_equal_than: 'greater_or_equal',
+};
+
+/** `>=` → `greater_or_equal`, `Contains` → `contains`. Unknown operators are left alone (and refused). */
+export function normaliseOperator(operator: string): string {
+  const raw = String(operator ?? '').trim();
+  const symbol = OPERATOR_ALIASES[raw];
+  if (symbol) return symbol;
+  return raw.toLowerCase().replace(/\s+/g, '_');
+}
+
+/** Every operator `compareValues` can actually evaluate. */
+export const COMPARISON_OPERATORS: ConditionOperator[] = [
+  'equals',
+  'not_equals',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'ends_with',
+  'greater_than',
+  'less_than',
+  'greater_or_equal',
+  'less_or_equal',
+  'exists',
+  'is_empty',
+  'is_true',
+  'is_false',
+];
+
+/**
+ * The comparison itself — the only place it is implemented.
+ *
+ * `equals`/`not_equals` compare numerically when BOTH sides look numeric, so a lead whose value is
+ * stored as the text "50000" still equals the number 50000. Text comparisons are trimmed: a stored
+ * `pipeline_stage` of `"New Lead "` is the same stage as `"New Lead"`, and a trailing space is never
+ * a meaningful branch.
+ */
+export function compareValues(actual: unknown, operator: string, expected: unknown): boolean {
+  const op = normaliseOperator(operator);
+  const str = (v: unknown) => (v === null || v === undefined ? '' : String(v)).toLowerCase().trim();
+  const num = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : NaN;
+  };
+
+  switch (op) {
+    case 'equals':
+      if (Number.isFinite(num(actual)) && Number.isFinite(num(expected))) return num(actual) === num(expected);
+      return str(actual) === str(expected);
+    case 'not_equals':
+      if (Number.isFinite(num(actual)) && Number.isFinite(num(expected))) return num(actual) !== num(expected);
+      return str(actual) !== str(expected);
+    case 'contains':
+      return str(actual).includes(str(expected));
+    case 'not_contains':
+      return !str(actual).includes(str(expected));
+    case 'starts_with':
+      return str(actual).startsWith(str(expected));
+    case 'ends_with':
+      return str(actual).endsWith(str(expected));
+    case 'greater_than':
+      return num(actual) > num(expected);
+    case 'less_than':
+      return num(actual) < num(expected);
+    case 'greater_or_equal':
+      return num(actual) >= num(expected);
+    case 'less_or_equal':
+      return num(actual) <= num(expected);
+    case 'exists':
+      return actual !== undefined && actual !== null && String(actual).length > 0;
+    case 'is_empty':
+      return actual === undefined || actual === null || String(actual).length === 0;
+    case 'is_true':
+      return actual === true || str(actual) === 'true' || str(actual) === 'yes';
+    case 'is_false':
+      return actual === false || str(actual) === 'false' || str(actual) === 'no';
+    default:
+      return false;
+  }
+}
 
 export interface FlowContext {
   /** Raw inbound text that fired the flow. */
@@ -62,14 +173,19 @@ export function readPath(ctx: FlowContext, path: string): any {
   const [head, ...rest] = clean.split('.');
   let value = roots[head];
   if (value === undefined && ctx.lead && head in ctx.lead) value = ctx.lead[head];
-  if (value === undefined && ctx.lead?.custom_fields && head in ctx.lead.custom_fields) {
-    value = ctx.lead.custom_fields[head];
+  /**
+   * `custom_fields` arrives in TWO shapes and both are real: an object in a fixture or an in-memory
+   * lead, and a JSON STRING straight from PostgREST (it is a TEXT column). The membership test
+   * `head in ctx.lead.custom_fields` is false for the string, so every condition on
+   * `custom_fields.<name>` — the exact place the validator tells owners to branch — was false for
+   * every lead that came out of the database.
+   */
+  if (value === undefined && ctx.lead?.custom_fields) {
+    const custom = readJsonObject(ctx.lead.custom_fields);
+    if (head in custom) value = custom[head];
   }
-  for (const key of rest) {
-    if (value == null) return undefined;
-    value = value[key];
-  }
-  return value;
+  // A JSON-shaped column on the way down (`lead.custom_fields.budget`) is opened by descendPath.
+  return descendPath(value, rest);
 }
 
 /** Evaluate one condition. Malformed config returns `{ met: false, error }`. */
@@ -78,48 +194,20 @@ export function evaluateCondition(
   ctx: FlowContext
 ): { met: boolean; error?: string; actual?: any } {
   const field = String(config.field || config.left || '').trim();
-  const operator = String(config.operator || config.op || 'contains').toLowerCase().replace(/\s+/g, '_') as ConditionOperator;
+  const operator = normaliseOperator(String(config.operator || config.op || 'contains'));
   const expected = config.value ?? config.right ?? '';
 
   if (!field) return { met: false, error: 'condition has no field' };
 
   const actual = readPath(ctx, field);
 
-  const num = (v: any) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : NaN;
-  };
-  const str = (v: any) => (v === null || v === undefined ? '' : String(v)).toLowerCase();
-  const expectedStr = str(expected);
-
-  switch (operator) {
-    case 'equals':
-      return { met: str(actual) === expectedStr, actual };
-    case 'not_equals':
-      return { met: str(actual) !== expectedStr, actual };
-    case 'contains':
-      return { met: str(actual).includes(expectedStr), actual };
-    case 'not_contains':
-      return { met: !str(actual).includes(expectedStr), actual };
-    case 'starts_with':
-      return { met: str(actual).startsWith(expectedStr), actual };
-    case 'ends_with':
-      return { met: str(actual).endsWith(expectedStr), actual };
-    case 'greater_than':
-      return { met: num(actual) > num(expected), actual };
-    case 'less_than':
-      return { met: num(actual) < num(expected), actual };
-    case 'exists':
-      return { met: actual !== undefined && actual !== null && String(actual).length > 0, actual };
-    case 'is_empty':
-      return { met: actual === undefined || actual === null || String(actual).length === 0, actual };
-    case 'is_true':
-      return { met: actual === true || str(actual) === 'true' || str(actual) === 'yes', actual };
-    case 'is_false':
-      return { met: actual === false || str(actual) === 'false' || str(actual) === 'no', actual };
-    default:
-      return { met: false, error: `unknown operator "${operator}"`, actual };
+  // Fail closed, but say which operator was not understood so the node can be fixed rather than
+  // quietly taking the false branch for ever.
+  if (!(COMPARISON_OPERATORS as string[]).includes(operator)) {
+    return { met: false, error: `unknown operator "${operator}"`, actual };
   }
+
+  return { met: compareValues(actual, operator, expected), actual };
 }
 
 /**
@@ -288,11 +376,37 @@ export function resolveExecutionPlan(input: PlanInput): PlanResult {
     if (SPLIT_TYPES.has(type)) {
       const cfg = node.data || node.config || {};
       const bucket = splitBucket(ctx.lead?.id, Number(cfg.percentA ?? cfg.splitPercent ?? 50));
-      decisions.push({ nodeId: id, nodeType: type, handle: bucket, reason: `bucket ${bucket}` });
-      const matched = outs.filter((e) => {
-        const h = String(e.sourceHandle || '').toLowerCase();
-        return !h || h === bucket || h.includes(bucket);
-      });
+      /**
+       * EXACTLY ONE SIDE RUNS.
+       *
+       * This used to be `!h || h === bucket || h.includes(bucket)`, so an edge with no
+       * `sourceHandle` matched BOTH buckets. Canvas-authored splits routinely wire two unlabelled
+       * edges, so the lead got variant A *and* variant B — the one outcome an A/B test must never
+       * produce, and the exact promise `splitBucket` makes ("a prospect never sees both variants").
+       *
+       * Labelled edges are authoritative. When none is labelled, the side is chosen by position
+       * rather than by following everything, and the decision record says so.
+       */
+      const labelled = outs.filter((e) => String(e.sourceHandle || '').trim().length > 0);
+      let matched: any[];
+      let how: string;
+      if (labelled.length > 0) {
+        matched = labelled.filter((e) => {
+          const h = String(e.sourceHandle || '').toLowerCase();
+          return h === bucket || h.includes(bucket);
+        });
+        how = `matched the "${bucket}" edge label`;
+      } else {
+        const picked = bucket === 'a' ? 0 : Math.min(1, outs.length - 1);
+        matched = outs.length > 0 ? [outs[picked]] : [];
+        how = outs.length === 0
+          ? 'it has no outgoing edge'
+          : `its edges carry no label, so the ${bucket === 'a' ? 'first' : 'second'} edge was used`;
+      }
+      decisions.push({ nodeId: id, nodeType: type, handle: bucket, reason: `bucket ${bucket} — ${how}` });
+      if (matched.length === 0 && outs.length > 0) {
+        problems.push(`split ${id}: no edge for bucket "${bucket}"`);
+      }
       for (const e of matched) queue.push(String(e.target));
       continue;
     }

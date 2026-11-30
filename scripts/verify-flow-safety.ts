@@ -297,7 +297,10 @@ const igFlow = planFromFlowDescription(JSON.stringify({ trigger: { type: 'trigge
 check('an unreadable description is reported, not guessed', planFromFlowDescription('not json').problems.length > 0);
 check('a flow with no trigger is refused', planFromFlowDescription('{}').triggerType === null);
 const waitsOnly = planFromFlowDescription(JSON.stringify({ trigger: { type: 'trigger_meta_ad' }, nodes: [{ type: 'delayNode', data: { seconds: 60 } }] }));
-check('a flow of only waits is refused', waitsOnly.problems.some((p) => /no message or call/i.test(p)));
+// The BAR is unchanged: a flow that does nothing must be REFUSED with a reason. Only the pinned
+// wording moved, because a flow can now also act through an email step or a CRM change, so
+// "no message or call" would have been an untrue description of what a flow needs.
+check('a flow of only waits is refused', waitsOnly.problems.some((p) => /nothing that does anything/i.test(p)), waitsOnly.problems.join(' | '));
 check('the comment flow still plans (refusal happens at validation)', igFlow.actions.length === 1);
 
 // ---------------------------------------------------------------- runs, not "once for ever"

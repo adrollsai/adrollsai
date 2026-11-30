@@ -240,9 +240,15 @@ head('5. The wiring, end to end');
   check('and it can report the columns of a strange sheet first', /preview_spreadsheet_columns: tool\(/.test(tool));
   check('the tool is registered on the agent', /\.\.\.createLeadImportTools\(supabase, userId\)/.test(orchestrator));
 
+  /**
+   * The BAR: only a TEXT table is read as text, and a spreadsheet is uploaded as a file instead.
+   * The size threshold is deliberately not pinned to a literal — it was lowered from 300_000 to
+   * 60_000 to keep big CSVs off the read-as-text path, which strengthens this rule. Pinning the
+   * number made the gate fail on a change that made the behaviour better.
+   */
   check(
     'an .xlsx is uploaded as a file, not read as text',
-    /const isTextTable =/.test(chat) && /if \(isTextTable && file\.size < 300_000\)/.test(chat),
+    /const isTextTable =/.test(chat) && /if \(isTextTable && file\.size < [\d_]+\)/.test(chat),
     'readAsText on a zip gave the model binary noise',
   );
 

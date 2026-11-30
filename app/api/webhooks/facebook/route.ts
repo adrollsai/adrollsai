@@ -33,7 +33,16 @@ import {
 } from '@/utils/creative-approval-handler'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+/**
+ * 300s, not 120s.
+ *
+ * An owner's WhatsApp message runs a full agent turn inline, and the FIRST turn from a number provisions
+ * a sandbox (60-120s) before the model is called. At 120s the function was killed mid-turn, which from the
+ * owner's side is indistinguishable from a bot that never answered — measured on a live "hi" that produced
+ * a reply a minute later. The rest of the app already uses 300 for work of this shape (see
+ * `app/api/cron/routine-runner`).
+ */
+export const maxDuration = 300
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -337,6 +346,41 @@ export async function POST(request: Request) {
                     const statuses = val.statuses || [];
                     if (statuses.length > 0) {
                         for (const statusObj of statuses) {
+                            /**
+                             * EVERY OUTBOUND MESSAGE GETS ITS OUTCOME RECORDED, not just broadcast recipients.
+                             *
+                             * Meta reports delivery here and nowhere else: `sent`, `delivered`, `read`, or
+                             * `failed` with an error code. Before this, a one-off template send (the "test it
+                             * on my phone" path) was accepted and then vanished — the owner said "nothing
+                             * arrived" and there was no record to check, because only broadcast rows were
+                             * updated and the rest went to a serverless log that had already rotated.
+                             *
+                             * `meta_message_id` is the join key, so this matches the exact message the status
+                             * describes rather than "the last outbound one", which is what the code below has
+                             * to do for broadcasts (they have no id stored).
+                             */
+                            if (statusObj.id) {
+                                try {
+                                    const status = String(statusObj.status || '').toLowerCase();
+                                    const firstErr = statusObj.errors?.[0];
+                                    const reason = firstErr
+                                        ? `Error ${firstErr.code}: ${firstErr.message || firstErr.title || 'Delivery failed'}`
+                                        : null;
+                                    await supabaseAdmin
+                                        .from('whatsapp_messages')
+                                        .update({
+                                            delivery_status: status || null,
+                                            ...(reason ? { delivery_error: reason } : {}),
+                                            delivery_at: statusObj.timestamp
+                                                ? new Date(Number(statusObj.timestamp) * 1000).toISOString()
+                                                : new Date().toISOString(),
+                                        })
+                                        .eq('meta_message_id', statusObj.id);
+                                } catch (statusErr) {
+                                    console.warn('[WHATSAPP WEBHOOK] Could not record delivery status:', statusErr);
+                                }
+                            }
+
                             if (statusObj.errors && statusObj.errors.length > 0) {
                                 console.error(`[WHATSAPP WEBHOOK STATUS ERROR] Message ID: ${statusObj.id}, Errors:`, JSON.stringify(statusObj.errors, null, 2));
                                 const firstErr = statusObj.errors[0];
@@ -565,25 +609,20 @@ export async function POST(request: Request) {
                         }
 
                         // =========================================================================
-                        // AGENT APPROVAL REPLIES (the CEO's approve / skip / change gate)
-                        // Runs before every legacy flow: if this sender is a business owner
-                        // with a pending approval, their reply resolves THAT and stops here,
-                        // so the old template flow and the agent can never both act on one
-                        // message. Resolves to 'none' for leads, so normal handling is
-                        // untouched.
+                        // AGENT APPROVALS ARE NOT ANSWERED HERE ANY MORE.
+                        //
+                        // This used to resolve an owner's WhatsApp reply against their newest pending
+                        // approval. It is gone on purpose: an approval is a decision about money or
+                        // about something that reaches a customer, and WhatsApp cannot show the work
+                        // behind it — the drafts, the attempts, the history. Answering there is
+                        // deciding blind, and four quick replies once walked down four different
+                        // approvals and started two chargeable runs.
+                        //
+                        // Approvals are announced by email and in-app push, both linking to the chat
+                        // (`lib/agent/approval-notify.ts`), and taken in the chat. A message that
+                        // looks like "approve" below is ordinary conversation, which is exactly what
+                        // it should be.
                         // =========================================================================
-                        if (messageText && !isMessageToOfficialBot) {
-                            try {
-                                const { resolveApprovalReply } = await import('@/lib/agent/approval-whatsapp');
-                                const resolved = await resolveApprovalReply(supabaseAdmin, cleanFrom, messageText);
-                                if (resolved.kind !== 'none') {
-                                    console.log(`[AgentApproval] ${resolved.kind} from ${cleanFromDigits}: ${resolved.approvalTitle || ''}`);
-                                    continue;
-                                }
-                            } catch (approvalErr: any) {
-                                console.warn('[AgentApproval] reply resolution failed:', approvalErr?.message || approvalErr);
-                            }
-                        }
 
                         // =========================================================================
                         // TOP-LEVEL DAILY CREATIVE APPROVE / EDIT / REVISION FLOW
@@ -1079,6 +1118,44 @@ export async function POST(request: Request) {
                                     let botAttachments: Array<{ type: 'image' | 'document'; url: string; filename?: string; caption?: string }> = [];
                                     let ownerUsage = { promptTokens: 500, completionTokens: 250, modelName: "deepseek-flash" };
 
+                                    /**
+                                     * "IT WORKED ON IT FOR A MINUTE AND THEN REPLIED" IS WHAT SILENCE LOOKS LIKE.
+                                     *
+                                     * A WhatsApp turn runs the whole agent inline, and on the first message from a
+                                     * number that means provisioning a sandbox (60-120s) before the model even
+                                     * starts. Measured on a live owner message: "hi" at 11:54, a one-line reply at
+                                     * 11:55, and in between nothing at all — indistinguishable from a dead bot.
+                                     *
+                                     * So: if the turn has not finished within a few seconds, acknowledge once, then
+                                     * send the real answer when it lands. Fast turns stay single-message, because
+                                     * the timer is cleared before it fires.
+                                     */
+                                    const ackText = 'On it — give me a moment, this one needs the workspace.';
+                                    let acked = false;
+                                    const sendAck = async () => {
+                                        if (acked) return;
+                                        acked = true;
+                                        try {
+                                            const ackToken = matchedProfile.whatsapp_access_token || matchedProfile.facebook_token || process.env.DEV_WHATSAPP_ACCESS_TOKEN;
+                                            const ackPhoneId = wabaPhoneId || matchedProfile.whatsapp_phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.DEV_WHATSAPP_PHONE_ID;
+                                            if (!ackToken || !ackPhoneId) return;
+                                            await fetch(`https://graph.facebook.com/v20.0/${ackPhoneId}/messages`, {
+                                                method: 'POST',
+                                                headers: { Authorization: `Bearer ${ackToken}`, 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({
+                                                    messaging_product: 'whatsapp',
+                                                    recipient_type: 'individual',
+                                                    to: cleanFrom,
+                                                    type: 'text',
+                                                    text: { body: ackText },
+                                                }),
+                                            });
+                                        } catch (ackErr) {
+                                            console.warn('[Owner WhatsApp] could not send the acknowledgement:', ackErr);
+                                        }
+                                    };
+                                    const ackTimer = setTimeout(() => { void sendAck(); }, 7_000);
+
                                     try {
                                         console.log(`🤖 [Owner Orchestrator] Executing processOwnerMessage for owner: ${matchedProfile.business_name} (${matchedProfile.id})`);
                                         const ownerResult: any = await processOwnerMessage({
@@ -1103,6 +1180,8 @@ export async function POST(request: Request) {
                                     } catch (llmErr: any) {
                                         console.error("❌ processOwnerMessage failed:", llmErr?.message || llmErr);
                                         botResponseText = "Hi! I ran into an issue processing that request. Please try again in a moment.";
+                                    } finally {
+                                        clearTimeout(ackTimer);
                                     }
                                     botResponseText = (botResponseText || '').trim() || "Hi! Your request has been noted.";
                                     // Dynamic billing for owner query

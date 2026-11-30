@@ -289,9 +289,16 @@ head('8. A form can be used inside a landing page or a website');
 
   const orchestrator = fs.readFileSync('lib/agent/orchestrator.ts', 'utf8');
   check('the tool is registered on the agent', /\.\.\.createRegistrationFormTools\(supabase, userId\)/.test(orchestrator));
+  /**
+   * The BAR: the prompt tells the agent to point a sign-up page at the owner's OWN form. Where that
+   * prompt lives moved — the model now gets `lib/agent/engine/prompt.ts` (buildSystemPrompt), and
+   * the rule was left behind in the old script-surface prompt, so a page could be built with a
+   * second, duplicate form while this gate stayed green. Asserted where the model actually reads.
+   */
+  const modelPrompt = fs.readFileSync('lib/agent/engine/prompt.ts', 'utf8');
   check(
     'and the sites prompt points a sign-up page at the owner\'s own form',
-    /A PAGE THAT COLLECTS SIGN-UPS USES THE OWNER'S OWN FORM/.test(orchestrator),
+    /a page that collects sign-ups uses the owner's own form/i.test(modelPrompt) && /list_registration_forms/i.test(modelPrompt),
   );
 }
 

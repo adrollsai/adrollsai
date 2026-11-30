@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient } from '@supabase/supabase-js';
 import { releaseVobizNumber } from '@/utils/vobiz-helper';
 
@@ -25,8 +26,14 @@ const WA_TEMPLATE_LOW_CREDITS = 'low_credits_alert';
 // Master accounts that must NEVER receive subscription expiry notifications
 const NEVER_NOTIFY_EXPIRY_EMAILS = [
     'rchopra489@gmail.com',
-    'meta-reviewer@nobogent.com'
+    'meta-reviewer@nobogent.com',
+    // A demo profile carries a deliberately dead token, so it would raise a customer-grade alarm
+    // about a test row every morning.
+    'demo@adrolls.ai'
 ];
+
+/** Our own domains. An account on these is internal: never a customer to accuse of expiring. */
+const INTERNAL_EMAIL_DOMAINS = ['adrolls.ai', 'nobogent.com'];
 
 // Protected clients whose access & numbers must NEVER be blocked or released
 const PROTECTED_CLIENT_EMAILS = [
@@ -185,8 +192,18 @@ export async function GET(request: Request) {
         const authHeader = request.headers.get('Authorization');
         const cronSecret = url.searchParams.get('cronSecret') || (authHeader ? authHeader.replace('Bearer ', '') : null);
 
-        if (process.env.CRON_SECRET && cronSecret !== process.env.CRON_SECRET) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+// FAIL-CLOSED CRON AUTH.
+        //
+        // This used to be `if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET)`,
+        // which skipped the check entirely when the secret was unset AND when the caller simply carried
+        // no Authorization header — so an unauthenticated GET passed even with the secret configured. On a
+        // route that debits a card or messages every customer, "skipped" is the whole vulnerability.
+        //
+        // `cronAuthGuard` answers 503 when nothing is configured, 401 when the secret is missing or wrong,
+        // and accepts both CRON_SECRET and CRON_SECRET_NEXT so a rotation does not 401 every cron job.
+        {
+            const denied = cronAuthGuard(request);
+            if (denied) return denied as unknown as Response;
         }
 
         console.log('[Subscription Reminders] Starting daily scan with Indian Vobiz telephony & grace period rules...');
@@ -232,6 +249,7 @@ export async function GET(request: Request) {
 
                 const userEmail = profile.email?.toLowerCase() || '';
                 if (NEVER_NOTIFY_EXPIRY_EMAILS.includes(userEmail)) continue;
+                if (INTERNAL_EMAIL_DOMAINS.some((domain) => userEmail.endsWith('@' + domain))) continue;
 
                 const expiryDate = new Date(profile.subscription_valid_until);
                 const daysLeft = daysBetween(now, expiryDate);
@@ -558,6 +576,7 @@ export async function GET(request: Request) {
             for (const profile of creditProfiles) {
                 const userEmail = profile.email?.toLowerCase() || '';
                 if (NEVER_NOTIFY_EXPIRY_EMAILS.includes(userEmail)) continue;
+                if (INTERNAL_EMAIL_DOMAINS.some((domain) => userEmail.endsWith('@' + domain))) continue;
 
                 const credits = Math.round(profile.credits || 0);
                 const isZero = credits <= 0;
@@ -656,6 +675,7 @@ export async function GET(request: Request) {
             for (const profile of metaProfiles) {
                 const userEmail = profile.email?.toLowerCase() || '';
                 if (NEVER_NOTIFY_EXPIRY_EMAILS.includes(userEmail)) continue;
+                if (INTERNAL_EMAIL_DOMAINS.some((domain) => userEmail.endsWith('@' + domain))) continue;
 
                 const tokenDedupKey = `${profile.id}:meta_token_expired`;
                 if (sentNotifications.has(tokenDedupKey)) continue;
@@ -669,6 +689,24 @@ export async function GET(request: Request) {
                         // Error 190 = Invalid OAuth 2.0 Access Token (expired, session revoked, password changed)
                         if (errorCode === 190) {
                             console.warn(`[Subscription Reminders] Meta access token expired for user ${profile.id} (${profile.email}):`, fbErr.error?.message);
+
+                            /**
+                             * Say it once. An unread alert of this type means the owner has already been
+                             * told and simply has not reconnected yet; repeating it daily is nagging, not
+                             * helping. When they reconnect (or read it) the next genuine expiry still
+                             * alerts, because the check is for an UNREAD row.
+                             */
+                            const { data: alreadyAlerted } = await supabaseAdmin
+                                .from('notifications')
+                                .select('id')
+                                .eq('user_id', profile.id)
+                                .eq('type', 'meta_token_expired')
+                                .eq('is_read', false)
+                                .limit(1);
+                            if (alreadyAlerted && alreadyAlerted.length > 0) {
+                                console.log(`[Subscription Reminders] Meta token still expired for ${profile.id}, but it was already reported and not yet read — not repeating.`);
+                                continue;
+                            }
 
                             const businessName = profile.business_name || 'there';
                             const pushTitle = '⚠️ Meta Facebook Connection Expired';
@@ -702,7 +740,7 @@ export async function GET(request: Request) {
                             const waPhoneId = profile.whatsapp_phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID;
 
                             if (waPhone && waToken && waPhoneId) {
-                                const directText = `Hi ${businessName},\n\n⚠️ *Meta Connection Expired*\nYour Facebook connection has expired, pausing new lead syncing from your Meta Lead Ads.\n\nPlease visit Settings to reconnect in 10 seconds:\n👉 ${SETTINGS_URL}`;
+                                const directText = `Hi ${businessName},\n\n⚠️ *Meta Connection Expired*\nYour Facebook connection has expired, pausing new lead syncing from your Meta Lead Ads.\n\nPlease visit Settings to reconnect:\n👉 ${SETTINGS_URL}`;
                                 await sendReminderWhatsApp(waPhone, waToken, waPhoneId, null, [], directText);
                             }
 

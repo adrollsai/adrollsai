@@ -119,6 +119,39 @@ export const ACTION_REQUIRES: Record<string, Identity[]> = {
   dm_reply: [], // platform replies need the platform user, which the trigger already provides
 };
 
+/**
+ * Which required action a flow STEP implies — the bridge between the builder's step vocabulary and
+ * the identity check above.
+ *
+ * This mapping was hand-inlined in the `create_flow` tool, and it only recognised `message` and
+ * `call`. So a `template` step — which is a WhatsApp message, and the only kind of WhatsApp the
+ * first message to a campaign lead can be — produced NO required action, and
+ * "when someone comments on my Instagram post, send them the welcome template" was accepted while
+ * the identical flow using a plain message step was correctly refused. The accepted flow then had
+ * nobody to send to, because an Instagram comment carries no phone number.
+ *
+ * `email` deliberately requires nothing of the LEAD: an email step notifies the business's own team
+ * (`resolveNotificationRecipients` in `queue-step.ts`), so it needs no lead identity and must not be
+ * refused on a trigger that carries only a phone.
+ */
+export function actionForStepKind(kind: string): string | null {
+  switch (String(kind ?? '')) {
+    case 'message':
+    case 'template':
+      return 'message';
+    case 'call':
+      return 'call';
+    // Internal: the account's inbox, not the lead.
+    case 'email':
+    // Internal: a CRM handoff, and a wait touches nobody.
+    case 'handoff':
+    case 'wait':
+      return null;
+    default:
+      return null;
+  }
+}
+
 export interface CapabilityBlocker {
   action: string;
   code: 'action_needs_identity_trigger_lacks' | 'unknown_trigger' | 'unknown_action';

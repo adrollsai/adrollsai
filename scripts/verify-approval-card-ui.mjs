@@ -68,25 +68,61 @@ function check(name, ok, detail) {
 }
 
 async function signIn() {
-  const { data: users } = await admin.auth.admin.listUsers({ page: 1, perPage: 50 });
-  const user = users.users.find((u) => u.email);
-  if (!user?.email) throw new Error('no user with an email');
-  const jar = new Map();
-  const supa = createServerClient(URL_, ANON, {
-    cookies: {
-      getAll: () => Array.from(jar.entries()).map(([name, value]) => ({ name, value })),
-      setAll: (list) => {
-        for (const { name, value } of list) {
-          if (!value) jar.delete(name);
-          else jar.set(name, value);
-        }
+  /**
+   * SIGN IN AS AN ACCOUNT THAT CAN ACTUALLY OPEN THE DASHBOARD.
+   *
+   * This used to take the first user with an email - an arbitrary account, usually one with no
+   * subscription. The middleware's paywall then redirected the browser to /dashboard/onboarding, the
+   * chat never mounted, and every card assertion failed with "transcript not visible". A fixture bug
+   * that reads exactly like a broken approval card.
+   *
+   * The entitlement rules (WHITELISTED_EMAILS, PAID_STATUSES) live in lib/entitlements.ts and must not
+   * be copied here, or the two would drift. So this asks the app itself: sign in as a candidate,
+   * request the dashboard, and keep the first account that is not bounced to the paywall.
+   */
+  const { data: users } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
+  const candidates = users.users.filter((u) => u.email).slice(0, 15);
+  if (!candidates.length) throw new Error('no user with an email');
+
+  const attempt = async (email) => {
+    const jar = new Map();
+    const supa = createServerClient(URL_, ANON, {
+      cookies: {
+        getAll: () => Array.from(jar.entries()).map(([name, value]) => ({ name, value })),
+        setAll: (list) => {
+          for (const { name, value } of list) {
+            if (!value) jar.delete(name);
+            else jar.set(name, value);
+          }
+        },
       },
-    },
-  });
-  const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: user.email });
-  const otp = await supa.auth.verifyOtp({ type: 'magiclink', token_hash: link.data.properties.hashed_token });
-  if (otp.error) throw new Error(otp.error.message);
-  return { userId: otp.data.user.id, cookies: Array.from(jar.entries()).map(([name, value]) => ({ name, value })) };
+    });
+    const link = await admin.auth.admin.generateLink({ type: 'magiclink', email });
+    const otp = await supa.auth.verifyOtp({ type: 'magiclink', token_hash: link.data.properties.hashed_token });
+    if (otp.error) throw new Error(otp.error.message);
+    const cookies = Array.from(jar.entries()).map(([name, value]) => ({ name, value }));
+    const cookieHeader = cookies.map((c) => c.name + '=' + c.value).join('; ');
+    const res = await fetch(BASE + '/dashboard/agent', { headers: { cookie: cookieHeader }, redirect: 'manual' });
+    const location = res.headers.get('location') || '';
+    const bounced = res.status >= 300 && res.status < 400 && /onboarding|login|pricing|paywall/i.test(location);
+    return { userId: otp.data.user.id, cookies, ok: !bounced, location };
+  };
+
+  for (const user of candidates) {
+    try {
+      const session = await attempt(user.email);
+      if (session.ok) return { userId: session.userId, cookies: session.cookies };
+      console.log('  (skipping ' + user.email + ': the app sends it to ' + (session.location || 'the paywall') + ')');
+    } catch (err) {
+      console.log('  (skipping ' + user.email + ': ' + (err?.message || err) + ')');
+    }
+  }
+
+  throw new Error(
+    'no account in this database can open the dashboard - every candidate was bounced to the paywall. ' +
+      'This gate needs a signed-in, paid (or whitelisted) account in the SAME database the app under test uses, ' +
+      'which is why it defaults to a local server with --base=http://localhost:3101',
+  );
 }
 
 /** Minimal DevTools client. */
@@ -159,6 +195,9 @@ async function seedSession(userId, actionId) {
     payload: {
       actionId,
       actionType: 'whatsapp_broadcast',
+      // Production records which conversation the approval belongs to (review-gate.ts); a fixture
+      // that omits it tests a shape the app never produces.
+      sessionId: session.id,
       title: 'Approve: nobogent_whatsapp_send_template',
       description: 'This step cannot run until it is approved, because a real customer receives it.',
       targetTool: 'nobogent_whatsapp_send_template',

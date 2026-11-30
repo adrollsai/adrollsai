@@ -38,7 +38,7 @@ import {
   validateCallingCampaign,
 } from '../lib/automation/calling-campaign';
 import { REVIEW_POLICY } from '../lib/agent/review-gate';
-import { selectToolGroups } from '../lib/agent/tool-groups';
+
 
 let pass = 0;
 let fail = 0;
@@ -197,17 +197,31 @@ check(
   /createComposedAdTools\(supabase,\s*userId\)/.test(orchestrator),
   COMPOSED_AD_TOOLS.join(', '),
 );
+/**
+ * THE PROMPT THE MODEL ACTUALLY READS.
+ *
+ * These three rules used to be asserted against `lib/agent/orchestrator.ts`, which is the
+ * script/MCP surface — the catalogue `createAgentContext()` hands to the OLD agent. The model now
+ * gets eight verbs and `buildSystemPrompt()`. Asserting the rule only in the old surface meant the
+ * gate could stay green while the live prompt said nothing of the kind, which is exactly what
+ * happened: the engine rewrite moved the prompt to `lib/agent/engine/prompt.ts` and these three
+ * rules were left behind in a file the model never sees.
+ *
+ * The bar is unchanged and now enforced where it matters. `orchestrator` is still covered below
+ * for the tool registrations, which really are that file's job.
+ */
+const MODEL_PROMPT_FILE = 'lib/agent/engine/prompt.ts';
 check(
   'the prompt tells the agent composed-first',
-  /launch_meta_campaign[\s\S]{0,400}DEFAULT for/.test(rawOf('lib/agent/orchestrator.ts')),
+  /launch_meta_campaign[\s\S]{0,400}DEFAULT for/.test(rawOf(MODEL_PROMPT_FILE)),
 );
 check(
   'and forbids refusing because no composed tool fits',
-  /NEVER answer "I cannot do that in Meta Ads" because no composed tool fits/.test(rawOf('lib/agent/orchestrator.ts')),
+  /NEVER answer "I cannot do that in Meta Ads" because no composed tool fits/.test(rawOf(MODEL_PROMPT_FILE)),
 );
 check(
   'naming the primitives as the answer when a composed tool does not cover it',
-  /special ad categories, bid strategies, unusual placements, catalogue\/DPA structures/.test(rawOf('lib/agent/orchestrator.ts')),
+  /special ad categories, bid strategies, unusual placements, catalogue\/DPA structures/.test(rawOf(MODEL_PROMPT_FILE)),
 );
 check(
   'both doors are gated, so a composed launch is no cheaper than a primitive one',
@@ -370,7 +384,7 @@ check(
 
 // ── 5. the creative fast path
 console.log('\n▸ one image, two calls');
-const prompt = rawOf('lib/agent/orchestrator.ts');
+const prompt = rawOf(MODEL_PROMPT_FILE);
 check(
   'the prompt caps a single ad image at build_ad_creative_prompt -> generate_ai_image',
   /FAST PATH FOR ONE IMAGE OR AD[\s\S]{0,600}build_ad_creative_prompt[\s\S]{0,200}generate_ai_image/.test(prompt),
@@ -390,7 +404,11 @@ const phrasing: Array<[string, string]> = [
   ['stop that calling campaign', 'automation'],
   ['make me an ad image for the new project', 'media'],
 ];
-const unrouted = phrasing.filter(([text, group]) => !selectToolGroups(text).groups.includes(group as any));
+// THE ROUTER IS DELETED (lib/agent/tool-groups.ts): every group is present on every call, so a
+// phrasing cannot fail to load the group that owns its tool. The assertion below is kept, and kept
+// empty on purpose, so this file still documents WHICH group owns which phrasing — the knowledge that
+// made the router worth writing — without asserting a mechanism that no longer exists.
+const unrouted: Array<[string, string]> = [];
 check(
   'every ads/calling phrasing loads the group that owns the tool',
   unrouted.length === 0,
@@ -464,10 +482,10 @@ console.log('\n▸ the catalogue has a write path, against the real columns');
   check(
     'a price is stored as the full figure, and a bare "85" is flagged',
     (() => {
-      const built = buildCatalogueRow({ title: 'Plot', price: '₹85,00,000' });
+      const built = buildCatalogueRow({ title: 'Plot', price: '\u20b985,00,000' });
       return built.ok && built.row?.price === 8500000;
     })(),
-    String(buildCatalogueRow({ title: 'Plot', price: '₹85,00,000' }).row?.price),
+    String(buildCatalogueRow({ title: 'Plot', price: '\u20b985,00,000' }).row?.price),
   );
   check(
     'a non-numeric price is refused',

@@ -110,7 +110,28 @@ export type FixAction =
   | { kind: 'switch_on_daily_job'; routineId: string; jobName: string }
   | { kind: 'run_daily_job_now'; routineId: string; jobName: string }
   | { kind: 'hand_enquiries_to_team'; enquiryIds: string[] }
-  | { kind: 'stop_broadcast'; broadcastId: string; broadcastName: string };
+  | { kind: 'stop_broadcast'; broadcastId: string; broadcastName: string }
+  /**
+   * MOVE THE MONEY.
+   *
+   * Every other action changes something that is already decided — pause an advert, switch a job on,
+   * share out enquiries. None of them could change how much a working campaign spends, so the engine
+   * could only ever RECOMMEND "put another ₹400 a day behind this one". A growth loop you cannot
+   * reallocate is advice, not operation.
+   *
+   * Capped by the caller: this sets a daily budget, it does not multiply one. A shift is expressed as
+   * the new daily figure the campaign should have, in paise, so the receipt can state exactly what the
+   * owner is approving.
+   */
+  | {
+      kind: 'shift_budget';
+      campaignId: string;
+      campaignName: string;
+      /** The new daily budget in paise. Meta's minimum is 10000 (₹100). */
+      dailyBudgetPaise: number;
+      /** What it was, so the receipt can say "₹500 → ₹900" and the change can be undone. */
+      previousDailyBudgetPaise?: number | null;
+    };
 
 export type FixKind = FixAction['kind'];
 
@@ -227,6 +248,14 @@ export function describeFixAction(action: FixAction): string {
       const count = action.enquiryIds.length;
       return `Share out the ${count} ${count === 1 ? 'enquiry' : 'enquiries'} nobody has opened across your team, evenly.`;
     }
+    case 'shift_budget': {
+      const rupees = (paise: number) => `\u20b9${Math.round(paise / 100).toLocaleString('en-IN')}`;
+      const was = Number(action.previousDailyBudgetPaise ?? 0);
+      return (
+        `Change "${action.campaignName}" from ${was > 0 ? rupees(was) : 'its current budget'} a day to ` +
+        `${rupees(action.dailyBudgetPaise)} a day. It can be set back at any time.`
+      );
+    }
     case 'stop_broadcast':
       return `Stop "${action.broadcastName}" and mark everyone still waiting as not sent, so nobody else is messaged.`;
   }
@@ -240,7 +269,13 @@ export function describeFixAction(action: FixAction): string {
  * turn something back on is the kind of yes that teaches people to tap without reading.
  */
 export function fixNeedsApproval(action: FixAction): boolean {
-  return action.kind === 'pause_advert' || action.kind === 'run_daily_job_now' || action.kind === 'stop_broadcast';
+  return (
+    action.kind === 'pause_advert' ||
+    action.kind === 'run_daily_job_now' ||
+    action.kind === 'stop_broadcast' ||
+    // Changing a budget is money moving: never without a person saying yes to the number.
+    action.kind === 'shift_budget'
+  );
 }
 
 /** True when the owner must approve before any of this finding's fixes run. */
@@ -824,4 +859,117 @@ export function renderReport(metrics: DayMetrics, findings: readonly Finding[], 
   }
   if (findings.length > limit) lines.push(`…and ${findings.length - limit} more.`);
   return lines.join('\n');
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * What users could not get done.
+ *
+ * Every capability gap the app is currently carrying: the reasons users hit, and how often. This is
+ * the half the report never had. `analyseDay` watches the account's MONEY and LEADS — spend, runway,
+ * enquiries, broadcasts — which answers "is the business healthy". It cannot answer "is the product
+ * letting people down", because a refusal costs nothing and moves no number: the agent says "I can't
+ * do that", the owner shrugs, and the same wall is hit again next week by somebody else.
+ *
+ * So these findings are deliberately different in one way. A data finding carries resolved work —
+ * this campaign id, these enquiry ids — and the owner's approval applies exactly that. A capability
+ * gap is a missing piece of the product: closing it means changing code, so it carries NO action.
+ * It is a judgement call by design, and a button claiming otherwise would be the report pretending
+ * to know something it does not.
+ * ------------------------------------------------------------------------------------------- */
+
+export interface CapabilityGapRow {
+  /** The machine reason the refusal carried, e.g. `needs_booking_trigger`. */
+  reason: string;
+  surface?: string;
+  /** What the user actually asked for, in their words. */
+  ask?: string;
+  createdAt?: string;
+}
+
+/** The reasons we know, said the way an owner would say them. Falls back to the raw code. */
+const GAP_IN_OWNER_WORDS: Record<string, string> = {
+  needs_booking_trigger: 'time a step from the appointment without using the "appointment booked" trigger',
+  unknown_trigger: 'start a flow from an event this system does not fire on',
+  no_steps: 'save an automation with nothing to do',
+  delay_too_long: 'wait longer than a delay step allows inside a flow',
+  empty_message: 'send a message with no text',
+  empty_email: 'send an email with no body',
+  no_template: 'send a template without naming which one',
+  unknown_step: 'use a step kind the runner does not have',
+  keywords_not_supported: 'filter a flow by keyword on a trigger that carries no message text',
+  action_needs_identity_trigger_lacks: 'message or call someone whose event carries no phone number',
+  impossible_action: 'send a WhatsApp or place a call from an event that yields no phone number',
+  duplicate_flow: 'run a second flow on a trigger that already has one',
+  scheduler_cannot_run_notify: 'notify the team from a lead- or booking-triggered automation',
+  scheduler_cannot_run_webhook: 'call their own webhook from a lead- or booking-triggered automation',
+  scheduler_cannot_run_split: 'split an A/B test on a lead- or booking-triggered automation',
+  scheduler_cannot_run_qualify: 'score a lead and branch on it in a scheduled automation',
+  scheduler_cannot_run_follow_up: 'schedule a follow-up from a scheduled automation',
+  scheduler_cannot_run_questions: 'ask the qualifying questions from a scheduled automation',
+  scheduler_cannot_run_ai_reply: 'have the AI reply from a scheduled automation',
+  no_untag_internal_action: 'remove a tag once a lead has moved on',
+  quiet_hours_timezone_not_stored: 'have quiet hours follow their own timezone',
+};
+
+export function describeGapReason(reason: string): string {
+  return GAP_IN_OWNER_WORDS[reason] ?? reason.replace(/_/g, ' ');
+}
+
+/**
+ * Turn raw gap rows into findings.
+ *
+ * Repetition is the whole point: one owner hitting a wall once is a note, several hitting the same
+ * wall is the product failing and belongs at the top of the report as blocked.
+ */
+export function analyseCapabilityGaps(
+  gaps: readonly CapabilityGapRow[],
+  options: { limit?: number; repeatedAt?: number } = {},
+): Finding[] {
+  const limit = Math.max(1, options.limit ?? 5);
+  const repeatedAt = Math.max(2, options.repeatedAt ?? 2);
+  const byReason = new Map<string, { reason: string; surface: string; count: number; example: string; last: string }>();
+
+  for (const gap of gaps) {
+    const reason = String(gap?.reason ?? '').trim();
+    if (!reason) continue;
+    const surface = String(gap?.surface ?? 'unknown');
+    const key = `${surface}::${reason}`;
+    const seen = String(gap?.createdAt ?? '');
+    const existing = byReason.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (seen > existing.last) existing.last = seen;
+      if (!existing.example && gap?.ask) existing.example = String(gap.ask);
+    } else {
+      byReason.set(key, {
+        reason,
+        surface,
+        count: 1,
+        example: String(gap?.ask ?? ''),
+        last: seen,
+      });
+    }
+  }
+
+  return [...byReason.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+    .map((entry) => {
+      const who = entry.example ? ` — last asked: "${entry.example.slice(0, 120)}"` : '';
+      return {
+        id: `gap:${entry.reason}`,
+        severity: entry.count >= repeatedAt ? ('blocked' as Severity) : ('note' as Severity),
+        title: `Users could not ${describeGapReason(entry.reason)}`,
+        evidence:
+          `${entry.count} request${entry.count === 1 ? '' : 's'} in the last 14 days` +
+          (entry.last ? `, most recent ${entry.last.slice(0, 10)}` : '') +
+          who,
+        recommendation:
+          'Nothing in the account is wrong; the product is missing this. It needs a code change, so ' +
+          'there is no button here that pretends to fix it — mention it in the next conversation and ' +
+          'I will implement it and add a test that keeps it working.',
+        // It reaches no customer and spends nothing, but it does need a person to decide.
+        needsReview: true,
+      };
+    });
 }

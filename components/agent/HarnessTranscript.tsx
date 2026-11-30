@@ -169,11 +169,13 @@ const ToolItem = React.memo(function ToolItem({
   onOptionSelect,
   onResume,
   onApprovalStatus,
+  activeApprovalId,
 }: {
   item: Extract<HarnessItem, { kind: 'tool' }>;
   onOptionSelect?: (text: string) => void;
   onResume?: (prompt: string) => void;
   onApprovalStatus?: (actionId: string, status: 'pending' | 'approved' | 'rejected') => void;
+  activeApprovalId?: string | null;
 }) {
   return (
     <ToolFeedRow
@@ -188,6 +190,7 @@ const ToolItem = React.memo(function ToolItem({
       onOptionSelect={onOptionSelect}
       onResume={onResume}
       onApprovalStatus={onApprovalStatus}
+      activeApprovalId={activeApprovalId}
     />
   );
 });
@@ -304,6 +307,12 @@ export interface HarnessTranscriptProps {  items: HarnessItem[];
    * a dead end.
    */
   onResume?: (prompt: string) => void;
+  /**
+   * The approval the bar above the composer is showing. Its card in the transcript then renders as the
+   * record - what was asked, with which arguments - instead of a second pair of the same buttons.
+   * Left undefined for approvals the bar cannot see, which keeps those decidable.
+   */
+  activeApprovalId?: string | null;
 }
 
 /**
@@ -320,6 +329,7 @@ const WorkingGroup = React.memo(function WorkingGroup({
   onOptionSelect,
   onResume,
   onApprovalStatus,
+  activeApprovalId,
 }: {
   items: HarnessItem[];
   forceOpen: boolean;
@@ -328,6 +338,7 @@ const WorkingGroup = React.memo(function WorkingGroup({
   onOptionSelect?: (text: string) => void;
   onResume?: (prompt: string) => void;
   onApprovalStatus?: (actionId: string, status: 'pending' | 'approved' | 'rejected') => void;
+  activeApprovalId?: string | null;
 }) {
   const [open, setOpen] = React.useState(false);
   const expanded = open || forceOpen;
@@ -375,6 +386,7 @@ const WorkingGroup = React.memo(function WorkingGroup({
                 onOptionSelect={onOptionSelect}
                 onResume={onResume}
                 onApprovalStatus={onApprovalStatus}
+                activeApprovalId={activeApprovalId}
               />
             );
             // The newest card still waiting for a decision is pinned to the bottom of the viewport, so
@@ -400,7 +412,7 @@ const WorkingGroup = React.memo(function WorkingGroup({
   );
 });
 
-export default function HarnessTranscript({ items, onOptionSelect, onResume }: HarnessTranscriptProps) {
+export default function HarnessTranscript({ items, onOptionSelect, onResume, activeApprovalId }: HarnessTranscriptProps) {
   // Stable callback identity so memoised rows are not invalidated every render,
   // while still always calling the latest handler.
   const optionRef = React.useRef(onOptionSelect);
@@ -483,6 +495,7 @@ export default function HarnessTranscript({ items, onOptionSelect, onResume }: H
               // An approval waiting for a tap must never be hidden behind a collapsed group.
               forceOpen={block.items.some((item) => (item as any).id === pinnedApprovalId)}
               pinnedApprovalId={pinnedApprovalId}
+              activeApprovalId={activeApprovalId}
               pinnedRef={pinnedRef}
               onOptionSelect={stableOptionSelect}
               onResume={stableResume}

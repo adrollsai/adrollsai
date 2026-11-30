@@ -31,28 +31,37 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { describeConflict, findTriggerConflict, identityKey, type FlowIdentity } from '@/lib/flows/conflicts';
-import { actionsAvailableFor, validateAgainstTrigger } from '@/lib/flows/capabilities';
+import { NODE_SPECS } from '@/lib/flows/schema';
+import { recordCapabilityGap } from '@/lib/agent/capability-gap';
+import { actionForStepKind, actionsAvailableFor, TRIGGER_CAPABILITIES, validateAgainstTrigger } from '@/lib/flows/capabilities';
 import { describeDelivery, listDeliveries } from '@/lib/flows/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-/** The trigger vocabulary `flow-runner.ts` actually matches on. */
-export const FLOW_TRIGGERS = [
-  'trigger_meta_ad',
-  'trigger_whatsapp_ctwa',
-  'trigger_whatsapp_inbound',
-  'trigger_crm_lead',
-  'trigger_ig_comment',
-  'trigger_fb_comment',
-  'trigger_ig_dm',
-  'trigger_fb_messenger',
-  'trigger_whatsapp_template_button',
-  'trigger_booking_created',
-] as const;
+/**
+ * The trigger vocabulary — DERIVED, not copied.
+ *
+ * It used to be a hand-written list here, and it drifted: `capabilities.ts` documented
+ * `trigger_booking_created` and this file listed it, while the validator's registry did not know it.
+ * A hand-copied list in three places is how "the product advertises a capability it cannot execute"
+ * happens. `capability-gate.ts` now fails the build if these ever disagree again.
+ */
+export const FLOW_TRIGGERS = Object.keys(TRIGGER_CAPABILITIES);
 
-export type FlowTrigger = (typeof FLOW_TRIGGERS)[number];
+export type FlowTrigger = string;
 
 /** The node types `flow-runner.ts` actually executes. */
-export const FLOW_NODE_TYPES = ['triggerNode', 'whatsappMessageNode', 'aiCallNode', 'delayNode', 'whatsappTemplateNode'] as const;
+/**
+ * The node types a flow may use.
+ *
+ * These two extra entries are the engine's, not the legacy WhatsApp runner's: `emailNode` is
+ * executed by `lib/flows/queue-step.ts` (which sends it and refuses to let it fall through to the
+ * customer queue), and `action_ai_call_transfer` is the CRM handoff. Leaving them out made
+ * "email the rep" impossible to express, which is exactly the flow the owner asked for.
+ */
+/** Node types the ENGINE executes — derived from its registry, never hand-copied. */
+export const FLOW_NODE_TYPES: string[] = NODE_SPECS.filter(
+  (spec) => spec.support === 'executed' || spec.support === 'trigger',
+).map((spec) => spec.type);
 
 /** `flow-runner.ts` caps an INLINE delay node at 10 seconds. Longer waits are scheduled instead. */
 export const MAX_FLOW_DELAY_SECONDS = 10;
@@ -61,7 +70,7 @@ export const MAX_FLOW_DELAY_SECONDS = 10;
 export const MAX_SCHEDULED_DELAY_MINUTES = 90 * 24 * 60;
 
 export interface FlowStep {
-  kind: 'message' | 'call' | 'wait' | 'handoff' | 'template';
+  kind: 'message' | 'call' | 'wait' | 'handoff' | 'template' | 'email';
   /** `message`: what to send. `call`: optional note for the caller. `handoff`: why a human takes over. */
   text?: string;
   /** `wait`: seconds, at most MAX_FLOW_DELAY_SECONDS (an inline delay). */
@@ -80,6 +89,10 @@ export interface FlowStep {
   beforeEventMinutes?: number;
   /** `template`: the approved Meta template to send. */
   templateName?: string;
+  /** `email`: who to notify. `agent` resolves to the account's notification inbox. */
+  emailTo?: string;
+  /** `email`: the subject line. */
+  subject?: string;
 }
 
 export interface BuildFlowInput {
@@ -151,7 +164,7 @@ export class FlowError extends Error {
     | 'unknown_step'
     | 'keywords_not_supported'
     | 'needs_booking_trigger'
-    | 'no_template';
+    | 'no_template' | 'empty_email';
   constructor(reason: FlowError['reason'], message: string) {
     super(message);
     this.name = 'FlowError';
@@ -311,6 +324,31 @@ export function buildFlow(input: BuildFlowInput): BuiltFlow {
       return;
     }
 
+    if (step.kind === 'email') {
+      /**
+       * EMAIL THE TEAM — the notification the owner asked for.
+       *
+       * An internal notification, not a customer message: `lib/flows/queue-step.ts` sends it straight
+       * from the flow, and refuses to let an email step fall through to the customer queue (where it
+       * used to become a WhatsApp to the lead's phone).
+       */
+      const body = String(step.text ?? '').trim();
+      if (!body) throw new FlowError('empty_email', `step ${index + 1} is an email with no body`);
+      const recipient = String(step.emailTo ?? 'agent').trim() || 'agent';
+      nodes.push({
+        id,
+        type: 'emailNode',
+        position: { x, y: ORIGIN_Y },
+        data: {
+          title: `Email ${index + 1}`,
+          recipient,
+          subject: String(step.subject ?? '').trim() || 'New qualified lead',
+          text: body,
+        },
+      });
+      return;
+    }
+
     if (step.kind === 'handoff') {
       // "Transfer to a human" used to be a node type nothing executed. It is a CRM handoff now:
       // no dial, no message, no approval needed — so a flow can end by handing over instead of
@@ -412,6 +450,14 @@ export function createFlowAuthoringTools(supabase: SupabaseClient, userId: strin
           .enum(FLOW_TRIGGERS as unknown as [string, ...string[]])
           .describe('What starts the flow. Must be a trigger the runner matches on.'),
         templateName: z.string().optional().describe('For a button/template trigger, the template name'),
+        campaignId: z
+          .string()
+          .optional()
+          .describe(
+            'Only fire for leads that came from this campaign id. Use it whenever the owner says "when a lead ' +
+              'comes from the campaign I just launched" — an account running several campaigns needs the ' +
+              'difference, and without it the flow fires for leads who never saw that campaign.'
+          ),
         keywords: z
           .array(z.string())
           .optional()
@@ -423,8 +469,8 @@ export function createFlowAuthoringTools(supabase: SupabaseClient, userId: strin
           .array(
             z.object({
               kind: z
-                .enum(['template', 'message', 'call', 'wait', 'handoff'])
-                .describe('template | message | call | wait | handoff'),
+                .enum(['template', 'message', 'call', 'wait', 'handoff', 'email'])
+                .describe('template | message | call | wait | handoff | email'),
               templateName: z
                 .string()
                 .optional()
@@ -434,6 +480,11 @@ export function createFlowAuthoringTools(supabase: SupabaseClient, userId: strin
                 .optional()
                 .describe('message text, a note for the AI caller, or why a human takes over (handoff)'),
               seconds: z.number().optional().describe('for kind "wait": seconds, at most 10'),
+              emailTo: z
+                .string()
+                .optional()
+                .describe('for kind "email": who to notify. "agent" = the account notification inbox'),
+              subject: z.string().optional().describe('for kind "email": the subject line'),
               delayMinutes: z
                 .number()
                 .optional()
@@ -467,11 +518,15 @@ export function createFlowAuthoringTools(supabase: SupabaseClient, userId: strin
           // Static feasibility BEFORE anything is written: an event that cannot yield a phone number
           // cannot drive a WhatsApp message or a call, however the flow is worded. This is the check
           // that refuses "send a WhatsApp when someone comments" instead of saving it to fail later.
+          //
+          // The step → action mapping lives in capabilities.ts. Inlining it here is what let a
+          // `template` step slip through: it was not recognised as a message, so the flow was
+          // accepted with no way to deliver it.
           const wantedActions = Array.from(
             new Set(
               (input.steps ?? [])
-                .map((s: any) => (s?.kind === 'message' ? 'message' : s?.kind === 'call' ? 'call' : ''))
-                .filter(Boolean)
+                .map((s: any) => actionForStepKind(String(s?.kind ?? '')))
+                .filter((a: string | null): a is string => Boolean(a))
             )
           ) as string[];
           const impossible = validateAgainstTrigger(String(input.trigger), wantedActions);
@@ -581,6 +636,20 @@ export function createFlowAuthoringTools(supabase: SupabaseClient, userId: strin
           };
         } catch (error: any) {
           if (error instanceof FlowError) {
+            /**
+             * A refusal here is the product admitting a gap, so it is recorded rather than just
+             * returned. `agent_events` rows of type CAPABILITY_GAP are how "what are users asking
+             * for that we cannot do?" becomes a query with a count instead of a support message.
+             * Best-effort: tracking must never change the answer.
+             */
+            await recordCapabilityGap(supabase, {
+              userId,
+              surface: 'flow',
+              reason: error.reason,
+              ask: `${input.trigger} flow "${input.name}"`,
+              refusal: error.message,
+              detail: { steps: (input.steps ?? []).length },
+            });
             return { success: false, reason: error.reason, error: error.message };
           }
           return { success: false, error: String(error?.message ?? error) };

@@ -55,7 +55,7 @@ import {
 import { createClient } from '@/utils/supabase/client'
 import WhatsAppSettings from '@/components/WhatsAppSettings'
 import FormsManager from '@/components/forms/FormsManager'
-import SettingsIndex, { buildSettingsCategories } from '@/components/profile/SettingsIndex'
+import SettingsIndex, { buildSettingsCategories, sectionAllowedForRole } from '@/components/profile/SettingsIndex'
 import VoiceAgentSettings from '@/components/VoiceAgentSettings'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -349,6 +349,22 @@ export default function ProfilePage() {
   const [targetUserId, setTargetUserId] = useState<string | null>(null)
   const [role, setRole] = useState<'super_admin' | 'agency' | 'client' | 'admin' | 'agent'>('agent')
   const [authRole, setAuthRole] = useState<string | null>(null)
+
+  /**
+   * AN AGENT GETS `main` AND NOTHING ELSE.
+   *
+   * Hiding the links in the settings index is not enough on its own: every section is addressable as
+   * `?section=forms`, and a URL is easy to paste. So the requested section is checked against the role
+   * once it is known, and anything administrative collapses back to the profile. Sits here because the
+   * role state is declared here — the earlier `?section=` effect runs before it exists.
+   */
+  useEffect(() => {
+    const sec = (searchParams.get('section') || searchParams.get('tab')) as any
+    if (sec && !sectionAllowedForRole(String(sec), authRole || role || null)) {
+      setActiveSection('main')
+      router.replace(`/dashboard/profile${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
+    }
+  }, [searchParams, authRole, role, impersonateId, router])
   const [authUserName, setAuthUserName] = useState<string | null>(null)
 
   const [bookingEnabled, setBookingEnabled] = useState(false)
@@ -529,6 +545,16 @@ export default function ProfilePage() {
   const [personalAvatarUrl, setPersonalAvatarUrl] = useState('')
   const [uploadingPersonalAvatar, setUploadingPersonalAvatar] = useState(false)
   const [isSavingPersonalDetails, setIsSavingPersonalDetails] = useState(false)
+  /**
+   * THE BUSINESS'S OWN PUBLISHED NUMBER — the one customers dial.
+   *
+   * Saved on its own, separately from the big profile save, because it belongs to the inbound
+   * receptionist config (business_info.inbound_receptionist.forwardingNumber) rather than to the
+   * profile row. That is the field the call resolver reads when a forwarded call arrives.
+   */
+  const [forwardingNumber, setForwardingNumber] = useState('')
+  const [savingForwarding, setSavingForwarding] = useState(false)
+  const [forwardingNotice, setForwardingNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const personalAvatarInputRef = useRef<HTMLInputElement>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -923,6 +949,11 @@ export default function ProfilePage() {
               : profileData.business_info;
             if (parsed?.notification_email && !parsedNotificationEmail) parsedNotificationEmail = parsed.notification_email;
             if (parsed?.timezone && !parsedTimezone) parsedTimezone = parsed.timezone;
+            // The number a forwarded call is recognised by. Stored with the receptionist, not on the
+            // profile row, so it is read from there.
+            if (parsed?.inbound_receptionist?.forwardingNumber) {
+              setForwardingNumber(String(parsed.inbound_receptionist.forwardingNumber));
+            }
           } catch {}
         }
         if (!parsedTimezone && typeof window !== 'undefined') {
@@ -3061,6 +3092,74 @@ export default function ProfilePage() {
                     disabled={authRole === 'agent'}
                     className="w-full bg-slate-50 hover:bg-slate-100/50 focus:bg-white py-3.5 px-5 rounded-2xl text-slate-800 text-sm font-medium focus:ring-4 focus:ring-blue-500/20 outline-none border border-slate-200/60 focus:border-blue-400 transition-all disabled:opacity-70 disabled:cursor-not-allowed"
                   />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-500 ml-2 block mb-2 uppercase tracking-wider">
+                    Inbound Call Forwarding Number
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      value={forwardingNumber}
+                      onChange={(e) => { setForwardingNumber(e.target.value); setForwardingNotice(null); }}
+                      placeholder="+919876543210"
+                      disabled={authRole === 'agent'}
+                      className="flex-1 bg-slate-50 hover:bg-slate-100/50 focus:bg-white py-3.5 px-5 rounded-2xl text-slate-800 text-sm font-medium focus:ring-4 focus:ring-blue-500/20 outline-none border border-slate-200/60 focus:border-blue-400 transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingForwarding || authRole === 'agent'}
+                      onClick={async () => {
+                        setSavingForwarding(true);
+                        setForwardingNotice(null);
+                        try {
+                          const res = await fetch('/api/inbound/line', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'save', forwardingNumber }),
+                          });
+                          const json = await res.json().catch(() => ({}));
+                          if (!res.ok) {
+                            setForwardingNotice({ kind: 'err', text: json?.error || 'Could not save this number.' });
+                          } else {
+                            setForwardingNotice({
+                              kind: 'ok',
+                              text: json?.config?.forwardingNumber
+                                ? `Saved. A call forwarded from ${json.config.forwardingNumber} will be answered as your business.`
+                                : 'Cleared. Forwarded calls can no longer be matched to your business.',
+                            });
+                          }
+                        } catch {
+                          setForwardingNotice({ kind: 'err', text: 'Could not save this number.' });
+                        } finally {
+                          setSavingForwarding(false);
+                        }
+                      }}
+                      className="py-3.5 px-6 rounded-2xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed transition-all"
+                    >
+                      {savingForwarding ? 'Saving…' : 'Save number'}
+                    </button>
+                  </div>
+                  <div className="mt-2 ml-2 rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-3">
+                    <p className="text-[11px] font-bold text-blue-900">
+                      Turn on call forwarding on this number to{' '}
+                      <span className="font-black">+91 79654 80715</span>
+                    </p>
+                    <p className="text-[10px] text-blue-800/80 font-medium mt-1 leading-relaxed">
+                      Enter the number your customers already dial, then set that phone to forward all calls
+                      to the Nobogent inbound line above. Every business shares that one line, so this number
+                      is how an incoming call is recognised as yours — when a lead calls you, our AI answers
+                      as your business, shares your details and can book an appointment. Leave it empty and
+                      forwarded calls cannot be attributed to you.
+                    </p>
+                  </div>
+                  {forwardingNotice && (
+                    <p className={`mt-1.5 ml-2 text-[10px] font-bold ${forwardingNotice.kind === 'ok' ? 'text-emerald-600' : 'text-red-600'}`}>
+                      {forwardingNotice.text}
+                    </p>
+                  )}
                 </div>
 
                 <div>

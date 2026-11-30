@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient } from '@supabase/supabase-js';
 import { buildDigest, type DigestItem } from '@/lib/agent/digest';
 import { sendGenericEmail } from '@/utils/email-helper';
 import { periodKey, periodLabel, reconcileRoutineRuns } from '@/lib/agent/routines';
 import { gatherDayMetrics, supabaseMetricsReader, windowFor } from '@/lib/agent/ceo-metrics';
-import { analyseDay } from '@/lib/agent/ceo-findings';
+import { analyseCapabilityGaps, analyseDay } from '@/lib/agent/ceo-findings';
+import { readCapabilityGaps } from '@/lib/agent/capability-gap';
 import { chargeEmailSends } from '@/lib/automation/email-billing';
 import { planDigestSends, type DigestSlot } from '@/lib/agent/digest-batch';
 import { digestReportedDay, routineLedgerVerdict, type RoutineLedgerDay } from '@/lib/agent/digest-ledger';
@@ -29,9 +31,19 @@ export const maxDuration = 300;
 export async function GET(req: NextRequest) {
   const secret =
     req.headers.get('authorization')?.replace('Bearer ', '') || req.nextUrl.searchParams.get('secret');
-  if (process.env.CRON_SECRET && secret !== process.env.CRON_SECRET) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+// FAIL-CLOSED CRON AUTH.
+        //
+        // This used to be `if (process.env.CRON_SECRET && cronSecret && cronSecret !== process.env.CRON_SECRET)`,
+        // which skipped the check entirely when the secret was unset AND when the caller simply carried
+        // no Authorization header — so an unauthenticated GET passed even with the secret configured. On a
+        // route that debits a card or messages every customer, "skipped" is the whole vulnerability.
+        //
+        // `cronAuthGuard` answers 503 when nothing is configured, 401 when the secret is missing or wrong,
+        // and accepts both CRON_SECRET and CRON_SECRET_NEXT so a rotation does not 401 every cron job.
+        {
+            const denied = cronAuthGuard(req);
+            if (denied) return denied as unknown as Response;
+        }
 
   const forcedSlot = (req.nextUrl.searchParams.get('slot') || null) as DigestSlot | null;
   const limit = Math.min(Math.max(Number(req.nextUrl.searchParams.get('limit') || 12), 1), 40);
@@ -313,6 +325,21 @@ export async function GET(req: NextRequest) {
         .filter((f) => f.severity === 'blocked' || f.severity === 'risk')
         .slice(0, 4)
         .map((f) => ({ label: f.title, detail: f.recommendation }));
+
+      /**
+       * AND WHAT USERS COULD NOT GET DONE.
+       *
+       * `analyseDay` only sees money and leads, so a refused request left no trace in this email: a
+       * refusal spends nothing and moves no number. The gap log had the evidence all along and
+       * nothing on a schedule ever read it, so the owner met the same wall by hand, one report at a
+       * time. This is the periodic read. Repeated asks appear as blocked; one-offs stay notes and
+       * surface through /api/agent/capability-gaps instead of padding the daily email.
+       */
+      const gaps = await readCapabilityGaps(supabase, routine.user_id, 14);
+      const gapFindings = analyseCapabilityGaps(gaps)
+        .filter((f) => f.severity === 'blocked')
+        .map((f) => ({ label: f.title, detail: f.evidence }));
+      bottlenecks = [...bottlenecks, ...gapFindings].slice(0, 6);
     } catch (findErr: any) {
       console.warn(`[ceo-digest] findings failed for ${routine.id}:`, findErr?.message);
     }

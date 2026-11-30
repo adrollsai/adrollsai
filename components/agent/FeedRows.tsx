@@ -54,7 +54,7 @@ function ThinkFeedRowInner({ text }: { text: string }) {
 }
 
 // DeepSeek Harness Feed Row for Tool Call
-function ToolFeedRowInner({ tool, isLoading, onOptionSelect, onResume, onApprovalStatus }: { tool: any; isLoading: boolean; onOptionSelect?: (text: string) => void; onResume?: (prompt: string) => void; onApprovalStatus?: (actionId: string, status: 'pending' | 'approved' | 'rejected') => void }) {
+function ToolFeedRowInner({ tool, isLoading, onOptionSelect, onResume, onApprovalStatus, activeApprovalId }: { tool: any; isLoading: boolean; onOptionSelect?: (text: string) => void; onResume?: (prompt: string) => void; onApprovalStatus?: (actionId: string, status: 'pending' | 'approved' | 'rejected') => void; activeApprovalId?: string | null }) {
   const [expanded, setExpanded] = useState(false);
 
   if (!tool || typeof tool !== 'object') return null;
@@ -276,7 +276,15 @@ function ToolFeedRowInner({ tool, isLoading, onOptionSelect, onResume, onApprova
       )}
 
       {artifact && artifact.type === 'action_confirmation' && (
-        <ActionConfirmationCard artifact={artifact as any} onResume={onResume} onStatusChange={onApprovalStatus} />
+        <ActionConfirmationCard
+          artifact={artifact as any}
+          onResume={onResume}
+          onStatusChange={onApprovalStatus}
+          /* The approval bar above the composer owns the newest pending approval; the card is the
+             record, so it must not offer a second pair of the same buttons. False for anything the
+             bar cannot see (an older row with no sessionId), which keeps those decidable. */
+          hideDecisionButtons={Boolean(activeApprovalId && (artifact as any)?.actionId === activeApprovalId)}
+        />
       )}
 
       {artifact && artifact.type === 'user_input_prompt' && (

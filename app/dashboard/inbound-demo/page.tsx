@@ -42,6 +42,12 @@ interface Config {
   script: string;
   includeCatalogue: boolean;
   campaignId?: string | null;
+  /**
+   * THE BUSINESS'S OWN PUBLISHED NUMBER - the one their customers dial, which they have set to forward
+   * to us. Every business now shares ONE inbound line, so this is the only thing that tells two
+   * businesses' calls apart. Saved, validated and matched by the call resolver.
+   */
+  forwardingNumber?: string | null;
 }
 
 interface Readiness {
@@ -519,6 +525,8 @@ export default function InboundDemoPage() {
               </label>
             </div>
 
+            {/* Your own business number is edited on the Profile page, next to Contact Number, so
+                there is exactly one place that owns it. */}
             <label className="block">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
                 Greeting — spoken first, word for word

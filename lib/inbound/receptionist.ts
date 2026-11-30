@@ -48,9 +48,169 @@ export const INBOUND_LANGUAGES = [
  */
 export const DEFAULT_INBOUND_DID = process.env.INBOUND_TEST_DID || '';
 
+/**
+ * THE ONE INBOUND LINE EVERY BUSINESS FORWARDS TO.
+ *
+ * Out of the numbers on the Vobiz account, one is reserved for inbound and shared by every tenant, so
+ * adding a business costs nothing and there is no per-account provisioning to get wrong. The trade is
+ * that the line alone cannot say WHO is being called — that comes from `forwardingNumber`, matched
+ * against the number the carrier tells us was originally dialled.
+ *
+ * Empty when it has not been set: the per-DID behaviour then applies exactly as before, so an account
+ * that already has its own line keeps working.
+ */
+/**
+ * The demo line that is ALREADY routed to the answer URL. It is the shared inbound line by default,
+ * so the feature works the moment a business saves its own number - no env change, no re-provisioning.
+ * Override with INBOUND_SHARED_DID when a different number is reserved for inbound.
+ */
+const DEMO_INBOUND_DID = '917965480715';
+export const SHARED_INBOUND_DID = normaliseDid(
+  process.env.INBOUND_SHARED_DID || process.env.INBOUND_TEST_DID || DEMO_INBOUND_DID,
+);
+
+/** True when this DID is the shared inbound line rather than a business's own. */
+export function isSharedInboundDid(did: unknown, sharedDid: string = SHARED_INBOUND_DID): boolean {
+  const shared = didKey(sharedDid);
+  if (!shared) return false;
+  return didKey(did) === shared;
+}
+
+export type InboundMatchKind =
+  | 'own_did'
+  | 'forwarding_number'
+  | 'shared_did'
+  /** The only business configured on the shared line: attributed, and labelled so the log is honest. */
+  | 'sole_business'
+  | 'unknown'
+  | 'ambiguous';
+
+export interface InboundCandidate {
+  userId: string;
+  config: InboundReceptionistConfig;
+}
+
+export interface InboundMatch {
+  kind: InboundMatchKind;
+  match: InboundCandidate | null;
+  /** Which number identified the business — for the call log, so "wrong business" is traceable. */
+  via: string | null;
+  /** When several businesses claim the same number, they are all reported instead of picking one. */
+  alsoClaimedBy: string[];
+  detail: string;
+}
+
+/**
+ * WHICH BUSINESS IS THIS CALL FOR?
+ *
+ * Pure, and the whole point of the shared line. Rules, in order:
+ *
+ *   1. a DID that belongs to one business identifies it, exactly as it always has;
+ *   2. otherwise the number the carrier says was originally dialled must match a business's own
+ *      forwarding number;
+ *   3. two businesses claiming the same forwarding number is AMBIGUOUS and is refused, not guessed —
+ *      greeting a caller as the wrong business leaks one client's information to another's customer,
+ *      which is worse than an honest "let me take your number";
+ *   4. nothing matching is `unknown`, reported with the number we tried so the log explains itself.
+ */
+export function resolveInboundTarget(input: {
+  calledDid: unknown;
+  originalDialed?: unknown;
+  candidates: readonly InboundCandidate[];
+  sharedDid?: string;
+}): InboundMatch {
+  const shared = didKey(input.sharedDid ?? SHARED_INBOUND_DID);
+  const calledKey = didKey(input.calledDid);
+  const originalKey = didKey(input.originalDialed);
+  const enabled = input.candidates.filter((c) => c?.config?.enabled !== false);
+
+  // 1. a business's own dedicated line
+  if (calledKey && calledKey !== shared) {
+    const owner = enabled.find((c) => didKey(c.config.did) === calledKey);
+    if (owner) {
+      return { kind: 'own_did', match: owner, via: calledKey, alsoClaimedBy: [], detail: `the line ${calledKey} belongs to this business` };
+    }
+  }
+
+  // 2. the shared line: identify by the number that was originally dialled
+  const wantedOriginal = originalKey && originalKey !== shared ? originalKey : '';
+  if (wantedOriginal) {
+    const claimants = enabled.filter((c) => didKey(c.config.forwardingNumber) === wantedOriginal);
+    if (claimants.length === 1) {
+      return {
+        kind: 'forwarding_number',
+        match: claimants[0],
+        via: wantedOriginal,
+        alsoClaimedBy: [],
+        detail: `the caller dialled ${wantedOriginal}, which is forwarded to the shared line`,
+      };
+    }
+    if (claimants.length > 1) {
+      return {
+        kind: 'ambiguous',
+        match: null,
+        via: wantedOriginal,
+        alsoClaimedBy: claimants.map((c) => c.userId),
+        detail: `${claimants.length} businesses have saved ${wantedOriginal} as their number, so this call cannot be attributed`,
+      };
+    }
+    return {
+      kind: 'unknown',
+      match: null,
+      via: wantedOriginal,
+      alsoClaimedBy: [],
+      detail: `the caller dialled ${wantedOriginal}, which is not saved as any business's number`,
+    };
+  }
+
+  /**
+   * 3. ONE BUSINESS ON THE LINE.
+   *
+   * The first account set up keeps the shared DID as its own, so there is nothing to distinguish it by —
+   * and with a single business configured, it is the only possible answer. Labelled 'sole_business' so
+   * the call log never pretends this was identified by the dialled number. The moment a second business
+   * saves its own number, forwarding-number matching wins and this path stops being reached.
+   */
+  const onSharedLine = calledKey === shared || !calledKey;
+  if (onSharedLine && enabled.length === 1) {
+    return {
+      kind: 'sole_business',
+      match: enabled[0],
+      via: null,
+      alsoClaimedBy: [],
+      detail: 'this is the only business configured on the shared line',
+    };
+  }
+
+  // 4. nothing to identify it by
+  return {
+    kind: onSharedLine ? 'shared_did' : 'unknown',
+    match: null,
+    via: calledKey || null,
+    alsoClaimedBy: [],
+    detail: onSharedLine
+      ? 'the call arrived on the shared line with no original number, so the business cannot be identified'
+      : `no business owns ${calledKey} and no original number was reported`,
+  };
+}
+
 export interface InboundReceptionistConfig {
-  /** The Nobogent DID the owner forwards their own phone to. */
+  /**
+   * The Nobogent DID this business forwards to.
+   *
+   * Kept for accounts that were given their own dedicated line. New accounts share ONE inbound DID
+   * (see SHARED_INBOUND_DID) and are identified by `forwardingNumber` instead.
+   */
   did: string;
+  /**
+   * THE BUSINESS'S OWN PUBLISHED NUMBER — the number a caller dials, which they have set to forward.
+   *
+   * This is the identity of an inbound call once every business shares one inbound line: the caller
+   * rang 98765 43210, that phone forwarded here, so the call belongs to whoever owns 98765 43210.
+   * Without it, one shared line cannot tell two businesses apart, and every caller would be greeted
+   * as the first business in the table.
+   */
+  forwardingNumber?: string | null;
   enabled: boolean;
   voiceName: string;
   language: string;
@@ -189,6 +349,30 @@ export function sanitiseConfig(
     next.script = script;
   }
 
+  if (raw?.forwardingNumber !== undefined) {
+    const rawNumber = String(raw.forwardingNumber ?? '').trim();
+    if (!rawNumber) {
+      next.forwardingNumber = null;
+    } else {
+      const normalised = normaliseDid(rawNumber);
+      if (!/^\+91\d{10}$/.test(normalised)) {
+        return {
+          ok: false,
+          error: 'Your own business number must be an Indian number in E.164 form, e.g. +919876543210 — it is how a forwarded call is recognised.',
+          config: next,
+        };
+      }
+      if (didKey(normalised) === didKey(next.did)) {
+        return {
+          ok: false,
+          error: 'That is the inbound line itself. Enter your own business number — the one your customers dial.',
+          config: next,
+        };
+      }
+      next.forwardingNumber = normalised;
+    }
+  }
+
   if (raw?.includeCatalogue !== undefined) next.includeCatalogue = raw.includeCatalogue === true || raw.includeCatalogue === 'true';
   if (raw?.enabled !== undefined) next.enabled = raw.enabled === true || raw.enabled === 'true';
 
@@ -271,11 +455,16 @@ export async function saveReceptionist(db: any, userId: string, config: InboundR
  */
 export async function resolveDidOwner(
   db: any,
-  did: string
-): Promise<{ userId: string; config: InboundReceptionistConfig } | null> {
+  did: string,
+  opts: { originalDialed?: string | null; sharedDid?: string } = {}
+): Promise<{ userId: string; config: InboundReceptionistConfig; via?: string | null } | null> {
   const wanted = normaliseDid(did);
   const wantedKey = didKey(did);
-  if (!wanted || !wantedKey) return null;
+  // On the shared line the DID itself identifies nobody, so a call with no called number is still
+  // worth looking up: the original number is what matters there.
+  const sharedKey = didKey(opts.sharedDid ?? SHARED_INBOUND_DID);
+  const onShared = Boolean(sharedKey) && wantedKey === sharedKey;
+  if (!wantedKey && !opts.originalDialed) return null;
 
   const { data, error } = await db
     .from('profiles')
@@ -285,22 +474,34 @@ export async function resolveDidOwner(
 
   if (error || !data) return null;
 
+  const candidates: InboundCandidate[] = [];
   for (const row of data as any[]) {
     const bi = parseBusinessInfo(row.business_info);
     const stored = bi.inbound_receptionist;
     if (!stored || typeof stored !== 'object') continue;
-    // Compare the subscriber number, not the string: a stored `+917965480715` must match a carrier
-    // that reports `07965480715`, `917965480715` or `+91 79654 80715`.
-    if (didKey(stored.did) !== wantedKey) continue;
-    if (stored.enabled === false) continue;
-
     const base = defaultReceptionist({
       businessName: row.business_name,
       industry: row.industry,
       voiceName: row.voice_name,
       language: bi.default_calling_language,
     });
-    return { userId: row.id, config: { ...base, ...stored, did: wanted } };
+    candidates.push({ userId: row.id, config: { ...base, ...stored, did: wanted } });
+  }
+
+  const decision = resolveInboundTarget({
+    calledDid: wanted || did,
+    originalDialed: opts.originalDialed ?? '',
+    candidates,
+    ...(opts.sharedDid ? { sharedDid: opts.sharedDid } : {}),
+  });
+
+  if (decision.match) {
+    return { userId: decision.match.userId, config: decision.match.config, via: decision.via };
+  }
+  if (decision.kind === 'ambiguous' || decision.kind === 'unknown') {
+    console.warn(`[inbound] call not attributed: ${decision.detail}`);
+  } else if (onShared) {
+    console.warn(`[inbound] ${decision.detail}`);
   }
   return null;
 }
@@ -586,6 +787,13 @@ export async function checkReadiness(
   if (!config.campaignId) blockers.push('No receptionist script has been prepared yet (press Save).');
 
   if (!config.did) {
+    if (!didKey(config.forwardingNumber) && didKey(process.env.INBOUND_SHARED_DID || '')) {
+      blockers.push(
+        'This business has no forwarding number saved. Every business shares one inbound line, so the only way '
+          + 'to tell your callers apart is the number they dialled — put your own business number in Settings, '
+          + 'or every forwarded call will arrive unidentified.',
+      );
+    }
     blockers.push('No number is chosen. Pick a Nobogent DID that this business owns, otherwise nothing can be forwarded to it.');
   }
 

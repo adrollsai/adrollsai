@@ -1,4 +1,5 @@
 import { resolveExecutionPlan } from '@/lib/flows/engine';
+import { readJsonObject } from '@/lib/flows/json-column';
 import { sendAdminMultiChannelNotification } from '@/utils/notification-helper'
 import { sendLeadNotificationEmail, resolveNotificationRecipients } from '@/utils/email-helper'
 
@@ -537,7 +538,9 @@ export async function executeFlowRunner(params: FlowRunnerParams): Promise<FlowR
 
     if (latestLead?.id) {
       try {
-        const existingCf = latestLead.custom_fields || {}
+        // `latestLead.custom_fields` is a TEXT column, so it is a STRING here. Spreading it would
+        // spread its characters and delete every field the lead already had — see json-column.ts.
+        const existingCf = readJsonObject(latestLead.custom_fields)
         const clickedBtn = buttonReplyTitle || buttonReplyId || 'Interested!'
         const isPaymentPlan = clickedBtn.toLowerCase().includes('payment plan')
         const currentTpl = resolvedTemplateName || (matchedFlow.templateName) || (matchedFlow.trigger?.templateName) || (isPaymentPlan ? 'marq' : 'sakhsi')
@@ -1119,7 +1122,8 @@ export async function executeFlowRunner(params: FlowRunnerParams): Promise<FlowR
 
         if (latestLead?.id) {
           const updatedCustom = {
-            ...(latestLead.custom_fields || {}),
+            // A TEXT column hands back a string: parse it, or `...` writes the characters.
+            ...readJsonObject(latestLead.custom_fields),
             [fieldName]: fieldValue,
             interested_at: new Date().toISOString()
           }
@@ -1210,7 +1214,7 @@ export async function executeFlowRunner(params: FlowRunnerParams): Promise<FlowR
 
           const questions = Array.isArray(questionSet?.questions) ? questionSet.questions : []
           if (latestLead?.id && questions.length > 0) {
-            const existing = latestLead.custom_fields || {}
+            const existing = readJsonObject(latestLead.custom_fields)
             const updatedCustom = {
               ...existing,
               pending_qualification: {

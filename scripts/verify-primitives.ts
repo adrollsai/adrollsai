@@ -151,7 +151,8 @@ const orchestrator = codeOf('lib/agent/orchestrator.ts');
 check('query_account_data is registered', /createDataQueryTools\(supabase,\s*userId\)/.test(orchestrator));
 check('update_account_data is registered', /createDataWriteTools\(supabase,\s*userId\)/.test(orchestrator));
 check('http_request is registered', /createHttpTools\(supabase,\s*userId\)/.test(orchestrator));
-const prompt = fs.readFileSync('lib/agent/orchestrator.ts', 'utf8');
+// The model reads lib/agent/engine/prompt.ts (buildSystemPrompt), not the old script-surface catalogue.
+const prompt = fs.readFileSync('lib/agent/engine/prompt.ts', 'utf8');
 check('the prompt separates "a narrow tool" from "the only way"', /never answer that something is\s+impossible because it has no dedicated tool/.test(prompt.replace(/\r?\n\s*\*/g, ' ')) || /never answer that something is/.test(prompt));
 check('and tells it the write primitive is dry by default', /dry-run by\s+default/.test(prompt.replace(/\r?\n\s*\*/g, ' ')) || /dry-run by/.test(prompt));
 

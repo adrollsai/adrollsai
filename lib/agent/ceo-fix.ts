@@ -52,6 +52,11 @@ export interface MetaControl {
   readCampaigns(): Promise<MetaCampaign[] | null>;
   /** Set a campaign's status. Throws with Meta's own words when it refuses. */
   setStatus(campaignId: string, status: 'ACTIVE' | 'PAUSED'): Promise<void>;
+  /**
+   * Set a campaign's daily budget, in paise. Optional so an existing Meta client (and every gate's
+   * fake one) keeps working: a build that cannot move money refuses the action instead of pretending.
+   */
+  setDailyBudget?(campaignId: string, dailyBudgetPaise: number): Promise<void>;
 }
 
 export interface FixDeps {
@@ -165,6 +170,8 @@ export async function applyFixAction(
         return await handEnquiriesToTeam(supabase, userId, action, dryRun);
       case 'stop_broadcast':
         return await stopBroadcast(supabase, userId, action, dryRun);
+      case 'shift_budget':
+        return await shiftBudget(supabase, userId, action, dryRun, opts.deps);
       default: {
         // An action this build does not understand is refused, not guessed at.
         const unknown = action as { kind?: string };
@@ -571,6 +578,94 @@ async function stopBroadcast(
  * there is no second place where the two could disagree. `requestedKinds` lets the card run a subset
  * ("just the enquiries"), and anything not on the finding is dropped rather than honoured.
  */
+/**
+ * Change what a campaign spends.
+ *
+ * The same three rules as pausing: a dry run writes nothing, an unknown Meta client refuses rather
+ * than pretending, and the receipt states the number that was actually applied — read back from Meta
+ * where possible, so "changed" means the live budget, not the request.
+ */
+async function shiftBudget(
+  supabase: SupabaseClient,
+  userId: string,
+  action: Extract<FixAction, { kind: 'shift_budget' }>,
+  dryRun: boolean,
+  deps?: FixDeps,
+): Promise<FixResult> {
+  const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+  const target = Number(action.dailyBudgetPaise);
+  // Meta's hard floor for a daily budget is ₹100. Anything below is refused outright rather than
+  // sent and rejected with a provider error the owner cannot act on.
+  if (!Number.isFinite(target) || target < 10_000) {
+    return {
+      kind: 'shift_budget',
+      ok: false,
+      changed: 0,
+      detail: `${Number.isFinite(target) ? rupees(target) : 'that amount'} a day is below Meta's ₹100 minimum, so nothing was changed.`,
+    };
+  }
+
+  if (!deps?.meta?.setDailyBudget) {
+    return {
+      kind: 'shift_budget',
+      ok: false,
+      changed: 0,
+      detail: 'this build cannot change a Meta budget, so nothing was changed.',
+    };
+  }
+
+  const previous = Number(action.previousDailyBudgetPaise ?? 0);
+  if (previous > 0 && previous === target) {
+    return {
+      kind: 'shift_budget',
+      ok: true,
+      changed: 0,
+      alreadyDone: true,
+      detail: `"${action.campaignName}" is already on ${rupees(target)} a day.`,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      kind: 'shift_budget',
+      ok: true,
+      changed: 0,
+      dryRun: true,
+      detail: `Would set "${action.campaignName}" to ${rupees(target)} a day (it is on ${previous > 0 ? rupees(previous) : 'an unknown budget'}).`,
+    };
+  }
+
+  try {
+    await deps.meta.setDailyBudget(action.campaignId, target);
+  } catch (err: any) {
+    return {
+      kind: 'shift_budget',
+      ok: false,
+      changed: 0,
+      detail: `Meta refused the budget change: ${err?.message || err}`,
+    };
+  }
+
+  // Record it against the campaign row so the next report can see what was done, and so a change can
+  // be traced back to the approval that authorised it.
+  try {
+    await supabase
+      .from('campaigns')
+      .update({ total_budget: Math.round(target / 100) })
+      .eq('user_id', userId)
+      .eq('meta_campaign_id', action.campaignId);
+  } catch {
+    /* the Meta change is the change; the local note is bookkeeping */
+  }
+
+  return {
+    kind: 'shift_budget',
+    ok: true,
+    changed: 1,
+    detail: `"${action.campaignName}" is now on ${rupees(target)} a day (was ${previous > 0 ? rupees(previous) : 'different'}).`,
+  };
+}
+
 export function planFixActions(finding: Finding, requestedKinds?: readonly FixKind[]): FixAction[] {
   const all = finding.actions ?? [];
   const allowed = requestedKinds?.length ? all.filter((action) => requestedKinds.includes(action.kind)) : all;

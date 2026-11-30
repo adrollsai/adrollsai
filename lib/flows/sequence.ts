@@ -35,7 +35,7 @@ import {
 } from './scheduling';
 
 /** What a sequence step does when its moment arrives. */
-export type SequenceStepKind = 'template' | 'message' | 'call' | 'handoff';
+export type SequenceStepKind = 'template' | 'message' | 'call' | 'handoff' | 'email';
 
 export interface SequenceAction extends PlannedAction {
   /** Wait this long after the previous step (or after the trigger, for the first step). */
@@ -63,7 +63,7 @@ export interface PlannedTime {
   /** Which runnable action this is (waits are not actions). Indexes the non-wait actions in order. */
   stepIndex: number;
   runAt: Date;
-  kind: 'message' | 'call' | 'handoff';
+  kind: 'message' | 'call' | 'handoff' | 'email';
   /** True when the time came from the event, not the trigger — used only for reporting. */
   anchored: boolean;
 }
@@ -79,7 +79,9 @@ const MINUTE_MS = 60 * 1000;
 
 /** Only steps that reach a customer are moved out of quiet hours. */
 function reachesCustomer(kind: SequenceAction['kind']): boolean {
-  return kind !== 'handoff';
+  // A handoff is CRM work; an email goes to the business's own inbox. Neither rings a customer's
+  // phone at midnight, so neither is held back until morning.
+  return kind !== 'handoff' && kind !== 'email';
 }
 
 /**
@@ -134,7 +136,7 @@ export function planTimes(
     }
     position++;
 
-    const kind = action.kind as 'message' | 'call' | 'handoff';
+    const kind = action.kind as 'message' | 'call' | 'handoff' | 'email';
 
     if (action.beforeEventMinutes != null) {
       if (!anchorAt) {

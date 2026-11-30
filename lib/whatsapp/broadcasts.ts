@@ -38,6 +38,50 @@ export interface BroadcastInput {
   /** Hard cap on recipients, for a deliberately small test send. */
   limit?: number | null;
   languageCode?: string | null;
+  /**
+   * THE POSTER, FOR A TEMPLATE WITH A MEDIA HEADER.
+   *
+   * A template whose header is IMAGE/VIDEO/DOCUMENT needs that media on every send, and the worker
+   * refuses to send without it rather than guessing — the guess is what put a robot illustration on
+   * 1,336 webinar invites. There was no way to pass the chosen picture through this composer at all,
+   * so a media template could only be sent by writing database rows by hand.
+   */
+  headerMediaUrl?: string | null;
+  /**
+   * LEAVE A SEGMENT OUT — "everyone except the hiring leads".
+   *
+   * Matched case-insensitively against a lead's ad name, form name, source and campaign id. Absence of
+   * this is why excluding one campaign's leads required reading the whole book and filtering it outside
+   * the product.
+   */
+  excludeText?: string[] | string | null;
+}
+
+/**
+ * Drop the leads whose acquisition fields match any exclusion term.
+ *
+ * Pure and exported so the rule is testable on its own, and so the count of what was left out can be
+ * reported rather than silently applied.
+ */
+export function excludeLeadsByText<T extends { ad_name?: string | null; form_name?: string | null; source?: string | null; campaign_id?: string | null }>(
+  leads: readonly T[],
+  terms: string[] | string | null | undefined
+): { kept: T[]; excluded: number } {
+  const list = (Array.isArray(terms) ? terms : terms ? [terms] : [])
+    .map((t) => String(t ?? '').trim().toLowerCase())
+    .filter(Boolean);
+  if (!list.length) return { kept: [...leads], excluded: 0 };
+
+  const kept: T[] = [];
+  let excluded = 0;
+  for (const lead of leads) {
+    const blob = [lead?.ad_name, lead?.form_name, lead?.source, lead?.campaign_id]
+      .map((v) => String(v ?? '').toLowerCase())
+      .join(' ');
+    if (list.some((term) => blob.includes(term))) excluded += 1;
+    else kept.push(lead);
+  }
+  return { kept, excluded };
 }
 
 export interface BroadcastResult {
@@ -138,7 +182,15 @@ export async function createAudienceBroadcast(
 
   if (problems.length) return { ...base, problems };
 
-  const { leads } = await fetchLeadsForAudience(supabase, input.userId);
+  const fetched = await fetchLeadsForAudience(supabase, input.userId);
+  /**
+   * The exclusion happens BEFORE selection, so an excluded lead can never become a recipient row and
+   * the counts the owner is shown describe the audience that will actually be messaged.
+   */
+  const { kept: leads, excluded: excludedLeads } = excludeLeadsByText(fetched.leads, input.excludeText);
+  if (excludedLeads > 0) {
+    console.log(`[broadcast] left out ${excludedLeads} lead(s) matching the exclusion`);
+  }
   const selection = selectCampaignRecipients(leads, criteriaFor(input, groupName), {
     channel: 'whatsapp',
     ...(input.limit ? { limit: Number(input.limit) } : {}),
@@ -167,6 +219,8 @@ export async function createAudienceBroadcast(
     // The scheduler picks up `processing` (and `pending` once scheduled_at passes) and sends in
     // batches. Nothing is sent from this request.
     status: input.scheduledAt ? 'pending' : 'processing',
+    // The worker sends this exact picture, or refuses to send at all.
+    header_media_url: String(input.headerMediaUrl ?? '').trim() || null,
     created_at: new Date().toISOString(),
   };
   const audienceColumn = groupName ?? input.recipientCsvAudience ?? null;

@@ -79,6 +79,7 @@ import HarnessTranscript from './HarnessTranscript';
 import HarnessDetails from './HarnessDetails';
 import { useHarnessSession } from '@/lib/agent/harness/useHarnessSession';
 import { useRunStream, stripPersistedPrefix, logStreamMetrics } from '@/lib/agent/harness/useRunStream';
+import ApprovalDock, { type PendingApproval } from '@/components/agent/ApprovalDock';
 import { itemsToUIMessages, type HarnessState } from '@/lib/agent/harness/projection';
 import { AGENT_MODEL, displayNameFor } from '@/lib/agent/models';
 import { resolveToolPresentation, summarizeToolInput } from '@/lib/agent/presentation';
@@ -321,6 +322,31 @@ function SafeMessageRenderer({ m, mIdx, messages, isLoading, handleSend, handleC
   }
 }
 
+/**
+ * The message text for a turn that carries a file.
+ *
+ * ONE place, because it is a contract with two other things: the transcript renderer parses
+ * `[Attached File: name (type)]` to draw the chip, and the engine's `parseAttachmentMarkers` reads the
+ * `URL:` line to download the file into the sandbox. Two copies of this string is how they drift.
+ *
+ * The preview is a bonus for small text files (a 20-row CSV needs no step at all). It is capped at 4,000
+ * characters and never replaces the URL: the agent must treat the file on disk as the truth, because the
+ * whole reason this exists is that a truncated preview once answered a question about a whole month of
+ * chat messages using the first ten of them.
+ */
+function buildAttachmentPrompt(
+  file: { name: string; type: string; url?: string; content?: string },
+  instruction: string,
+  fallback = 'Please inspect this file and help me process it.'
+): string {
+  const header = `[Attached File: ${file.name} (${file.type})]`;
+  const lines = [header];
+  if (file.url) lines.push(`URL: ${file.url}`);
+  if (file.content) lines.push('Content preview:', file.content.slice(0, 4000));
+  lines.push('', `Instruction: ${instruction || fallback}`);
+  return lines.join('\n');
+}
+
 export default function AgentChat({ impersonateId, impersonatedName }: AgentChatProps) {
   const [input, setInput] = useState('');
   const [attachedFile, setAttachedFile] = useState<{
@@ -429,7 +455,19 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
     const params = new URLSearchParams();
     if (impersonateId) params.append('impersonate', impersonateId);
     const qs = params.toString();
-    return qs ? `/api/agent/v2/chat?${qs}` : '/api/agent/v2/chat';
+    /**
+     * THE V3 ENGINE — this line is the cutover.
+     *
+     * `/api/agent/v3/chat` runs `lib/agent/engine/`: eight verbs, a ~1,500-token prompt, a read-only
+     * checkout of the repo in the sandbox, and the proof-on-write gate. The v2 route still exists for
+     * one release so a rollback is a revert of this line, but nothing in production reaches the
+     * 58-tool surface, the regex tool-group router or the 19.5k-token prompt any more.
+     *
+     * The transport is unchanged ON PURPOSE: same `useChat` + UI message stream, so the transcript,
+     * the Stop button and the session sidebar keep working instead of being rewritten at the same
+     * time as the engine. Changing both at once is how two new bugs get born together.
+     */
+    return qs ? `/api/agent/v3/chat?${qs}` : '/api/agent/v3/chat';
   }, [impersonateId]);
 
   // ── durable session log ────────────────────────────────────────────────
@@ -1089,35 +1127,17 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
     const fileType = isVideo ? 'video' : isImage ? 'image' : isSpreadsheet ? 'spreadsheet' : 'file';
 
     /**
-     * AN .XLSX IS A ZIP, NOT TEXT.
+     * EVERY FILE IS UPLOADED NOW, INCLUDING TEXT.
      *
-     * Everything under 300 KB used to be read with `readAsText` and inlined as a "content preview".
-     * That is fine for a .csv or a .tsv, and it is nonsense for an .xlsx — the agent received the
-     * binary header of a zip archive, so "here is my Excel, make me an audience" could not work at all.
-     * Text tables stay inline (fast, no upload); anything binary goes to R2 and travels as a URL, which
-     * is what `import_leads_from_spreadsheet` reads from.
+     * Small text tables used to be inlined and never uploaded — fast, and wrong in one specific way that
+     * mattered: the prompt carried `content.slice(0, 2000)`. A WhatsApp group export is tens of thousands
+     * of characters, so the agent received the first ten messages, answered confidently from them, and
+     * believed it had read the file.
+     *
+     * So the file always goes to storage. The engine then downloads it into `scratch/attachments/` before
+     * the turn, and the agent reads the FILE rather than a preview of it. A short preview is still
+     * included for small text files, purely so trivial cases cost the agent no step at all.
      */
-    const isTextTable =
-      file.name.endsWith('.csv') || file.name.endsWith('.tsv') || file.type === 'text/csv' || file.type === 'text/plain';
-
-    if (isTextTable && file.size < 300_000) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const content = event.target?.result as string;
-        setAttachedFile({
-          name: file.name,
-          content,
-          type: fileType,
-          size: file.size,
-        });
-        toast.success(`Attached ${file.name}`);
-      };
-      reader.readAsText(file);
-      if (e.target) e.target.value = '';
-      return;
-    }
-
-    // For videos, images, and binary media: stream upload directly to Cloudflare R2
     setIsUploading(true);
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
     const toastId = toast.loading(`Uploading ${file.name} (${sizeMb} MB)...`);
@@ -1137,12 +1157,26 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
         throw new Error(data.error || 'Upload failed');
       }
 
-      setAttachedFile({
-        name: file.name,
-        url: data.url,
-        type: fileType,
-        size: file.size,
-      });
+      // A small text file also travels inline, so "here is a 20-row CSV" needs no step to read.
+      const isTextTable =
+        file.name.endsWith('.csv') || file.name.endsWith('.tsv') || file.type === 'text/csv' || file.type === 'text/plain' || file.name.endsWith('.txt');
+      if (isTextTable && file.size < 60_000) {
+        const content = await file.text().catch(() => '');
+        setAttachedFile({
+          name: file.name,
+          url: data.url,
+          content: content || undefined,
+          type: fileType,
+          size: file.size,
+        });
+      } else {
+        setAttachedFile({
+          name: file.name,
+          url: data.url,
+          type: fileType,
+          size: file.size,
+        });
+      }
       toast.success(`Attached ${file.name}`, { id: toastId });
     } catch (err: any) {
       toast.error(`Upload error: ${err.message}`, { id: toastId });
@@ -1216,11 +1250,7 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
 
     let fullPrompt = withCatalogue(textToSend);
     if (attachedFile) {
-      if (attachedFile.url) {
-        fullPrompt = withCatalogue(`[Attached File: ${attachedFile.name} (${attachedFile.type})]\nURL: ${attachedFile.url}\n\nInstruction: ${textToSend || 'Please inspect this reference video/file and help me create content based on it.'}`);
-      } else if (attachedFile.content) {
-        fullPrompt = withCatalogue(`[Attached File: ${attachedFile.name} (${attachedFile.type})]\nContent preview:\n${attachedFile.content.slice(0, 2000)}\n\nInstruction: ${textToSend || 'Please inspect this file and help me process it.'}`);
-      }
+      fullPrompt = withCatalogue(buildAttachmentPrompt(attachedFile, textToSend));
       setAttachedFile(null);
     }
     // The catalogue is context for THIS message, so it is spent when the message is sent — the next one
@@ -1440,16 +1470,7 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
     const textToSend = input;
     let fullPrompt = withCatalogue(textToSend);
     if (attachedFile) {
-      if (attachedFile.url) {
-        fullPrompt = withCatalogue(`[Attached File: ${attachedFile.name} (${attachedFile.type})]\nURL: ${attachedFile.url}\n\nInstruction: ${
-          textToSend || 'Please inspect this reference and act on it.'
-        }`);
-      } else if (attachedFile.content) {
-        fullPrompt = withCatalogue(`[Attached File: ${attachedFile.name} (${attachedFile.type})]\nContent preview:\n${attachedFile.content.slice(
-          0,
-          2000
-        )}\n\nInstruction: ${textToSend || 'Please inspect this file and act on it.'}`);
-      }
+      fullPrompt = withCatalogue(buildAttachmentPrompt(attachedFile, textToSend, 'Please inspect this reference and act on it.'));
       setAttachedFile(null);
     }
     if (catalogue.length) setCatalogue([]);
@@ -1788,6 +1809,70 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
    * already been answered.
    */
   const [dismissedQuestionId, setDismissedQuestionId] = useState<string | null>(null);
+
+  /**
+   * The approval bar above the composer.
+   *
+   * An approval is the only thing in this product that BLOCKS — the agent has stopped and will not
+   * continue until someone decides. Leaving it as a card in the transcript means scrolling to find
+   * what is holding things up, and when the card scrolls out of the loaded window the owner sees a
+   * stalled agent with no visible cause. So the newest pending approval is fetched and docked where
+   * the eye already is, above the input.
+   *
+   * Polling rather than realtime: an approval can be raised by a background run, not only by the turn
+   * this tab is watching, and an 8-second poll of one indexed row is cheaper and far less fragile than
+   * wiring another Realtime channel. Failures are silent by design — an empty dock is the correct
+   * degradation, and approvals must never be able to break the chat.
+   */
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const refreshPendingApproval = useCallback(async () => {
+    if (!logSessionId) {
+      setPendingApproval(null);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/agent/v3/approvals?sessionId=${encodeURIComponent(logSessionId)}${impersonateId ? `&impersonate=${encodeURIComponent(impersonateId)}` : ''}`
+      );
+      if (!res.ok) return;
+      const body = await res.json().catch(() => ({}));
+      const first = Array.isArray(body?.pending) ? body.pending[0] : null;
+      setPendingApproval(first || null);
+    } catch {
+      /* an approval fetch must never surface as an error in the chat */
+    }
+  }, [logSessionId, impersonateId]);
+
+  useEffect(() => {
+    void refreshPendingApproval();
+    const timer = setInterval(() => void refreshPendingApproval(), 8000);
+    return () => clearInterval(timer);
+  }, [refreshPendingApproval]);
+
+  const decideApproval = useCallback(
+    async (actionId: string, decision: 'approved' | 'rejected') => {
+      try {
+        await fetch('/api/agent/v2/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actionId, decision }),
+        });
+      } catch {
+        toast.error('Could not record that decision — please try again.');
+        return;
+      }
+      setPendingApproval(null);
+      // The decision alone does not move the agent: it learns about the grant on its next turn. Saying
+      // so in the conversation is what actually resumes the work, which is the behaviour a person
+      // expects from pressing Approve.
+      void handleSend(
+        decision === 'approved'
+          ? 'Approved — go ahead and carry that out now, then show me the result.'
+          : 'Not now — do not do that. Tell me what you would do instead.'
+      );
+    },
+    [handleSend]
+  );
   const pendingQuestion: QuestionPayload | null = useMemo(() => {
     const items = projected?.items ?? [];
 
@@ -2367,6 +2452,7 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
                   items={projected?.items ?? []}
                   onOptionSelect={handleSend}
                   onResume={handleSend}
+                  activeApprovalId={pendingApproval?.actionId ?? null}
                 />
                 {/* Opening a session fetches the projection; without this the
                     pane sat blank for a beat and looked broken. */}
@@ -2656,6 +2742,17 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
                   <span className="dsh-t-xxxs dsh-warn">stopping after this step…</span>
                 )}
               </div>
+            )}
+
+            {/* The blocking decision, docked above the input — the thing the agent is waiting on.
+                Shown before the question panel because an approval outranks a question: the agent has
+                actually stopped. */}
+            {pendingApproval && (
+              <ApprovalDock
+                approval={pendingApproval}
+                disabled={isUploading}
+                onDecision={decideApproval}
+              />
             )}
 
             {/* The agent's question, brought to the composer instead of buried in
@@ -2967,6 +3064,7 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
         isOpen={showFileManager}
         onClose={() => setShowFileManager(false)}
         userId={impersonateId}
+        accountLabel={impersonateId ? impersonatedName ?? null : null}
         onSelectAsset={(url, name) => {
           // Picked from the library: it becomes a real attachment, so the composer shows
           // what is going to be sent and the agent receives the URL in the same shape as a

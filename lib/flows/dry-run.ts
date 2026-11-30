@@ -27,7 +27,7 @@ export interface DryRunAction extends PlannedAction {
 
 export interface Effect {
   step: number;
-  kind: 'message' | 'call' | 'handoff';
+  kind: 'message' | 'call' | 'handoff' | 'email';
   at: string;
   note?: string;
 }
@@ -113,6 +113,22 @@ export function dryRun(actions: DryRunAction[], facts: CapabilityFacts, startAt:
     // approval, so it is an effect purely so the timeline shows it happened in order.
     if (action.kind === 'handoff') {
       effects.push({ step: row.stepIndex + 1, kind: 'handoff', at: row.runAt.toISOString(), note: 'a CRM handoff — no message, no call' });
+      continue;
+    }
+
+    /**
+     * An email reaches the business's own inbox, not the customer: no phone number, no template and
+     * no 24-hour window apply. Without this branch the step fell through to the call branch below
+     * and a dry run reported an EMAIL as a phone CALL — the same "unknown kind becomes the customer
+     * channel" shape as the queue bug, in the preview this time.
+     */
+    if (action.kind === 'email') {
+      effects.push({
+        step: row.stepIndex + 1,
+        kind: 'email',
+        at: row.runAt.toISOString(),
+        note: 'an email to your team — never the customer',
+      });
       continue;
     }
 

@@ -14,8 +14,8 @@
 import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });
 import { createClient } from '@supabase/supabase-js';
+import { existsSync, readFileSync } from 'node:fs';
 import { buildDigest } from '../lib/agent/digest';
-import { phoneTail } from '../lib/agent/approval-whatsapp';
 
 let pass = 0;
 let fail = 0;
@@ -62,111 +62,44 @@ async function main() {
     creditsLeft: 811,
   });
   check('evening subject reads as a wrap', /wrap/i.test(eod.subject));
-  check('evening email says nothing is pending when nothing is', /nothing — no action needed/.test(eod.html));
+  // Encoding-proof: the PHRASE is the bar, not the byte sequence of the em dash. Several files in
+  // this repo had their UTF-8 double-encoded once, and pinning the mojibake made a correct template
+  // fail the moment anything re-saved the file.
+  check('evening email says nothing is pending when nothing is', /nothing/.test(eod.html) && /no action needed/i.test(eod.html), (eod.html.match(/nothing[^<]{0,30}/i) ?? [''])[0]);
   check('evening email names what was skipped and why', /Reel skipped/.test(eod.html) && /40 credits left/.test(eod.html));
 
   const quiet = buildDigest({ businessName: 'X', slot: 'morning', dateLabel: 'Friday 13 Nov' });
   check('a quiet day still produces a full email', /nothing planned yet/.test(quiet.html) && /nothing skipped/.test(quiet.html));
 
-  // ---------------------------------------------------------------- phone matching
-  check('phone tails ignore +91 and spaces', phoneTail('+91 98726 69935') === '9872669935', phoneTail('+91 98726 69935'));
-  check('phone tail of a short number still works', phoneTail('9872669935') === '9872669935');
+  // ------------------------------------------------- approvals are not a WhatsApp decision
+  /**
+   * THE POLICY, ASSERTED WHERE IT CAN ROT.
+   *
+   * An approval is a decision about money or about something that reaches a customer, and the owner
+   * has to be able to see the work behind it before deciding. WhatsApp shows none of that, so
+   * approvals go out by email and in-app push, both pointing at the chat, and they are taken in the
+   * chat. The WhatsApp approval module is deleted; these checks fail if it comes back or if the
+   * inbound webhook starts resolving approvals again.
+   */
+  check('there is no WhatsApp approval module any more', !existsSync('lib/agent/approval-whatsapp.ts'));
+  const webhookSource = readFileSync('app/api/webhooks/facebook/route.ts', 'utf8');
+  check('the inbound WhatsApp webhook never resolves an approval', !/resolveApprovalReply|approval-whatsapp/.test(webhookSource));
+  check('and says why, so nobody re-adds it by accident', /APPROVALS ARE NOT ANSWERED HERE ANY MORE/.test(webhookSource));
 
-  // ---------------------------------------------------------------- live resolver
-  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false },
-  });
-  const { data: profile } = await sb
-    .from('profiles')
-    .select('id, email, whatsapp_phone_number, contact_number')
-    .not('whatsapp_phone_number', 'is', null)
-    .limit(1)
-    .maybeSingle();
-
-  if (!profile?.whatsapp_phone_number) {
-    console.log('\nSKIP live resolver checks — no profile has a whatsapp_phone_number set');
-    console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} — ${pass}/${pass + fail} checks passed`);
-    if (fail) process.exit(1);
-    return;
-  }
-
-  const { resolveApprovalReply, pendingApprovalsForPhone } = await import('../lib/agent/approval-whatsapp');
-  // Seed against the profile the resolver itself resolves this phone to, otherwise the
-  // test proves nothing about the real lookup path.
-  const probe = await pendingApprovalsForPhone(sb, profile.whatsapp_phone_number);
-  if (!probe.userId) {
-    console.log('\nSKIP live resolver checks — that phone does not resolve to a profile');
-    console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} — ${pass}/${pass + fail} checks passed`);
-    if (fail) process.exit(1);
-    return;
-  }
-  const ownerUserId = probe.userId;
-  const phone = profile.whatsapp_phone_number as string;
-  const phone2 = phone;
-  const created: string[] = [];
-
-  const seed = async (title: string) => {
-    const id = crypto.randomUUID();
-    const actionId = 'act_verify_' + Math.random().toString(36).slice(2, 10);
-    const { error } = await sb.from('agent_events').insert({
-      id,
-      user_id: ownerUserId,
-      event_type: 'PENDING_ACTION_APPROVAL',
-      status: 'pending',
-      scheduled_for: new Date().toISOString(),
-      payload: {
-        actionId,
-        actionType: 'create_asset',
-        title,
-        description: 'test approval',
-        estimatedCost: '₹7',
-        spec: [{ label: 'Dimensions', value: '9:16' }],
-        resumePrompt: 'Approved — generate the staged creative now.',
-      },
-    });
-    if (error) throw new Error(error.message);
-    created.push(id);
-    return id;
-  };
-
-  try {
-    // Lead-ish reply: no pending approval → must be left alone.
-    await sb
-      .from('agent_events')
-      .update({ status: 'rejected' })
-      .eq('user_id', ownerUserId)
-      .eq('event_type', 'PENDING_ACTION_APPROVAL')
-      .eq('status', 'pending');
-    const none = await resolveApprovalReply(sb, phone2, 'approve');
-    check("with nothing pending it stays out of the way", none.kind === 'none');
-
-    const approveId = await seed('Approve the Palm Greens creative');
-    const approved = await resolveApprovalReply(sb, phone, 'APPROVE');
-    check('APPROVE resolves as approved', approved.kind === 'approved', approved.message);
-    const { data: afterApprove } = await sb.from('agent_events').select('status').eq('id', approveId).single();
-    check('the approval row is marked approved', afterApprove?.status === 'approved', afterApprove?.status);
-
-    const skipId = await seed('Approve the Saturday reel');
-    const skipped = await resolveApprovalReply(sb, phone, 'skip');
-    check('SKIP resolves as skipped', skipped.kind === 'skipped');
-    const { data: afterSkip } = await sb.from('agent_events').select('status').eq('id', skipId).single();
-    check('the approval row is marked rejected', afterSkip?.status === 'rejected', afterSkip?.status);
-
-    const editId = await seed('Approve the price-led poster');
-    const edited = await resolveApprovalReply(sb, phone, 'headline shorter please and no price on the poster');
-    check('a sentence is treated as a change', edited.kind === 'edit');
-    check('the owner’s words survive intact', /headline shorter please/.test(edited.instruction || ''));
-    const { data: afterEdit } = await sb.from('agent_events').select('status').eq('id', editId).single();
-    check('a change request leaves the approval open', afterEdit?.status === 'pending', afterEdit?.status);
-
-    const ambId = await seed('Approve the Diwali greeting');
-    const ambiguous = await resolveApprovalReply(sb, phone, 'hmm');
-    check('a one-word non-answer asks instead of acting', ambiguous.kind === 'none');
-    const { data: afterAmb } = await sb.from('agent_events').select('status').eq('id', ambId).single();
-    check('the ambiguous reply does not close the approval', afterAmb?.status === 'pending');
-  } finally {
-    for (const id of created) await sb.from('agent_events').delete().eq('id', id);
-  }
+  const { approvalEmail, approvalPush, approvalDeepLink } = await import('../lib/agent/approval-notify');
+  const mail = approvalEmail(
+    { title: 'Approve the Palm Greens creative', description: 'it spends credits', sessionId: 'sess-1' },
+    { businessName: 'Biolege' },
+  );
+  check('the approval email opens the chat at that conversation', /\/dashboard\/agent\?session=sess-1/.test(mail.html), approvalDeepLink('sess-1'));
+  check('it is a link to decide, not a yes/no', /Open the chat and decide/.test(mail.html));
+  check('it says replying to the email does nothing', /Replying to this email does not approve/.test(mail.html));
+  check('it says WhatsApp is not the place either', /(cannot be approved|nothing to approve) from WhatsApp/.test(mail.text + mail.html));
+  check('the subject names the thing waiting', /Waiting for you: Approve the Palm Greens creative/.test(mail.subject), mail.subject);
+  check('the push opens the same place', approvalPush({ title: 'x', sessionId: 'sess-1' }).url === '/dashboard/agent?session=sess-1');
+  check('with no session the link still opens the chat', approvalDeepLink(null) === '/dashboard/agent');
+  check('a session id is escaped, not interpolated raw', approvalDeepLink('a b/c?d').includes('a%20b%2Fc%3Fd'), approvalDeepLink('a b/c?d'));
+  check('a title is escaped in the email body', /&lt;script&gt;/.test(approvalEmail({ title: '<script>alert(1)</script>' }).html));
 
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} — ${pass}/${pass + fail} checks passed`);
   if (fail) process.exit(1);

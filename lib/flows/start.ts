@@ -50,12 +50,36 @@ export interface StoredFlowNode {
     agent?: string;
     assignAgent?: string;
     note?: string;
+    /** `emailNode`: the body, the subject line, and who to notify. */
+    text?: string;
+    subject?: string;
+    recipient?: string;
+    emailTo?: string;
+    /** A/B split. */
+    percentA?: number;
+    splitPercent?: number;
+    /** Qualify. */
+    questions?: any[];
+    passScore?: number;
+    threshold?: number;
+    /** Node label. */
+    title?: string;
+    /** AI reply node. */
+    instructions?: string;
+    systemPrompt?: string;
+    reply?: string;
+    /** Question-set node. */
+    question_flow_id?: string;
+    questionFlowId?: string;
   };
 }
 
 export interface PlannedFlowStep extends PlannedAction {
   text?: string;
   templateName?: string | null;
+  /** `email` steps: the subject line, and who to notify ("agent" = the account inbox). */
+  subject?: string;
+  emailTo?: string;
   /** Quick-reply buttons, which turn a free-form send into an interactive message. */
   buttons?: { id: string; title: string }[];
   /** An AI step in front of this action: the text is written at approval time, not before it. */
@@ -74,6 +98,101 @@ export interface PlannedFlowStep extends PlannedAction {
 }
 
 const numberFrom = (value: unknown): number => (Number.isFinite(Number(value)) ? Number(value) : NaN);
+
+/**
+ * The CRM-only node types, mapped onto the internal actions `internal.ts` already applies.
+ *
+ * Returns [] for anything else, and [] for a node that names nothing to write — an empty stage or
+ * tag would otherwise be a step that runs and then reports "the step asked for a stage but named
+ * none", which reads as a system failure rather than a node the owner left blank.
+ */
+function internalActionsFor(type: string, data: Record<string, any>): InternalAction[] {
+  const value = (...keys: string[]): string => {
+    for (const key of keys) {
+      const raw = data?.[key];
+      const text = Array.isArray(raw) ? String(raw[0] ?? '').trim() : String(raw ?? '').trim();
+      if (text) return text;
+    }
+    return '';
+  };
+
+  if (type === 'crmStageNode' || type === 'action_crm_stage') {
+    const out: InternalAction[] = [];
+    const stage = value('stage', 'pipeline_stage', 'value');
+    if (stage) out.push({ kind: 'stage', value: stage });
+    // The same node may also hand the lead to a person; that is a second write, not a second node.
+    const agent = value('assignAgent', 'agent');
+    if (agent) out.push({ kind: 'assign', value: agent });
+    return out;
+  }
+
+  if (type === 'tagNode' || type === 'action_add_tag') {
+    const tag = value('tag', 'tags', 'value');
+    return tag ? [{ kind: 'tag', value: tag }] : [];
+  }
+
+  if (type === 'action_assign_agent' || type === 'assign_agent') {
+    const agent = value('agent', 'assignAgent', 'value');
+    return agent ? [{ kind: 'assign', value: agent }] : [];
+  }
+
+  if (type === 'action_add_note') {
+    const note = value('note', 'message', 'text');
+    return note ? [{ kind: 'note', value: note }] : [];
+  }
+
+  if (type === 'action_remove_tag') {
+    const tag = value('tag', 'tags', 'value');
+    return tag ? [{ kind: 'untag', value: tag }] : [];
+  }
+
+  /** `notifyNode`: tell the owner's team — push and email, never a customer channel. */
+  if (type === 'notifyNode' || type === 'action_notify_team' || type === 'action_notify_admin') {
+    const body = value('body', 'message', 'text');
+    const title = value('title');
+    if (!body && !title) return [];
+    return [{
+      kind: 'notify',
+      value: body || title,
+      meta: { ...(title ? { title } : {}), ...(value('url', 'link') ? { url: value('url', 'link') } : {}) },
+    }];
+  }
+
+  /**
+   * `action_follow_up`: the schema says this writes the lead's follow-up schedule so the follow-up
+   * engine picks it up. It planned nothing, so the documented behaviour never happened.
+   */
+  if (type === 'action_follow_up') {
+    const hours = Number(data?.after_hours ?? NaN);
+    const minutes = Number(data?.after_minutes ?? NaN);
+    const afterMinutes = Number.isFinite(minutes) && minutes > 0
+      ? minutes
+      : Number.isFinite(hours) && hours > 0
+        ? hours * 60
+        : NaN;
+    if (!Number.isFinite(afterMinutes)) return [];
+    return [{ kind: 'follow_up', value: value('note'), meta: { afterMinutes } }];
+  }
+
+  /**
+   * 'action_whatsapp_questions': attach the qualifying question set to the lead, in exactly the shape
+   * the WhatsApp runner looks for ('pending_qualification'), so the next message asks them. The node
+   * validated and then planned nothing, so "ask them the qualifying questions" was a silent no-op.
+   */
+  if (type === 'action_whatsapp_questions') {
+    const flowId = value('question_flow_id', 'questionFlowId', 'questions_id');
+    return [{ kind: 'questions', value: flowId || null }];
+  }
+
+  /** `customApiNode`: POST to the owner's own endpoint. Internal — it reaches no customer. */
+  if (type === 'customApiNode' || type === 'action_webhook' || type === 'custom_webhook') {
+    const url = value('url', 'endpoint');
+    if (!url) return [];
+    return [{ kind: 'webhook', value: url, meta: { method: value('method') || 'POST' } }];
+  }
+
+  return [];
+}
 
 export interface StoredTrigger {
   type: string;
@@ -202,6 +321,42 @@ export function planFromFlowDescription(description: string | null | undefined):
       continue;
     }
 
+    /**
+     * A/B SPLIT. Not a field comparison — a deterministic bucket per lead (`splitBucket`), so the same
+     * lead always sees the same variant and a prospect never sees both. The planner used to drop this
+     * node entirely, so an A/B flow messaged every lead with whatever ran first.
+     */
+    if (type === 'action_split_traffic' || type === 'splitNode' || type === 'action_ab_split') {
+      const percentA = Number(data.percentA ?? data.splitPercent ?? 50);
+      currentCondition = {
+        conditionId: String((node as any)?.id ?? 'split'),
+        label: String(data.title ?? 'A/B split'),
+        field: '',
+        operator: 'in_bucket',
+        value: Number.isFinite(percentA) ? Math.max(0, Math.min(100, percentA)) : 50,
+        evaluationType: 'split',
+      };
+      continue;
+    }
+
+    /**
+     * QUALIFY. Scores the answers the lead already gave (the WhatsApp runner stores them on the lead)
+     * and routes passed/failed. Also dropped by the planner before this.
+     */
+    if (type === 'action_qualify' || type === 'qualifyNode' || type === 'action_qualification') {
+      const questions = Array.isArray(data.questions) ? data.questions : [];
+      currentCondition = {
+        conditionId: String((node as any)?.id ?? 'qualify'),
+        label: String(data.title ?? 'Qualify'),
+        field: '',
+        operator: 'score_at_least',
+        value: Number(data.passScore ?? data.threshold ?? 70),
+        questions,
+        evaluationType: 'qualify',
+      };
+      continue;
+    }
+
     if (type === 'whatsappMessageNode' || type === 'action_whatsapp_msg' || type === 'action_send_whatsapp' || type === 'inventoryDeliveryNode') {
       const text = String(data.message ?? data.body ?? '').trim();
       const tpl = data.templateName ? String(data.templateName) : null;
@@ -290,6 +445,71 @@ export function planFromFlowDescription(description: string | null | undefined):
       continue;
     }
 
+    /**
+     * EMAIL THE TEAM.
+     *
+     * `lib/flows/queue-step.ts` grew a whole email branch — it resolves the account's notification
+     * inbox and sends the message there instead of queueing a WhatsApp to the lead's phone — and the
+     * `create_flow` tool was taught to build an `emailNode`. Neither could ever run, because this
+     * planner did not recognise the node type and reported "not a step the scheduler can run", so
+     * the step was dropped before it reached the ledger. "Email my sales guy whenever a lead is
+     * qualified" built, validated, and then did nothing at all.
+     *
+     * The email is internal: it goes to the business's own team, so it needs no lead identity, no
+     * approval and no quiet-hours clamp.
+     */
+    if (type === 'emailNode' || type === 'action_send_email' || type === 'action_email') {
+      const body = String(data.text ?? data.body ?? data.message ?? '').trim();
+      if (!body) {
+        problems.push('an email step has no body, so there would be nothing to send');
+        continue;
+      }
+      attach({
+        kind: 'email',
+        text: body,
+        subject: String(data.subject ?? '').trim() || undefined,
+        emailTo: String(data.recipient ?? data.emailTo ?? '').trim() || undefined,
+      });
+      continue;
+    }
+
+    /**
+     * CRM steps the scheduler can run as internal work.
+     *
+     * `applyInternalAction` in `lib/flows/internal.ts` has implemented stage / tag / assign / note
+     * since the handoff work, and `flow-runner.ts` executes these same node types on the inbound
+     * WhatsApp path — but this planner did not recognise any of them, so on the SCHEDULED path
+     * (a CRM lead, a booking) "when a lead is added, move them to Contacted and tag them hot"
+     * planned zero steps and reported them as unrunnable. The handler existed; nothing called it.
+     */
+    /**
+     * 'aiAgentNode': a WhatsApp reply the model writes.
+     *
+     * Planned as a MESSAGE with a `compose` instruction rather than as internal work: the text is
+     * drafted when the step is queued (`queue-step.ts`), so the row that goes out — auto-sent, or
+     * waiting for approval — carries the exact words that will be sent.
+     */
+    if (type === 'aiAgentNode') {
+      const instruction = String(data.instructions ?? data.prompt ?? data.systemPrompt ?? '').trim();
+      const staticReply = String(data.message ?? data.reply ?? data.text ?? '').trim();
+      if (!instruction && !staticReply) {
+        problems.push('an AI reply step has neither instructions nor a message, so it would write nothing');
+        continue;
+      }
+      attach({
+        kind: 'message',
+        text: staticReply || undefined,
+        ...(instruction ? { compose: { prompt: instruction } } : {}),
+      });
+      continue;
+    }
+
+    const internal = internalActionsFor(type, data);
+    if (internal.length) {
+      for (const action of internal) attach({ kind: 'handoff', internal: action });
+      continue;
+    }
+
     // A node type the scheduler does not walk. Loud, not silent.
     if (type) problems.push(`"${type}" is not a step the scheduler can run, so it would be skipped`);
   }
@@ -298,7 +518,7 @@ export function planFromFlowDescription(description: string | null | undefined):
     problems.push('an AI step has nothing after it, so the text it writes is never used');
   }
   if (!actions.some((a) => a.kind !== 'wait')) {
-    problems.push('the flow has waits but no message or call to perform');
+    problems.push('the flow has waits but nothing that does anything (no message, call, email or CRM change)');
   }
   return { actions, triggerType, templateName, problems };
 }

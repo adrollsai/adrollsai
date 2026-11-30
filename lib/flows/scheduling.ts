@@ -17,6 +17,7 @@
  */
 
 import { evaluateGates, type BranchGate } from './branching';
+import { isWithinCallWindow, nextWindowOpen } from '@/lib/automation/calling-cadence';
 
 export type StepStatus = 'pending' | 'claimed' | 'done' | 'skipped';
 
@@ -124,11 +125,27 @@ export type SkipReason =
   | 'claim_lost'
   | 'execute_failed';
 
-/** Is `at` inside the hours we must not message people? */
+/**
+ * Is `at` inside the hours we must not message people?
+ *
+ * QUIET HOURS BELONG TO THE BUSINESS, NOT TO THE SERVER.
+ *
+ * `QuietHours.timeZone` was declared and then never read, so this compared `Date.getHours()` — the
+ * server's clock. Deployed on a UTC host, an owner in India who set "no messages between 21:00 and
+ * 09:00" was actually protected from 02:30 to 14:30 IST: nobody was shielded at night, and every
+ * afternoon follow-up was deferred to the next morning instead of going out. The window was
+ * decoration.
+ *
+ * The timezone arithmetic is not reimplemented here — `lib/automation/calling-cadence.ts` already
+ * owns "is this instant inside the account's local window" for calls, and a second implementation
+ * of a wall clock is how the two would drift apart. With no timezone set the behaviour is exactly
+ * what it was (server-local), so existing flows are unaffected.
+ */
 export function isQuiet(at: Date, quiet: QuietHours): boolean {
-  const hour = at.getHours();
   const { startHour, endHour } = quiet;
   if (startHour === endHour) return false;
+  if (quiet.timeZone) return isWithinCallWindow(at, startHour, endHour, quiet.timeZone);
+  const hour = at.getHours();
   return startHour < endHour
     ? hour >= startHour && hour < endHour
     : hour >= startHour || hour < endHour; // wraps midnight
@@ -137,6 +154,7 @@ export function isQuiet(at: Date, quiet: QuietHours): boolean {
 /** The first moment at or after `at` when messaging is allowed again. */
 export function nextAllowedTime(at: Date, quiet: QuietHours): Date {
   if (!isQuiet(at, quiet)) return at;
+  if (quiet.timeZone) return nextWindowOpen(at, quiet.endHour, quiet.startHour, quiet.timeZone);
   const out = new Date(at);
   out.setMinutes(0, 0, 0);
   // Walk forward an hour at a time; bounded, and the wrap case is handled by isQuiet itself.
@@ -220,7 +238,16 @@ export async function runDueSteps(store: FlowStore, now: Date, opts: TickOptions
       }
     }
 
-    if (isQuiet(now, quiet)) {
+    /**
+     * Quiet hours protect a PERSON from being messaged at midnight. An internal step — a CRM
+     * handoff, or an email to the business's own team — rings nobody, so holding it until 09:00
+     * would delay a stage change by ten hours for no reason. `scheduleFor` already refuses to clamp
+     * these when it writes the row; this is the same rule at the moment of sending, because a row
+     * can also be due at 23:30 for reasons that have nothing to do with quiet hours (a two-day
+     * delay that lands there). Two layers, one rule.
+     */
+    const reachesCustomer = step.kind !== 'handoff' && step.kind !== 'email';
+    if (reachesCustomer && isQuiet(now, quiet)) {
       const until = nextAllowedTime(now, quiet);
       report.deferred.push({ stepId: step.id, until: until.toISOString() });
       continue;
@@ -233,8 +260,8 @@ export async function runDueSteps(store: FlowStore, now: Date, opts: TickOptions
     // Cross-flow freshness protects a PERSON from being messaged twice in an hour. An internal
     // step messages nobody, so holding it back for an hour would only delay a handoff or a tag —
     // and worse, the step right after a message would always be deferred, because the message it
-    // follows is the thing that set the timestamp.
-    if (step.kind !== 'handoff') {
+    // follows is the thing that set the timestamp. An email step notifies the owner's own team.
+    if (step.kind !== 'handoff' && step.kind !== 'email') {
       const last = await store.lastMessageAtForLead(step.leadId);
       if (last && now.getTime() - last.getTime() < windowMs) {
         report.deferred.push({ stepId: step.id, until: new Date(last.getTime() + windowMs).toISOString() });
@@ -264,19 +291,34 @@ export async function runDueSteps(store: FlowStore, now: Date, opts: TickOptions
  * is pushed past quiet hours so nobody is called at midnight.
  */
 export interface PlannedAction {
-  kind: 'message' | 'call' | 'wait' | 'handoff';
+  kind: 'message' | 'call' | 'wait' | 'handoff' | 'email';
   seconds?: number;
   /** For a `handoff` step: what internal work it does. Never messages a customer. */
   internal?: InternalAction;
 }
 
 /**
- * Internal work a flow may do without asking anybody: it touches the CRM, not a person.
- * It is kept as data (not a callback) so a plan stays serialisable and testable.
+ * Internal work a flow may do without asking anybody: it touches the CRM or the owner's own team,
+ * never a customer. It is kept as data (not a callback) so a plan stays serialisable and testable.
+ *
+ * `untag`, `notify`, `follow_up` and `webhook` were added because the corresponding node types
+ * (`action_remove_tag`, `notifyNode`, `action_follow_up`, `customApiNode`) were listed as executable
+ * and validated cleanly, but the scheduled planner had no internal action to map them onto — so a
+ * flow containing one planned nothing and the step was silently dropped.
  */
 export interface InternalAction {
-  kind: 'note' | 'tag' | 'stage' | 'assign';
+  kind: 'note' | 'tag' | 'untag' | 'stage' | 'assign' | 'notify' | 'follow_up' | 'webhook' | 'questions';
   value?: string | null;
+  /** Kind-specific data, so one shape covers all of them without a union per kind. */
+  meta?: {
+    /** `notify`: the notification title and where it should link. */
+    title?: string;
+    url?: string;
+    /** `webhook`: HTTP method (default POST). */
+    method?: string;
+    /** `follow_up`: how many minutes from now the follow-up is due. */
+    afterMinutes?: number;
+  };
 }
 
 export function scheduleFor(
@@ -287,7 +329,7 @@ export function scheduleFor(
   quiet: QuietHours = DEFAULT_QUIET_HOURS,
   runKey = 'once'
 ) {
-  const rows: { flowId: string; leadId: string; stepIndex: number; runAt: Date; kind: 'message' | 'call' | 'handoff' }[] = [];
+  const rows: { flowId: string; leadId: string; stepIndex: number; runAt: Date; kind: 'message' | 'call' | 'handoff' | 'email' }[] = [];
   let cursor = new Date(startAt);
   let stepIndex = 0;
   for (const action of actions) {
@@ -295,9 +337,11 @@ export function scheduleFor(
       cursor = addSeconds(cursor, Math.max(0, action.seconds ?? 0));
       continue;
     }
-    // Quiet hours exist so a customer is not called at midnight. An internal step wakes nobody,
-    // so clamping it until morning would delay a tag for no reason.
-    const allowed = action.kind === 'handoff' ? new Date(cursor) : nextAllowedTime(cursor, quiet);
+    // Quiet hours exist so a customer is not called at midnight. An internal step wakes nobody
+    // (a CRM handoff, or an email to the owner's own team), so clamping it until morning would
+    // delay it for no reason and leave a "notify my rep" step looking broken.
+    const internal = action.kind === 'handoff' || action.kind === 'email';
+    const allowed = internal ? new Date(cursor) : nextAllowedTime(cursor, quiet);
     rows.push({ flowId, leadId, stepIndex, runAt: allowed, kind: action.kind });
     stepIndex++;
     cursor = allowed;

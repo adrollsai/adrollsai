@@ -169,7 +169,16 @@ export function scheduledStore(supabase: SupabaseClient, userId: string): FlowSt
   };
 }
 
-/** Read the owner's quiet hours, defaulting to 21:00–09:00. */
+/**
+ * Read the owner's quiet hours, defaulting to 21:00–09:00.
+ *
+ * THE WINDOW BELONGS TO THE BUSINESS, NOT TO THE SERVER. `QuietHours.timeZone` was declared and
+ * never populated, so every check fell back to `Date.getHours()` — the server's clock. On a UTC host
+ * an owner in India who asked for "no messages between 21:00 and 09:00" was really protected from
+ * 02:30 to 14:30 IST: nobody was shielded at night and every afternoon follow-up was held until the
+ * next morning. The account's own timezone is on `profiles` (the same row the agent's prompt and the
+ * digest windows already use), so this needs no new column.
+ */
 export async function quietHoursFor(supabase: SupabaseClient, userId: string) {
   const { data } = await supabase
     .from(SETTINGS)
@@ -178,7 +187,17 @@ export async function quietHoursFor(supabase: SupabaseClient, userId: string) {
     .maybeSingle();
   const startHour = Number((data as any)?.quiet_start ?? 21);
   const endHour = Number((data as any)?.quiet_end ?? 9);
-  return { startHour, endHour };
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('timezone')
+    .eq('id', userId)
+    .maybeSingle();
+  const timeZone = String((profile as any)?.timezone ?? '').trim();
+
+  // No timezone on the account: keep the old server-local behaviour rather than guessing one, so an
+  // account that never set it behaves exactly as it did before.
+  return timeZone ? { startHour, endHour, timeZone } : { startHour, endHour };
 }
 
 export type EnqueueKind = 'message' | 'call' | 'email' | 'dm_reply' | 'handoff';

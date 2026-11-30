@@ -27,6 +27,8 @@
  */
 
 import type { FlowContext } from './engine';
+import { COMPARISON_OPERATORS, compareValues, normaliseOperator, scoreQualification, splitBucket } from './engine';
+import { readJsonObject, descendPath } from './json-column';
 import { queryableTable } from '@/lib/agent/data/column-map';
 
 /**
@@ -51,33 +53,19 @@ export interface BranchGate {
    * without the flow definition to hand.
    */
   evaluationType?: string;
+  /** `qualify` gates: the question set the score was produced from. */
+  questions?: any[];
 }
 
-/** Operators the canvas offers as symbols, mapped onto the engine's vocabulary. */
-const OPERATOR_ALIASES: Record<string, string> = {
-  '>=': 'greater_or_equal',
-  '>': 'greater_than',
-  '<=': 'less_or_equal',
-  '<': 'less_than',
-  '==': 'equals',
-  '===': 'equals',
-  '=': 'equals',
-  '!=': 'not_equals',
-  '!==': 'not_equals',
-  '<>': 'not_equals',
-  contains_any: 'contains',
-  contains_all: 'contains',
-  like: 'contains',
-  greater_or_equal_than: 'greater_or_equal',
-};
-
-/** `>=` → `greater_or_equal`, `Contains` → `contains`. Unknown operators are left alone (and refused). */
-export function normaliseOperator(operator: string): string {
-  const raw = String(operator ?? '').trim();
-  const symbol = OPERATOR_ALIASES[raw];
-  if (symbol) return symbol;
-  return raw.toLowerCase().replace(/\s+/g, '_');
-}
+/**
+ * The operator vocabulary is NOT defined here any more.
+ *
+ * This file used to carry its own alias table and its own comparator. They were a superset of
+ * engine.ts's — `>=` and `<=` worked here and not there — so the same stored condition evaluated one
+ * way at plan time and the other way at step time. Both now come from `engine.ts`, which is the only
+ * place a comparison is implemented.
+ */
+export { normaliseOperator };
 
 /** The fields a lead row actually has, dotted paths allowed (`custom_fields.budget`). */
 function leadFieldIsReal(field: string): boolean {
@@ -108,6 +96,8 @@ export interface BuiltCondition {
   evaluationType: string;
   /** Why this condition cannot be trusted, if it cannot. Blocks activation. */
   problem?: string;
+  /** `qualify` conditions: the question set the score comes from. */
+  questions?: any[];
 }
 
 /**
@@ -146,23 +136,7 @@ export function readCondition(node: ConditionInput): BuiltCondition {
     return built;
   }
   const op = built.operator;
-  const known = [
-    'equals',
-    'not_equals',
-    'contains',
-    'not_contains',
-    'starts_with',
-    'ends_with',
-    'greater_than',
-    'less_than',
-    'greater_or_equal',
-    'less_or_equal',
-    'exists',
-    'is_empty',
-    'is_true',
-    'is_false',
-  ];
-  if (!known.includes(op)) {
+  if (!(COMPARISON_OPERATORS as string[]).includes(op)) {
     built.problem = `"${label}" uses the comparison "${operator}", which this runner cannot evaluate`;
   }
   return built;
@@ -178,6 +152,7 @@ export function gateFor(condition: BuiltCondition, want: boolean): BranchGate {
     operator: condition.operator,
     value: condition.value,
     evaluationType: condition.evaluationType,
+    ...(condition.questions?.length ? { questions: condition.questions } : {}),
   };
 }
 
@@ -198,16 +173,54 @@ export function evaluateGates(gates: BranchGate[] | undefined, lead: Record<stri
   const ctx: FlowContext = { lead: lead ?? {} };
   const lines: string[] = [];
   for (const gate of gates) {
-    const actual = readLeadValue(ctx, gate.field);
-    const met = meets(gate, actual);
-    lines.push(
-      `${gate.label}: ${gate.field} ${gate.operator} ${JSON.stringify(gate.value)} -> actual ` +
-        `${JSON.stringify(actual ?? null)} = ${met ? 'true' : 'false'}, this step is on the ` +
-        `${gate.want ? 'TRUE' : 'FALSE'} branch`
-    );
-    if (met !== gate.want) return { ok: false, detail: lines.join('; ') };
+    const verdict = decideGate(gate, ctx);
+    lines.push(verdict.detail);
+    if (verdict.met !== gate.want) return { ok: false, detail: lines.join('; ') };
   }
   return { ok: true, detail: lines.join('; ') };
+}
+
+/**
+ * What one gate decides, for the three kinds of branch a flow can have.
+ *
+ * An A/B split and a qualify score are not field comparisons: they are decisions computed from the
+ * lead, and neither had any way to run on the scheduled path — a split node or a qualify node was
+ * dropped by the planner, so a flow that looked like it tested two variants told every lead the same
+ * thing. Both decisions already exist in `engine.ts` (`splitBucket`, `scoreQualification`) and the
+ * WhatsApp runner already uses them, so this delegates rather than reimplementing: one definition of
+ * which bucket a lead is in, everywhere.
+ */
+function decideGate(gate: BranchGate, ctx: FlowContext): { met: boolean; detail: string } {
+  const lead = ctx.lead ?? {};
+
+  if (gate.evaluationType === 'split') {
+    const percentA = Number(gate.value ?? 50);
+    const bucket = splitBucket(lead?.id, percentA);
+    return {
+      met: bucket === 'a',
+      detail: `${gate.label}: ${percentA}% A/B split -> lead ${String(lead?.id ?? '(no id)').slice(0, 8)} is in bucket ${bucket}`,
+    };
+  }
+
+  if (gate.evaluationType === 'qualify') {
+    const stored = readJsonObject(lead?.custom_fields);
+    const answers = (stored?.qualification_answers ?? stored?.answers ?? {}) as Record<string, string>;
+    const result = scoreQualification({ passScore: Number(gate.value ?? 70), questions: gate.questions ?? [] }, { answers });
+    return {
+      met: result.passed,
+      detail: `${gate.label}: qualification score ${result.score} vs pass ${Number(gate.value ?? 70)} -> ${result.passed ? 'passed' : 'failed'}`,
+    };
+  }
+
+  const actual = readLeadValue(ctx, gate.field);
+  const met = meets(gate, actual);
+  return {
+    met,
+    detail:
+      `${gate.label}: ${gate.field} ${gate.operator} ${JSON.stringify(gate.value)} -> actual ` +
+      `${JSON.stringify(actual ?? null)} = ${met ? 'true' : 'false'}, this step is on the ` +
+      `${gate.want ? 'TRUE' : 'FALSE'} branch`,
+  };
 }
 
 /** Read a lead value the same way the WhatsApp runner does (`lead.x`, `custom_fields.x`, `{{x}}`). */
@@ -220,65 +233,25 @@ export function readLeadValue(ctx: FlowContext, field: string): unknown {
   const lead = ctx.lead ?? {};
   const [head, ...rest] = clean.split('.');
   let value: any = lead[head];
-  if (value === undefined && lead.custom_fields && head in lead.custom_fields) value = lead.custom_fields[head];
-  for (const key of rest) {
-    if (value == null) return undefined;
-    value = value[key];
+  // `custom_fields` is a TEXT column holding JSON, so it arrives as a string from PostgREST and as
+  // an object from a fixture. Both must read the same, or a gate is false only in production.
+  if (value === undefined && lead.custom_fields) {
+    const custom = readJsonObject(lead.custom_fields);
+    if (head in custom) value = custom[head];
   }
-  return value;
+  return descendPath(value, rest);
 }
 
 /** Does `actual` satisfy `gate`'s comparison, before the want/mirror step? */
 function meets(gate: BranchGate, actual: unknown): boolean {
-  const op = normaliseOperator(gate.operator);
-  const expected = gate.value;
-  const str = (v: unknown) => (v === null || v === undefined ? '' : String(v)).toLowerCase().trim();
-  const num = (v: unknown) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : NaN;
-  };
-
-  switch (op) {
-    case 'equals':
-      // Numeric equality when both sides look numeric, so "100" == 100 is true.
-      if (Number.isFinite(num(actual)) && Number.isFinite(num(expected))) return num(actual) === num(expected);
-      return str(actual) === str(expected);
-    case 'not_equals':
-      if (Number.isFinite(num(actual)) && Number.isFinite(num(expected))) return num(actual) !== num(expected);
-      return str(actual) !== str(expected);
-    case 'contains':
-      return str(actual).includes(str(expected));
-    case 'not_contains':
-      return !str(actual).includes(str(expected));
-    case 'starts_with':
-      return str(actual).startsWith(str(expected));
-    case 'ends_with':
-      return str(actual).endsWith(str(expected));
-    case 'greater_than':
-      return num(actual) > num(expected);
-    case 'less_than':
-      return num(actual) < num(expected);
-    case 'greater_or_equal':
-      return num(actual) >= num(expected);
-    case 'less_or_equal':
-      return num(actual) <= num(expected);
-    case 'exists':
-      return actual !== undefined && actual !== null && String(actual).length > 0;
-    case 'is_empty':
-      return actual === undefined || actual === null || String(actual).length === 0;
-    case 'is_true':
-      return actual === true || str(actual) === 'true' || str(actual) === 'yes';
-    case 'is_false':
-      return actual === false || str(actual) === 'false' || str(actual) === 'no';
-    default:
-      return false;
-  }
+  // Delegates to the engine's single comparator, so a gate and a plan cannot disagree.
+  return compareValues(actual, gate.operator, gate.value);
 }
 
 /** The editor writes `branch: 'true' | 'false' | 'main'` on the node itself. */
 export function branchSideOf(node: { branch?: string }): boolean | null {
   const raw = String(node?.branch ?? '').trim().toLowerCase();
-  if (raw === 'true' || raw === 'yes' || raw === 'a') return true;
-  if (raw === 'false' || raw === 'no' || raw === 'b') return false;
+  if (raw === 'true' || raw === 'yes' || raw === 'a' || raw === 'passed' || raw === 'pass') return true;
+  if (raw === 'false' || raw === 'no' || raw === 'b' || raw === 'failed' || raw === 'fail') return false;
   return null;
 }
