@@ -49,10 +49,16 @@ export function attachmentKindGuide(
 
   if (kinds.has('video')) {
     lines.push(
-      'A VIDEO was attached. You cannot watch it, and you cannot read it: `read` on an .mp4 returns binary rubbish. ' +
-        'Call `analyze_video_with_gemini` on its path and report ONLY what the tool describes — the shots, the pacing, the ' +
-        'on-screen text, the music. If the owner said "make one like this", that analysis IS the brief: copy the structure ' +
-        'you actually observed, say which parts came from their reference, and never describe a video you have not analysed.',
+      'A VIDEO was attached. You cannot watch it directly, and `read` on an .mp4 returns binary rubbish. ' +
+        'Look at it with the shell and `see`, in this order:\n' +
+        '  1. `run` ffmpeg to pull frames into `out/frames/` — one a second for pacing, and one at each cut ' +
+        '(`-vf "select=eq(n\\,0)+gt(scene\\,0.3)"`) if you need the edit points.\n' +
+        '  2. `see` two or three of those frames and describe what is ACTUALLY in them: the shots, the on-screen ' +
+        'text, the product, the people. For "make one like this" that is usually the whole brief.\n' +
+        '  3. `run` ffmpeg to extract the audio and transcribe it when the words matter.\n' +
+        'Report ONLY what you saw in those frames and that transcript. If the owner said "make one like this", ' +
+        'the frames ARE the brief: copy the structure you observed, say which parts came from their reference, ' +
+        'and never describe a video you have not looked at frame by frame.',
     );
   }
   if (kinds.has('image')) {
