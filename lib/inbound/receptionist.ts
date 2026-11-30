@@ -38,6 +38,32 @@ export const INBOUND_LANGUAGES = [
 ] as const;
 
 /**
+ * How each configured language is named to the model.
+ *
+ * "hinglish" is not a language a TTS engine or a model has a setting for — it is a register
+ * of Hindi, so it has to be described rather than named, or the receptionist answers a
+ * Hinglish caller in formal literary Hindi.
+ */
+export const LANGUAGE_SPOKEN_NAME: Record<string, string> = {
+  hinglish: 'Hinglish',
+  english: 'Indian English',
+  hindi: 'Hindi',
+  punjabi: 'Punjabi',
+  kannada: 'Kannada',
+  telugu: 'Telugu',
+  tamil: 'Tamil',
+  marathi: 'Marathi',
+  gujarati: 'Gujarati',
+  bengali: 'Bengali',
+}
+
+/** Any unrecognised language setting resolves to the platform default rather than nothing. */
+export function normaliseLanguage(raw: unknown): string {
+  const key = String(raw ?? '').trim().toLowerCase()
+  return (INBOUND_LANGUAGES as readonly string[]).includes(key) ? key : 'hinglish'
+}
+
+/**
  * A line for a business that has not chosen one.
  *
  * DELIBERATELY NOT A HARD-CODED NUMBER. This used to default to `+917965480539`, which is a live
@@ -566,7 +592,26 @@ export function buildReceptionistPrompt(input: {
     '- Never invent prices, availability, approvals, offers or timelines.',
     '- Never claim to be a human being.',
     '- If the caller says they do not want to be contacted again, acknowledge once and end politely.',
-    `- Speak in ${config.language === 'english' ? 'Indian English' : config.language}. If the caller switches language, switch with them immediately.`,
+    '',
+    /**
+     * LANGUAGE — the inbound line must FOLLOW the caller.
+     *
+     * The greeting is spoken verbatim, so it arrives in the language the owner chose. From
+     * the caller's first turn onwards the language is THEIR choice, not the setting's: an
+     * inbound caller who is greeted in Hinglish and answers in Punjabi or English and keeps
+     * being answered in Hinglish hangs up, and it reads as a broken line rather than a
+     * language preference. The outbound scripts already carry this rule (the media bridge
+     * appends a per-language DYNAMIC MULTILINGUAL ADAPTATION block); the receptionist prompt
+     * did not, and a campaign-specific guideline is applied AFTER the bridge's instruction,
+     * so a weaker sentence here could override the stronger one.
+     */
+    'LANGUAGE (this overrides the language setting as soon as the caller chooses one)',
+    `- Open in ${LANGUAGE_SPOKEN_NAME[normaliseLanguage(config.language)] || 'Hinglish'}, exactly as the greeting is written.`,
+    `- The moment the caller uses another language, answer in THAT language from your very next sentence — mid-call, without asking permission and without announcing the switch.`,
+    `- Supported: ${INBOUND_LANGUAGES.map((l) => LANGUAGE_SPOKEN_NAME[l]).join(', ')}. Hinglish means natural Hindi written in Latin script mixed with everyday English words, the way urban Indian callers actually speak.`,
+    '- Judge the caller by the language of their LAST sentence, not their first: people often open in one language and settle into another.',
+    '- If they mix two languages, mix the same two in the same proportion. Never reply in English to a Hindi sentence, or in Hindi to a Tamil one.',
+    '- A name, a number, a budget and a project name are repeated back exactly as the caller said them, whatever language you are speaking.',
   ];
 
   if (config.script?.trim()) {

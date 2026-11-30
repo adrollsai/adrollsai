@@ -58,6 +58,7 @@ import { attributePayingCustomers, describeAttribution, phoneTail as attribution
 import { nextActionFor, planWebinarMessages, summariseWebinar } from '../lib/webinar/sequence';
 import { excludeLeadsByText } from '../lib/whatsapp/broadcasts';
 import { defaultReceptionist, didKey, isSharedInboundDid, normaliseDid, resolveInboundTarget, sanitiseConfig } from '../lib/inbound/receptionist';
+import { WELCOME_BUTTONS, WELCOME_TEMPLATE, WELCOME_TEMPLATE_FALLBACK, WELCOME_TEMPLATES, callerLeadName, dialableE164, ensureInboundLead, phoneKey, scheduleCallerCallback, welcomeMessagePlan } from '../lib/inbound/caller-intake';
 import { applyInternalAction } from '../lib/flows/internal';
 import { quietHoursFor } from '../lib/flows/store';
 import { approvalDeepLink, approvalEmail, approvalPush } from '../lib/agent/approval-notify';
@@ -1224,6 +1225,147 @@ eq('the only business on the line is still answered', [sole.kind, sole.match?.us
 check('…and the log admits it was by elimination', /only business configured/.test(sole.detail), sole.detail.slice(0, 60));
 eq('two businesses on the line with no numbers is ambiguous again', resolveInboundTarget({ calledDid: SHARED, candidates: [business('u1', null), business('u2', null)], sharedDid: SHARED }).match, null);
 eq('the demo line is the shared line by default', isSharedInboundDid('+91 79654 80715'), true);
+
+console.log('\n21. An inbound caller becomes a lead, and gets the three choices on WhatsApp');
+/* A forwarded call is somebody asking for something. Until now the call was answered and left no trace:
+ * no lead, nobody to follow up, and nothing on WhatsApp afterwards. */
+eq('a caller number is reduced to its subscriber digits', phoneKey('+91 98771 61216'), '9877161216');
+eq('…and a trunk zero folds away too', phoneKey('09877161216'), '9877161216');
+eq('a mobile becomes a dialable number', dialableE164('9877161216'), '+919877161216');
+eq('a landline is not dialled back', dialableE164('0172661234'), '');
+eq('nor is a short code', dialableE164('12345'), '');
+eq('nor a number that is not a number', dialableE164('not a phone'), '');
+/* The owner's rule: with no name, store the number AS the name. A blank row is unrecognisable and an
+ * invented label makes every unknown caller look like the same person. */
+eq('with no name, the number is the name', callerLeadName('9877161216'), '+919877161216');
+eq('a known name wins', callerLeadName('9877161216', ' Amish Randev '), 'Amish Randev');
+/* Generic wording, not property wording: this module serves every industry. */
+eq('the three buttons are the generic ones', [...WELCOME_BUTTONS], ['View Products', 'Connect with Expert', 'Book an appointment']);
+check('no property vocabulary leaks into the shared wording', !WELCOME_BUTTONS.some((b) => /propert/i.test(b)), WELCOME_BUTTONS.join(' | '));
+eq('the welcome prefers the generic template', WELCOME_TEMPLATE, 'lead_welcome_choices');
+eq('…and falls back to the already-approved one', WELCOME_TEMPLATE_FALLBACK, 'lead_welcome_options');
+eq('the order tried is generic first', [...WELCOME_TEMPLATES], ['lead_welcome_choices', 'lead_welcome_options']);
+eq('a reachable caller gets a plan', welcomeMessagePlan({ phone: '9877161216', businessName: 'Bioque' }).to, '+919877161216');
+eq('an unreachable caller gets no send', welcomeMessagePlan({ phone: '12345' }).to, null);
+check('…and says why rather than failing silently', /not a dialable number/.test(welcomeMessagePlan({ phone: '12345' }).reason));
+/* The write itself: creates once, matches on repeat, and refuses an unusable caller id. */
+function leadDb(existingRow: any) {
+  const inserted: any[] = [];
+  return {
+    inserted,
+    from() {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        like: () => chain,
+        limit: () => chain,
+        // The same chain serves the lookup AND the insert result: after an insert the row exists.
+        maybeSingle: async () => ({ data: inserted.length ? { id: 'new-lead-1' } : existingRow, error: null }),
+        insert: (row: any) => { inserted.push(row); return chain; },
+      };
+      return chain;
+    },
+  };
+}
+const freshDb = leadDb(null);
+const created = await ensureInboundLead(freshDb as any, { userId: 'u1', phone: '+91 98771 61216' });
+eq('an unknown caller is saved as a lead', [created.created, created.phone], [true, '+919877161216']);
+eq('…with the number as the name', freshDb.inserted[0]?.name, '+919877161216');
+eq('…and a source the CRM can filter on', freshDb.inserted[0]?.source, 'Inbound Call');
+check('…and WhatsApp left reachable', freshDb.inserted[0]?.whatsapp_enabled === true);
+const repeatDb = leadDb({ id: 'lead-1', name: 'Amish Randev' });
+const repeat = await ensureInboundLead(repeatDb as any, { userId: 'u1', phone: '9877161216' });
+eq('a repeat caller matches the existing lead instead of duplicating', [repeat.created, repeat.leadId], [false, 'lead-1']);
+eq('…and nothing is written', repeatDb.inserted.length, 0);
+const unusable = await ensureInboundLead(leadDb(null) as any, { userId: 'u1', phone: '12345' });
+eq('an unusable caller id creates nothing', [unusable.leadId, unusable.created], [null, false]);
+check('…and says what it saw', /not a dialable Indian mobile/.test(unusable.detail), unusable.detail.slice(0, 60));
+eq('no resolved business means no lead', (await ensureInboundLead(leadDb(null) as any, { userId: '', phone: '9877161216' })).leadId, null);
+
+/* A call the line could not take still leaves a job behind: somebody to ring, and a reason why. */
+function callbackDb(fails = false) {
+  const updates: any[] = [];
+  const notes: any[] = [];
+  return {
+    updates,
+    notes,
+    from(table: string) {
+      const chain: any = {
+        update: (row: any) => { if (table === 'leads') updates.push(row); return chain; },
+        insert: (row: any) => { if (table === 'lead_history') notes.push(row); return chain; },
+        eq: () => chain,
+        then: undefined,
+      };
+      // update().eq().eq() has to be awaitable like PostgREST's builder
+      chain.eq = () => (table === 'lead_history' ? Promise.resolve({ error: null }) : chain);
+      return chain;
+    },
+  };
+}
+const cbDb: any = {
+  updates: [],
+  notes: [],
+  from(table: string) {
+    const result = { error: null } as any;
+    const chain: any = {};
+    chain.update = (row: any) => { cbDb.updates.push(row); return chain; };
+    chain.insert = (row: any) => { cbDb.notes.push(row); return Promise.resolve({ error: null }); };
+    chain.select = () => chain;
+    chain.eq = () => chain;
+    chain.maybeSingle = async () => ({ data: null, error: null });
+    // awaiting the update builder resolves the write
+    chain.then = (resolve: any) => resolve(result);
+    return chain;
+  },
+};
+const scheduled = await scheduleCallerCallback(cbDb, {
+  userId: 'u1',
+  leadId: 'lead-1',
+  phone: '9877161216',
+  minutesFromNow: 15,
+  reason: 'no free line when they rang',
+});
+eq('a missed call schedules a callback', scheduled.scheduled, true);
+check('…with a due time in the near future', Boolean(scheduled.dueAt) && new Date(scheduled.dueAt as string).getTime() > Date.now(), scheduled.dueAt || '');
+eq('…and the lead is given that due time', Boolean(cbDb.updates[0]?.next_action_due_at), true);
+check('…and the note says why, not just "missed call"', /no free line when they rang/.test(String(cbDb.updates[0]?.notes || '')), String(cbDb.updates[0]?.notes || '').slice(0, 70));
+check('…and the history row records it too', cbDb.notes.length === 1 && /Missed call/.test(String(cbDb.notes[0]?.description)), cbDb.notes[0]?.description?.slice(0, 60));
+eq('no lead means nobody to call back', (await scheduleCallerCallback(cbDb, { userId: 'u1', leadId: null, phone: '9877161216' })).scheduled, false);
+check('…and it says so rather than pretending', /nobody to call back/.test((await scheduleCallerCallback(cbDb, { userId: 'u1', leadId: null, phone: '9877161216' })).detail));
+check('a failed write is reported, not swallowed', /could not schedule/.test((await scheduleCallerCallback(failsDb(), { userId: 'u1', leadId: 'l', phone: '9877161216' })).detail));
+function failsDb() {
+  return {
+    from() {
+      const chain: any = {};
+      chain.update = (row: any) => { chain._row = row; return chain; };
+      chain.eq = () => chain;
+      chain.then = (resolve: any) => resolve({ error: { message: 'permission denied for table leads' } });
+      return chain;
+    },
+  };
+}
+
+console.log('\n22. The agent talks to a business owner, not to an engineer');
+/* A real reply to a real owner read: "tenant_automations: master_enabled true, ai_calling false,
+ * repo/app/api/cron/voice-caller/route.ts:182, auto_call_new_leads, launch_bulk_calling_campaign".
+ * Every one of those is our machinery. The owner wanted to know whether his leads were being called. */
+const ownerPrompt = buildSystemPrompt({ businessName: 'Blue Square Infra', timezone: 'Asia/Kolkata', disclaimer: null });
+for (const [label, re] of [
+  ['forbids table and column names', /No table names, no column names/],
+  ['forbids file and route paths', /no file paths, no route or API paths/],
+  ['forbids environment variables', /no environment variables/],
+  ['forbids flag and field names', /no flag or field names/],
+  ['forbids raw JSON and line numbers', /no line numbers, no raw JSON/],
+  ['asks for business meaning first', /what it means for their business/],
+  ['asks for phone-readable formatting', /can be read on a phone/i],
+  ['asks to bold the numbers that matter', /Bold the numbers that matter/],
+  ['caps the length of a list', /No more than about six bullets/],
+  ['asks for permission in money and people', /what it will actually do in money and in people/],
+  ['forbids approving a settings dump', /Never ask them to approve a list of settings/],
+] as Array<[string, RegExp]>) {
+  check(`prompt: ${label}`, re.test(ownerPrompt), (ownerPrompt.match(re) ?? [''])[0].slice(0, 60));
+}
+check('the prompt is still a reasonable size after the additions', ownerPrompt.length < 30_000, `${ownerPrompt.length} chars`);
 
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length) {

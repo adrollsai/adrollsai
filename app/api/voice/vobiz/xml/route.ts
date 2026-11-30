@@ -95,6 +95,8 @@ async function handleRequest(req: Request) {
         // before any guessing, and brings its greeting, voice, language and script with it.
         let receptionistCampaignId: string | null = null
         let receptionistVoice: string | null = null
+        /** The line's own language, so an overflow apology is spoken in it. */
+        let receptionistLanguage: string | null = null
         if (!profileId && toNumber) {
             try {
                 const { resolveDidOwner, ensureInboundCampaign, recordInboundHit } = await import('@/lib/inbound/receptionist')
@@ -109,7 +111,44 @@ async function handleRequest(req: Request) {
                 }
                 if (owner) {
                     profileId = owner.userId
+                    /**
+                     * SAVE THE CALLER, WHETHER OR NOT THEY ARE ALREADY A LEAD.
+                     *
+                     * A forwarded call is somebody asking this business for something. Until now the
+                     * call was answered and then left no trace in the CRM, so nobody could follow up and
+                     * the business paid for a call that produced nothing. The number is stored as the
+                     * name when we do not know it, and a repeat caller matches the existing lead instead
+                     * of creating a second one.
+                     *
+                     * Best-effort on purpose: the carrier is waiting on this response, and failing to
+                     * write a lead must never cost the caller their call.
+                     */
+                    try {
+                        const { ensureInboundLead, sendCallerWelcome } = await import('@/lib/inbound/caller-intake')
+                        const intake = await ensureInboundLead(supabaseAdmin, {
+                            userId: owner.userId,
+                            phone: fromNumber,
+                            source: 'Inbound Call',
+                        })
+                        console.log('[inbound] caller ' + (intake.phone || fromNumber) + ': ' + intake.detail)
+                        /**
+                         * AND PUT THE THREE CHOICES IN FRONT OF THEM.
+                         *
+                         * Not awaited: the carrier is holding this response open, and a WhatsApp send
+                         * has no business delaying the answer to a ringing phone. If it fails, the lead
+                         * row already exists and the team can still ring them.
+                         */
+                        void sendCallerWelcome(supabaseAdmin, {
+                            userId: owner.userId,
+                            phone: fromNumber,
+                        }).then((welcome) => {
+                            console.log('[inbound] welcome: ' + welcome.detail)
+                        }).catch(() => {})
+                    } catch (intakeErr: any) {
+                        console.warn('[inbound] could not save the caller:', intakeErr?.message || intakeErr)
+                    }
                     receptionistVoice = owner.config.voiceName || null
+                    receptionistLanguage = owner.config.language || null
                     isInbound = true
                     // Use the campaign we already prepared. Re-deriving it here meant four more
                     // database round-trips before the carrier got its XML, and a carrier that does
@@ -184,31 +223,101 @@ async function handleRequest(req: Request) {
 
         if (profileId && !leadId && fromNumber) {
             isInbound = true
-            const cleanFrom = fromNumber.replace(/\D/g, '')
-            const { data: matchLead } = await supabaseAdmin
-                .from('leads')
-                .select('id')
-                .eq('user_id', profileId)
-                .or(`phone.eq.${fromNumber},phone.eq.+${cleanFrom},phone.eq.${cleanFrom},phone.ilike.%${cleanFrom.slice(-10)}%`)
-                .limit(1)
-                .maybeSingle()
-
-            if (matchLead) {
-                leadId = matchLead.id
+            /**
+             * THE LEAD IS THE ONE THING THAT MUST NOT BE LOST.
+             *
+             * The old insert here set a name of `Inbound Caller (+91…)` and, critically, no
+             * `created_at` — the column has no usable default, so every inbound lead ever saved
+             * carries a null timestamp. The cadence engine builds `new Date(null)`, gets an
+             * Invalid Date, and an Invalid Date is never `<= now`: those leads could never
+             * become due, which is why a missed inbound call was never rung back.
+             *
+             * `ensureInboundLead` names the lead after the number, sets `created_at`, and
+             * stamps `custom_fields.inbound = true` so the callback can open with "you called
+             * us" instead of the outbound "you enquired on Facebook" script.
+             */
+            const { ensureInboundLead } = await import('@/lib/inbound/overflow')
+            const ensured = await ensureInboundLead(supabaseAdmin, {
+                userId: profileId,
+                phone: fromNumber,
+                callUuid,
+                toNumber,
+            })
+            if (ensured.leadId) {
+                leadId = ensured.leadId
+                if (ensured.created) {
+                    console.log(`[VOBIZ XML] Saved unknown inbound caller ${fromNumber} as lead ${leadId}`)
+                }
             } else {
-                const { data: newLead } = await supabaseAdmin
-                    .from('leads')
-                    .insert({
-                        user_id: profileId,
-                        name: `Inbound Caller (${fromNumber})`,
-                        phone: fromNumber,
-                        source: 'Inbound Call (Vobiz)',
-                        pipeline_stage: 'New'
-                    })
-                    .select('id')
-                    .single()
+                console.error('[VOBIZ XML] Could not save the inbound caller as a lead:', ensured.error)
+            }
+        }
 
-                if (newLead) leadId = newLead.id
+        /**
+         * ---- INBOUND CAPACITY GATE -------------------------------------------------
+         *
+         * An inbound call is the hottest lead a business will get: the prospect decided to
+         * phone THEM. Until now this route answered unconditionally and opened a media stream,
+         * so when the bridge had no session free — or the carrier's channel pool was exhausted
+         * by an outbound campaign — the caller heard silence, and nothing was recorded.
+         *
+         * When there is no line, the caller is told so out loud (in the line's language), the
+         * lead is saved regardless, WhatsApp goes out with the three standard buttons, and an
+         * AI callback is queued to open with "you called us" as soon as a line frees up.
+         *
+         * `?force=true` answers the call whatever the load, for a deliberate test.
+         */
+        if (isInbound && profileId) {
+            const gateProfileId: string = profileId
+            try {
+                const { assessInboundCapacity, handleInboundOverflow, inboundBusyXml } = await import('@/lib/inbound/overflow')
+                const force = searchParams.get('force') === 'true'
+                const capacity = await assessInboundCapacity(supabaseAdmin, { userId: gateProfileId, force })
+
+                if (capacity.busy) {
+                    const { data: gateProfile } = await supabaseAdmin
+                        .from('profiles')
+                        .select('business_name, industry, business_info')
+                        .eq('id', gateProfileId)
+                        .maybeSingle()
+                    let gateBi: Record<string, unknown> = {}
+                    try {
+                        const rawInfo = typeof gateProfile?.business_info === 'string'
+                            ? JSON.parse(gateProfile.business_info)
+                            : (gateProfile?.business_info || {})
+                        gateBi = rawInfo && typeof rawInfo === 'object' ? rawInfo : {}
+                    } catch { gateBi = {} }
+                    const gateLanguage = receptionistLanguage || String(gateBi.default_calling_language || '') || 'hinglish'
+
+                    const report = await handleInboundOverflow(supabaseAdmin, {
+                        userId: gateProfileId,
+                        phone: fromNumber,
+                        toNumber,
+                        callUuid,
+                        businessName: gateProfile?.business_name,
+                        industry: gateProfile?.industry,
+                        language: gateLanguage,
+                        voiceName: receptionistVoice,
+                        force,
+                    })
+
+                    console.warn(
+                        `[VOBIZ XML] INBOUND OVERFLOW ${fromNumber} -> ${toNumber}: ${capacity.detail} | ` +
+                        `lead=${report.lead.leadId || 'NOT SAVED'} | ` +
+                        `whatsapp=${report.whatsapp.ok ? report.whatsapp.mode : 'FAILED'} | ` +
+                        `callback=${report.callback?.queued ? report.callback.dueAt : 'NOT QUEUED'}` +
+                        (report.problems.length ? ` | problems: ${report.problems.join('; ')}` : '')
+                    )
+
+                    return new NextResponse(
+                        inboundBusyXml({ businessName: gateProfile?.business_name, language: gateLanguage }),
+                        { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store' } }
+                    )
+                }
+            } catch (gateErr: unknown) {
+                // A capacity check must never cost us the call — answer it and log.
+                const gateReason = gateErr instanceof Error ? gateErr.message : String(gateErr)
+                console.warn('[VOBIZ XML] Inbound capacity gate failed, answering anyway:', gateReason)
             }
         }
 
