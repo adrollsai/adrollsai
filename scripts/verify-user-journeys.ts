@@ -627,7 +627,7 @@ for (const [label, re] of [
    * that flows are built with the app's own builder rather than hand-written. What changed is that
    * the assertion now requires the RULE, not the name of a function that may have been renamed since.
    */
-  ['video: it cannot watch or hear a clip', /cannot (see|watch)[^.]{0,24}a video/i],
+  ['a video goes through the app media route, which bills credits', /\/api\/agent\/media[\s\S]{0,160}credits/i],
   ['flows are built with the app\'s own builder, never by hand', /flows are a known job[\s\S]{0,120}never by hand/i],
 ] as Array<[string, RegExp]>) {
   check(`prompt: ${label}`, re.test(prompt));
@@ -870,16 +870,17 @@ for (const name of ['a.jpeg', 'b.PNG', 'c.webp', 'd.heic']) eq(`  "${name}" is a
 eq('a PDF is not media', attachmentKindOf('price list (v2).pdf'), 'document');
 eq('a CSV is not media', attachmentKindOf('leads (1).xlsx'), 'document');
 eq('an MP3 is audio', attachmentKindOf('voice note.mp3'), 'audio');
-/* The guidance itself: the model must be sent to a method that WORKS in the sandbox, not told to
- * read a binary — and not sent to `analyze_video_with_gemini`, which was a v2 tool that no longer
- * exists. These four assertions used to require that dead name, which is why the instructions kept
- * telling the agent to call a function it did not have. The rules are the same; the method is now the
- * one that is actually available: ffmpeg pulls frames, `see` describes them. */
+/* The guidance itself. It used to require `analyze_video_with_gemini`, a v2 tool that no longer exists,
+ * so the agent was sent to a function it did not have - and then, for a while, was told it could not
+ * see video at all. Neither is true any more: app/api/agent/media watches a public video with Gemini
+ * (shots, on-screen text AND the spoken words) and bills the account in credits, and ffmpeg + `see`
+ * covers a file with no public URL. These assert the capability, the fallback, and the honesty. */
 const videoGuide = attachmentKindGuide([{ name: 'inspo reel (final).mp4', ok: true }]);
-check('a video reference routes to frames plus `see`', /ffmpeg/.test(videoGuide) && /`see`/.test(videoGuide), videoGuide.split('\n')[2]?.slice(0, 60));
-check('and says plainly it cannot be watched', /cannot watch it/.test(videoGuide));
-check('and forbids describing a video it has not analysed', /never describe a video you have (not|not\\b)/i.test(videoGuide));
-check('and is honest that it cannot hear the audio', /cannot hear/i.test(videoGuide) && !/transcribe it/i.test(videoGuide));
+check('a video reference points at the media route first', /\/api\/agent\/media/.test(videoGuide), videoGuide.split('\n')[2]?.slice(0, 60));
+check('…and names the frames fallback for a file with no public URL', /ffmpeg/.test(videoGuide) && /`see`/.test(videoGuide));
+check('…and says the route bills credits', /credits/i.test(videoGuide));
+check('…and says a binary read will not work', /binary rubbish/.test(videoGuide));
+check('…and forbids describing what it has not analysed', /never describe a clip you have/i.test(videoGuide));
 eq('an image routes to see, not to frames', /see/.test(attachmentKindGuide([{ name: 'logo.png' }])) && !/ffmpeg/.test(attachmentKindGuide([{ name: 'logo.png' }])), true);
 check('audio routes to transcription', /transcribe/i.test(attachmentKindGuide([{ name: 'note.m4a' }])));
 eq('a text-only attachment adds no media paragraph', attachmentKindGuide([{ name: 'leads.csv' }]), '');
@@ -887,7 +888,7 @@ eq('no attachments means no paragraph', attachmentKindGuide([]), '');
 eq('a failed download is not described as usable', attachmentKindGuide([{ name: 'inspo.mp4', ok: false }]), '');
 /* A mixed message gets both instructions, and the document one only when something else is media. */
 const mixedGuide = attachmentKindGuide([{ name: 'inspo.mp4' }, { name: 'brief.pdf' }, { name: 'cover.jpg' }]);
-check('a mixed reference mentions video and image', /ffmpeg/.test(mixedGuide) && /see/.test(mixedGuide));
+check('a mixed reference mentions video and image', /\/api\/agent\/media/.test(mixedGuide) && /see/.test(mixedGuide));
 check('and how to open the document alongside them', /parser/i.test(mixedGuide));
 /* The prompt, as the model actually receives it. */
 const videoPrompt = buildSystemPrompt({
@@ -897,8 +898,8 @@ const videoPrompt = buildSystemPrompt({
   attachments: [{ name: 'inspo reel (final).mp4', path: 'scratch/attachments/inspo reel (final).mp4', ok: true }],
 });
 check('the model is told the video is already downloaded', /scratch\/attachments\/inspo reel \(final\)\.mp4/.test(videoPrompt));
-check('…and how to open it', /ffmpeg/.test(videoPrompt));
-check('…and that it cannot watch it', /cannot watch it/i.test(videoPrompt));
+check('…and how to have the app watch it', /\/api\/agent\/media/.test(videoPrompt));
+check('…and that a workspace file goes through frames', /ffmpeg/.test(videoPrompt));
 /**
  * THE RATCHET. A dead tool name in the instructions is worse than a missing instruction, because it
  * sends the agent to a function that will fail. Eight were found in the prompt and the attachment

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T14:40:58.276Z",
+  "generatedAt": "2026-11-30T19:02:53.246Z",
   "tables": [
     {
       "name": "ads",
@@ -911,6 +911,15 @@
       "path": "/api/agent/live/tool",
       "summary": "A question needs a number in about five seconds, not a full agent expedition.",
       "file": "app/api/agent/live/tool/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/media",
+      "summary": "",
+      "file": "app/api/agent/media/route.ts"
     },
     {
       "methods": [
@@ -3614,7 +3623,7 @@
     {
       "path": "lib/agent/engine/attachment-kinds.ts",
       "summary": "How to open an attached file, decided by what it IS rather than by what it is called.",
-      "lines": 76
+      "lines": 84
     },
     {
       "path": "lib/agent/engine/attachments.ts",
@@ -3629,12 +3638,12 @@
     {
       "path": "lib/agent/engine/loop.ts",
       "summary": "The v3 loop.",
-      "lines": 618
+      "lines": 681
     },
     {
       "path": "lib/agent/engine/prompt.ts",
       "summary": "",
-      "lines": 222
+      "lines": 201
     },
     {
       "path": "lib/agent/engine/proof.ts",
@@ -4769,7 +4778,7 @@
     {
       "path": "lib/catalog/find-product.ts",
       "summary": "FIND THE THING THE OWNER JUST NAMED.",
-      "lines": 243
+      "lines": 242
     },
     {
       "path": "lib/catalog/product-media.ts",

@@ -268,7 +268,8 @@
     "verify:agent3:paths": "esbuild scripts/verify-agent-v3-paths-live.ts --bundle --platform=node --format=esm --outfile=.tmp-agent3-paths.mjs --log-level=warning --packages=external --external:@e2b/code-interpreter && node --env-file=.env.local .tmp-agent3-paths.mjs",
     "verify:followup-modal": "esbuild scripts/verify-followup-modal.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-followup-modal.mjs --log-level=warning && node .tmp-verify-followup-modal.mjs",
     "verify:call-history": "esbuild scripts/verify-call-history.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-verify-call-history.mjs --log-level=warning && node .tmp-verify-call-history.mjs",
-    "verify:catalogue": "esbuild scripts/verify-catalogue.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-catalogue.mjs --log-level=warning && node .tmp-verify-catalogue.mjs"
+    "verify:catalogue": "esbuild scripts/verify-catalogue.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-catalogue.mjs --log-level=warning && node .tmp-verify-catalogue.mjs",
+    "verify:agent-media": "esbuild scripts/verify-agent-media.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-verify-agent-media.mjs --log-level=warning && node .tmp-verify-agent-media.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",

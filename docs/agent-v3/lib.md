@@ -54,11 +54,11 @@ everything else is what the agent operates on.
 - `lib/agent/digest-ledger.ts` (151L) — CAN THIS DAY'S EMAIL SAY ANYTHING YET?
 - `lib/agent/digest.ts` (145L) — The two emails the CEO sends every day.
 - `lib/agent/engine/approval-guard.ts` (183L) — The approval guard for the app's own action endpoints.
-- `lib/agent/engine/attachment-kinds.ts` (76L) — How to open an attached file, decided by what it IS rather than by what it is called.
+- `lib/agent/engine/attachment-kinds.ts` (84L) — How to open an attached file, decided by what it IS rather than by what it is called.
 - `lib/agent/engine/attachments.ts` (103L) — Reading the attachment markers out of a user message.
 - `lib/agent/engine/e2b-executor.ts` (891L) — The E2B adapter for the v3 verbs.
-- `lib/agent/engine/loop.ts` (618L) — The v3 loop.
-- `lib/agent/engine/prompt.ts` (222L)
+- `lib/agent/engine/loop.ts` (681L) — The v3 loop.
+- `lib/agent/engine/prompt.ts` (201L)
 - `lib/agent/engine/proof.ts` (140L) — The proof gate — the difference between an agent that is useful and one that lies.
 - `lib/agent/engine/see.ts` (57L) — The `see` verb, actually wired.
 - `lib/agent/engine/session.ts` (664L) — Composes the v3 engine into a turn the app can actually run.
@@ -297,7 +297,7 @@ everything else is what the agent operates on.
 
 ## lib/catalog/
 
-- `lib/catalog/find-product.ts` (243L) — FIND THE THING THE OWNER JUST NAMED.
+- `lib/catalog/find-product.ts` (242L) — FIND THE THING THE OWNER JUST NAMED.
 - `lib/catalog/product-media.ts` (218L) — A product's own media: what a business can attach to an offering, and how the agent sees it.
 
 ## lib/crm/
