@@ -97,7 +97,7 @@ for (const t of typed) {
 console.log('\n── the instruction agrees with the code ──');
 check('the rule names configurations.tags', /configurations\.tags/.test(CATALOGUE_LOOKUP_RULE));
 check('the rule points at this module', /lib\/catalog\/find-product\.ts/.test(CATALOGUE_LOOKUP_RULE));
-check('the rule forbids concluding the project does not exist', /do not conclude their project does not exist/i.test(CATALOGUE_LOOKUP_RULE));
+check('the rule forbids concluding the project does not exist', /never tell an owner their own project does not exist|do not conclude their project does not exist/i.test(CATALOGUE_LOOKUP_RULE));
 check('the rule forbids the five-script spiral', /One lookup, not five/i.test(CATALOGUE_LOOKUP_RULE));
 
 console.log(`\n${failed === 0 ? 'PASS' : 'FAIL'} — ${passed} passed, ${failed} failed`);
