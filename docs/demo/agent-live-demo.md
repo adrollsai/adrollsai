@@ -22,6 +22,16 @@ Read the WARN lines rather than the verdict. Two of them matter on a call:
   publishing, but avoid the moment entirely.
 - **"no turns in the last 24h"** — the first turn will be the cold one. Warm it.
 
+Every segment below has been rehearsed on production with these exact words. To re-measure one on demo day:
+
+```
+npm run proof:poster                       # the poster, end to end (4–6 min, ~8 credits)
+node .tmp-ask.mjs --ask="<the segment's words>" --max-calls=40
+```
+
+(`.tmp-ask.mjs` is built by `npx esbuild scripts/probe-ask.ts --bundle --platform=node --format=esm
+--packages=external --outfile=.tmp-ask.mjs`, and takes `--expect=` to check the answer says the right thing.)
+
 Have these open in tabs, already loaded:
 
 1. The chat, signed in, empty session.
@@ -34,14 +44,14 @@ Have these open in tabs, already loaded:
 
 ## 1. The run of show
 
-### Segment A — "it reads my actual business" (20–40 s)
+### Segment A — "it reads my actual business" (60–100 s)
 
 Type:
 
 > What business am I looking at, and how many leads do I have?
 
-**Expected:** 10–25 tool calls, 30–90 s. It opens the account, names the business in their own words rather
-than guessing the vertical, and gives a real count.
+**Expected:** 12 tool calls, 92 s (measured). It opens the account, names the business in their own words
+rather than guessing the vertical, and gives a real count.
 
 **Point at:** that it did not ask permission, did not explain what it *could* do, and did not guess the
 industry. This is the difference between a chatbot and an operator.
@@ -76,16 +86,35 @@ from.
 
 ---
 
-### Segment C — "how are the campaigns doing" (2–4 min)
+### Segment C — "how are the campaigns doing" (3–4 min)
 
 Type:
 
 > How are the ad campaigns performing, and what would you change?
 
-**Expected:** 26 tool calls, ~200 s (measured). It uses the app's own performance loader rather than paging
-raw rows, and ends with a change it would make, not a data dump.
+**Expected:** 33 tool calls, 224 s (measured). Rehearsed answer, in short: the ₹500/day lead-form campaign is
+the cheapest leads they have had at ₹28 each, the paused campaign is actually the best one (₹12,295 for 154
+leads and the only one booking appointments), the hiring campaign is ₹556 of spend for ₹0 of pipeline — and
+then the thing the numbers hide: 119 of the 132 cheap leads have never been contacted, 61 calls rang out,
+and 49 of the last ten days' leads are repeat numbers being paid for twice.
 
-**If you are short on time:** skip it. Never start this segment with two minutes left.
+**Point at:** it ends with a decision and a clear "cut this / fix this", and it reads the CRM's call outcomes
+rather than only Meta's spend. That is the difference between a dashboard and an operator.
+
+**If you are short on time:** skip it. Never start this segment with three minutes left.
+
+---
+
+### Segment B2 — optional, if the room wants more proof (4–5 min)
+
+> How is each person on my team performing this month?
+
+**Expected:** 33 tool calls, 267 s (measured). It separates human work from machine noise — automatic lead
+transfers, Meta-sync reopens and the broadcast to 734 numbers are explicitly excluded — then names who is
+actually not calling: one person with 484 leads and 9 touches in November, another whose last touch was
+14 November, and zero deals in a won stage anywhere on the book.
+
+**Point at:** "I left out the machine noise so nobody looks busy by accident." That sentence is the product.
 
 ---
 
