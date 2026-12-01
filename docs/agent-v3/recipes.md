@@ -673,3 +673,80 @@ error and uploads fine, so a video you have not looked at is a video you do not 
 
 **Deliver the truth, not a promise.** Say the pipeline route, the duration, the spoken language, how many
 clip tasks were queued, and where it will appear. If a step failed, lead with that and the status code.
+
+---
+
+## 17. Build an automation that runs by itself
+
+**What an owner means by "automation":** when X happens, do this now, do that ten minutes later, then do
+something else in three days — without anybody remembering. Measured 1 Dec, this is what it takes.
+
+**A. Pick a trigger that actually fires.** These are real events, wired to the engine:
+
+| Trigger | Fires when |
+|---|---|
+| `trigger_whatsapp_inbound` | a customer messages the WhatsApp number |
+| `trigger_whatsapp_ctwa` | somebody arrives from a click-to-WhatsApp ad |
+| `trigger_whatsapp_template_button` | they tap a button on a template |
+| `trigger_booking_created` | an appointment is booked |
+| `trigger_crm_lead` | **a new lead arrives** — landing-page form, portal/partner webhook, or Meta lead ads |
+
+Anything else in the builder is a node the engine does not run; the flow will look healthy and do nothing.
+Bulk CSV imports deliberately do **not** fire `trigger_crm_lead`: a 16,000-row import that did would start
+sixteen thousand sequences at once.
+
+**Scope it to one campaign when the owner says "from my Diwali campaign".** Put the campaign in the trigger:
+
+```json
+"trigger": { "type": "trigger_crm_lead", "campaignId": "<ad campaign id, or the lead source label>" }
+```
+
+The match is exact against the lead's `campaign_id` **or** its `source` label ("Housing.com",
+"Landing Page - diwali-webinar", "Facebook Ads"). Leave `campaignId` out and it fires for every new lead —
+say that out loud rather than letting them assume otherwise.
+
+**B. Write the steps as nodes, with waits in minutes.** The scheduler honours minutes and days; the old
+inline runner capped a delay at ten seconds, so "call them in 2 hours" was impossible there and is normal
+here.
+
+```json
+{ "nodes": [
+  { "type": "whatsappTemplateNode", "data": { "templateName": "diwali_offer" } },
+  { "type": "delayNode",            "data": { "minutes": 10 } },
+  { "type": "aiCallNode",           "data": { "script": "Ask whether they have visited the project..." } },
+  { "type": "delayNode",            "data": { "minutes": 4320 } },
+  { "type": "whatsappTemplateNode", "data": { "templateName": "site_visit" } }
+] }
+```
+
+Steps the engine really executes: `whatsappTemplateNode`, `whatsappMessageNode`, `action_whatsapp_interactive`,
+`action_whatsapp_questions`, `aiAgentNode`, `aiCallNode`, `delayNode`, `action_condition`, `action_split_traffic`,
+`tagNode`, `crmStageNode`, `action_update_field`, `action_assign_agent`, `emailNode`, `notifyNode`,
+`customApiNode`, `custom_webhook`, `action_add_note`. A delay lands the following step at 2am if you let it;
+quiet hours push it to a legal hour, which is why a "3 days later" step can arrive at 4,330 minutes instead
+of 4,320.
+
+**C. Ask for ONE approval, naming the automation.** This is the step that decides whether it runs or waits:
+
+```
+ask -> kind "approval", actionType "create_routine",
+       actionId "flow:<automation id>",
+       summary naming what will be sent, to whom, and how many steps
+```
+
+Without that row, every step lands in the approval queue with the reason attached — *"this automation has not
+been approved by the owner yet, so each step waits for a person"*. With it, the steps run themselves, subject
+to three brakes that are not negotiable:
+
+- **a template step must name a template Meta has APPROVED** — an unapproved name is refused at send time, in
+  front of a customer, so the step holds instead;
+- **quiet hours** apply to every timed step;
+- **the account kill switch** (`flow_settings.auto_send = false`) stops them all, even approved ones.
+
+**D. A template that does not exist is the first thing to check, and never a reason to invent one.** Search
+the account's templates first. If the one they named is missing, say so, offer to draft it from their own
+catalogue and submit it to Meta — approval is Meta's clock, not ours — and save the automation **paused**
+rather than pointing at a name that cannot be sent.
+
+**E. Prove it, do not assume it.** Read back what was saved: the trigger, the node types, the wait lengths.
+Then say which steps will run themselves and which are waiting on a template, a quiet hour, or the owner.

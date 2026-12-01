@@ -4866,6 +4866,25 @@ RULES:
 
           if (error) continue;
 
+          /**
+           * A META LEAD-ADS LEAD STARTS THE ACCOUNT'S "when a lead comes in" AUTOMATIONS.
+           *
+           * This is the one source that carries a real ad campaign id, which is what makes "leads from the
+           * Diwali campaign" expressible at all. Nothing fired the new-lead trigger before, so an instant
+           * form lead started nothing. Best-effort and after the insert: Meta's webhook must be acknowledged.
+           */
+          try {
+            const { fireNewLeadFlow } = await import('@/lib/flows/lead-events');
+            await fireNewLeadFlow(supabaseAdmin, {
+              userId: profile.id,
+              leadId: savedLead.id,
+              campaignId: campaignId ?? null,
+              source: 'Facebook Ads',
+            });
+          } catch (flowErr: any) {
+            console.error('[Facebook Webhook] could not start automations for this lead:', flowErr?.message || flowErr);
+          }
+
 
           try {
               const recipientEmails: string[] = [];

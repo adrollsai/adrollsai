@@ -444,6 +444,23 @@ export async function POST(
                     action_type: 'CREATED',
                     description: `Lead created from Housing.com integration.\nSource Details: ${sourceDetail}`
                 })
+
+                /**
+                 * A PORTAL LEAD ARRIVING STARTS THE ACCOUNT'S "when a lead comes in" AUTOMATIONS.
+                 *
+                 * Nothing fired the new-lead trigger before, so a Housing lead started nothing. Best-effort:
+                 * the portal must get its 200 whatever happens in an automation.
+                 */
+                try {
+                    const { fireNewLeadFlow } = await import('@/lib/flows/lead-events')
+                    await fireNewLeadFlow(supabaseAdmin, {
+                        userId: profile.id,
+                        leadId: savedLeadId,
+                        source: newLeadData.source || null,
+                    })
+                } catch (flowErr: any) {
+                    console.error('[Housing Webhook] could not start automations for this lead:', flowErr?.message || flowErr)
+                }
             }
 
             actionMessage = 'New lead created successfully from Housing.com.'

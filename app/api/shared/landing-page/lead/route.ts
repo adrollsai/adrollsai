@@ -207,6 +207,25 @@ export async function POST(request: Request) {
 
         console.log(`✅ Landing Page Lead Captured: ${newLead.id} for Owner: ${user_id}, Assigned To: ${assignedAgentId}`)
 
+        /**
+         * A LEAD ARRIVING IS THE EVENT EVERY "when a lead comes in" AUTOMATION LISTENS FOR.
+         *
+         * Nothing fired it before this line, so a landing page — the most common way a lead arrives — started
+         * no automation at all. Fire-and-forget: a broken automation must never fail a form submission.
+         * `source` carries the page's own slug ("Landing Page - diwali-webinar"), which is the campaign
+         * identity a form lead has.
+         */
+        try {
+            const { fireNewLeadFlow } = await import('@/lib/flows/lead-events')
+            await fireNewLeadFlow(supabaseAdmin, {
+                userId: user_id,
+                leadId: newLead.id,
+                source: newLead.source || null,
+            })
+        } catch (flowErr: any) {
+            console.error('[Lead API] could not start automations for this lead:', flowErr?.message || flowErr)
+        }
+
         // Dispatch email notification to owner and assigned agent connected emails
         try {
             const recipientEmails: string[] = [];

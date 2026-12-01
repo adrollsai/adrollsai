@@ -38,6 +38,13 @@ export interface FlowTriggerEvent {
    * without it every campaign's leads would trigger it.
    */
   campaignId?: string | null;
+  /**
+   * Where the lead came from, in the platform's own words: `Facebook Ads`, `Housing.com`,
+   * `Landing Page - diwali-webinar`. A campaign-scoped flow may name either this label or the campaign id —
+   * a business thinks in "the Diwali campaign", and which of the two fields carries that depends on the
+   * source, so insisting on one of them would make scope match only half the time.
+   */
+  source?: string | null;
   /** The event's own moment (an appointment), for steps timed against it. */
   anchorAt?: Date | string | null;
   /** Which run this is; derived from the event so a replay cannot start a second run. */
@@ -67,7 +74,7 @@ function keywordList(keywords: string[], keyword: string | null): string[] {
  */
 export function matchesFlowTrigger(
   stored: { trigger: ReturnType<typeof storedTrigger> },
-  event: Pick<FlowTriggerEvent, 'trigger' | 'text' | 'buttonId' | 'campaignId'>
+  event: Pick<FlowTriggerEvent, 'trigger' | 'text' | 'buttonId' | 'campaignId' | 'source'>
 ): MatchVerdict {
   const trigger = stored.trigger;
   if (!trigger) return { matches: false, why: 'the flow records no trigger, so only an event can start it' };
@@ -81,15 +88,26 @@ export function matchesFlowTrigger(
    * This matters more than it looks: an owner who says "when a lead comes from the campaign I just
    * launched" is usually running several campaigns, and a sequence that fires on all of them would
    * message people who never saw it — with a template that mentions the wrong offer.
+   *
+   * The scope may name the ad campaign id OR the lead's source label, because which one exists depends on
+   * where the lead came from: Meta lead ads carry a campaign id, a landing page carries its own slug. An
+   * exact match on either is a match; nothing is matched by substring, because "diwali" must not quietly
+   * pick up "diwali-2024-old".
    */
   if (trigger.campaignId) {
     const wanted = String(trigger.campaignId).trim().toLowerCase();
-    const got = String(event.campaignId ?? '').trim().toLowerCase();
-    if (!got) {
-      return { matches: false, why: `it only listens to campaign ${trigger.campaignId}, and this lead names no campaign` };
+    const candidates = [String(event.campaignId ?? '').trim(), String(event.source ?? '').trim()]
+      .filter(Boolean)
+      .map((v) => v.toLowerCase());
+    if (!candidates.length) {
+      return {
+        matches: false,
+        why: `it only listens to campaign ${trigger.campaignId}, and this lead names no campaign and no source`,
+      };
     }
-    if (got !== wanted) {
-      return { matches: false, why: `it only listens to campaign ${trigger.campaignId}, and this lead came from ${event.campaignId}` };
+    if (!candidates.includes(wanted)) {
+      const got = [event.campaignId, event.source].filter(Boolean).join(' / ');
+      return { matches: false, why: `it only listens to campaign ${trigger.campaignId}, and this lead came from ${got}` };
     }
   }
 

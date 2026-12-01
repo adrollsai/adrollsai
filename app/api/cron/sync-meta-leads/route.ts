@@ -741,6 +741,25 @@ async function handleSync(request: Request) {
               diagnostics.newLeadsInserted++;
               console.log(`[Meta Leads Sync] Inserted new lead: ${name} (${phone}) for user ${profile.business_name} (Assigned: ${assignedAgentId || 'Owner'})`);
 
+              /**
+               * A POLLED META LEAD STARTS THE ACCOUNT'S "when a lead comes in" AUTOMATIONS.
+               *
+               * The webhook and this polling path both create Meta leads, so both must fire the trigger or the
+               * behaviour depends on which one won the race. It carries the ad campaign id, which is what a
+               * campaign-scoped sequence matches on.
+               */
+              try {
+                const { fireNewLeadFlow } = await import('@/lib/flows/lead-events');
+                await fireNewLeadFlow(supabaseAdmin, {
+                  userId: profile.id,
+                  leadId: savedLead.id,
+                  campaignId: campaignId ?? null,
+                  source: 'Facebook Ads',
+                });
+              } catch (flowErr: any) {
+                console.error('[Meta Leads Sync] could not start automations for this lead:', flowErr?.message || flowErr);
+              }
+
               // Notifications (non-blocking)
               const cleanSource = (adCampaignString || 'Meta Ads').split(' / ')[0];
               sendAdminMultiChannelNotification({
