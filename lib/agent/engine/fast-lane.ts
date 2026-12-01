@@ -81,7 +81,25 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
   }
   const total = (stageRows ?? []).length;
   const catalogue = (properties ?? []) as any[];
-  const prices = catalogue.map((p) => Number(String(p.price ?? '').replace(/[^\d.]/g, ''))).filter((n) => n > 0);
+  /**
+   * Brochure prices are written "₹82 L" and "₹1.24 Cr", so reading the digits alone turned ₹1.05 Cr into "₹1"
+   * and the answer read "₹1 to ₹82". Convert the unit for comparison, then print back the same shorthand.
+   */
+  const toRupees = (raw: unknown): number => {
+    const text = String(raw ?? '').toLowerCase().replace(/,/g, '');
+    const value = Number((text.match(/[\d.]+/) || [''])[0]);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    if (/\bcr\b|crore/.test(text)) return value * 10000000;
+    if (/\bl\b|lakh|lac/.test(text)) return value * 100000;
+    if (/\bk\b|thousand/.test(text)) return value * 1000;
+    return value;
+  };
+  const inShorthand = (rupees: number): string => {
+    if (rupees >= 10000000) return '₹' + Number((rupees / 10000000).toFixed(2)) + ' Cr';
+    if (rupees >= 100000) return '₹' + Number((rupees / 100000).toFixed(2)) + ' L';
+    return money(rupees);
+  };
+  const prices = catalogue.map((p) => toRupees(p.price)).filter((n) => n > 0);
   const calls7 = (calls ?? []) as any[];
   const connected = calls7.filter((c) => String(c.status).toLowerCase() === 'completed').length;
   const unassigned = await count(supabase, 'leads', userId, (q) => q.is('assigned_to', null));
@@ -90,7 +108,7 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
   lines.push(`**${profile?.business_name ?? 'This account'}**${profile?.industry ? ` — ${profile.industry}` : ''}`);
   if (profile?.address) lines.push(String(profile.address));
   lines.push('');
-  lines.push(`**Catalogue:** ${catalogue.length} ${catalogue.length === 1 ? 'project' : 'projects'}${prices.length ? `, ${money(Math.min(...prices))} to ${money(Math.max(...prices))}` : ''}`);
+  lines.push(`**Catalogue:** ${catalogue.length} ${catalogue.length === 1 ? 'project' : 'projects'}${prices.length ? `, ${inShorthand(Math.min(...prices))} to ${inShorthand(Math.max(...prices))}` : ''}`);
   lines.push(`**Leads:** ${total}${unassigned ? ` · ${unassigned} with nobody assigned` : ''}`);
   const stageLine = Object.entries(stages)
     .sort((a, b) => b[1] - a[1])
