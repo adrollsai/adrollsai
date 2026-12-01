@@ -330,6 +330,46 @@ export async function runEngineOnClaimedRun(
     await maybeAutoTitle(supabase, userId, sessionId, prompt).catch(() => null);
 
     /**
+     * THE FAST LANE BELONGS HERE, NOT IN THE HTTP ROUTE.
+     *
+     * It was first put in /api/agent/v3/chat — which is the STREAMING FALLBACK. The web app does not use that
+     * path for a normal message: it posts a durable run (v2/runs) and the worker executes the turn here. So the
+     * owner's browser never reached the door at all, while a direct API probe did — measured 1 Dec, the same
+     * question answered in 4 seconds for a probe and ran six tool calls in the browser minutes later.
+     *
+     * This function is the one seam every caller goes through: the chat route, the durable worker, the routine
+     * runner and WhatsApp. A lookup answer here covers all of them, and it runs BEFORE the workspace is checked,
+     * which is the whole point — a question about the account must not boot a sandbox.
+     */
+    try {
+      const { answerWithoutWorkspace } = await import('./fast-lane');
+      const { createClient: createAdminForLane } = await import('@supabase/supabase-js');
+      const laneDb = createAdminForLane(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } },
+      );
+      const fastLaneAnswered = await answerWithoutWorkspace({ supabase: laneDb as any, userId, prompt });
+      if (fastLaneAnswered) {
+        // Best-effort receipt: a failed log write must never discard an answer that is already correct.
+        await appendEvent(supabase, sessionId, 'assistant.text', { text: fastLaneAnswered.text }).catch(() => null);
+        console.log(`[engine-v3] fast lane "${fastLaneAnswered.door}" answered without a workspace`);
+        if (input.ownsRunFinish !== false) {
+          await finishRun(supabase, runId, worker, { status: 'completed' }).catch(() => null);
+        }
+        return {
+          text: fastLaneAnswered.text,
+          steps: 0,
+          stopReason: 'answered',
+          proofRetries: 0,
+          runId,
+        };
+      }
+    } catch (laneErr: any) {
+      console.warn('[engine-v3] fast lane skipped:', laneErr?.message || laneErr);
+    }
+
+    /**
      * The workspace is checked BEFORE the model is asked anything — and provisioned if it is missing.
      *
      * A turn against an unprovisioned sandbox cannot succeed, and letting it try costs the entire
