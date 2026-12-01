@@ -47,14 +47,18 @@ export async function GET() {
     usage: {
       post: '/api/agent/image',
       body: {
-        brief: 'what the picture is for, in the owner\'s words',
+        brief: "what the picture is for, in the owner's words",
         aspectRatio: '"1:1" | "3:4" | "4:5" | "9:16" | "16:9" (optional)',
+        propertyId: 'a catalogue row id — pulls that project\'s photos AND its real facts automatically',
         referenceUrls: ['https://… their real logo or building photo (optional, routes to the edit model)'],
+        facts: { price: '₹1.2 Cr', configuration: '3 BHK', location: 'Zirakpur', phone: '+91 …' },
       },
       returns: { imageUrl: 'public URL of the finished image', model: 'which model made it' },
       note:
-        'Generates with a real image model and bills the account in credits. Use this for anything photographic ' +
-        'or illustrative; build an HTML card only for pure typography where no model output is wanted.',
+        'Generates with a real image model and bills the account in credits. Pass propertyId (or facts) for ' +
+        'anything that must carry a real price, configuration or location — the pipeline deliberately leaves ' +
+        'out every fact you do not supply, so a brief that mentions a price without a fact produces an image ' +
+        'with no price on it.',
     },
   });
 }
@@ -69,7 +73,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { brief?: string; aspectRatio?: string; referenceUrls?: string[]; idempotencyKey?: string } = {};
+  let body: {
+    brief?: string;
+    aspectRatio?: string;
+    referenceUrls?: string[];
+    facts?: Record<string, unknown>;
+    propertyId?: string;
+    idempotencyKey?: string;
+  } = {};
   try {
     body = await req.json();
   } catch {
@@ -88,10 +99,56 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const referenceUrls = (Array.isArray(body.referenceUrls) ? body.referenceUrls : [])
+  /**
+   * THE CATALOGUE IS THE POINT OF A REAL-ESTATE CREATIVE.
+   *
+   * The same gap the video route had: a render with no property and no facts comes back pleasant and
+   * anonymous — no building, no price, no configuration — and there is no error, because nothing was
+   * handed in. Measured 1 Dec on the owner's own account. So `propertyId` resolves the row (scoped to the
+   * caller, so no other tenant's catalogue is reachable) and contributes BOTH the photographs and the
+   * verified facts the pipeline is allowed to print.
+   */
+  const explicitFacts: Record<string, unknown> =
+    body.facts && typeof body.facts === 'object' && !Array.isArray(body.facts) ? body.facts : {};
+
+  let propertyRefs: string[] = [];
+  let propertyFacts: Record<string, unknown> = {};
+  const propertyId = String(body.propertyId || '').trim();
+  if (propertyId) {
+    const { data: row } = await db
+      .from('properties')
+      .select('id, title, price, address, images, image_url, configurations, status')
+      .eq('id', propertyId)
+      .eq('user_id', caller.userId)
+      .maybeSingle();
+    if (!row) {
+      return NextResponse.json(
+        { error: `No catalogue row ${propertyId} on this account. Nothing was generated.` },
+        { status: 404 },
+      );
+    }
+    const imgs: string[] = Array.isArray((row as any).images) ? (row as any).images : [];
+    propertyRefs = [...imgs, (row as any).image_url].filter(
+      (u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u),
+    );
+    propertyFacts = {
+      ...(row as any).title ? { project: (row as any).title } : {},
+      ...(row as any).price ? { price: (row as any).price } : {},
+      ...(row as any).address ? { location: (row as any).address } : {},
+    };
+  }
+
+  const referenceUrls = [
+    ...(Array.isArray(body.referenceUrls) ? body.referenceUrls : []),
+    ...propertyRefs,
+  ]
     .map((u) => String(u || '').trim())
     .filter((u) => /^https?:\/\//i.test(u))
-    .slice(0, 4);
+    .filter((u, i, all) => all.indexOf(u) === i)
+    .slice(0, 6);
+
+  const facts = { ...propertyFacts, ...explicitFacts };
+  const hasFacts = Object.keys(facts).length > 0;
 
   /** One render per call. The key is stable across a retry so a double-click cannot bill twice. */
   const runId = `img_${String(body.idempotencyKey || '').trim() || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`}`;
@@ -104,6 +161,7 @@ export async function POST(req: NextRequest) {
       input: {
         brief,
         ...(referenceUrls.length ? { referenceUrls } : {}),
+        ...(hasFacts ? { facts } : {}),
         ...(body.aspectRatio ? { aspectRatio: String(body.aspectRatio) } : {}),
       },
     });
@@ -121,6 +179,9 @@ export async function POST(req: NextRequest) {
       aspectRatio: result.artefact.aspectRatio,
       bytes: result.artefact.bytes,
       credits: result.plan.credits,
+      /** What the pipeline was allowed to print. Empty means it printed no price, phone or project name. */
+      factsUsed: hasFacts ? Object.keys(facts) : [],
+      referenceCount: referenceUrls.length,
       /** The exact prompt the provider received, so the agent can see what its brief became. */
       promptUsed: result.artefact.prompt,
       note:

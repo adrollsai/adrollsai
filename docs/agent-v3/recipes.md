@@ -34,13 +34,23 @@ does what a hand-drawn sweep of shapes only approximates, and it is what he is p
 ```
 POST $NOBOGENT_APP_URL/api/agent/image
 Authorization: Bearer $SUPABASE_USER_JWT
-{ "brief": "...", "aspectRatio": "4:5", "referenceUrls": ["https://…/logo.jpg"] }
--> { "imageUrl": "https://…png", "model": "…", "credits": 10, "promptUsed": "…" }
+{ "brief": "...", "aspectRatio": "4:5", "propertyId": "<catalogue row id>",
+  "referenceUrls": ["https://…their logo.jpg"],
+  "facts": { "price": "₹1.2 Cr", "configuration": "3 BHK", "location": "Zirakpur" } }
+-> { "imageUrl": "https://…png", "model": "…", "credits": 10,
+     "factsUsed": ["project", "price"], "referenceCount": 3, "promptUsed": "…" }
 ```
 
-- **`brief` is the prompt.** Say what it is for, who it is for, and what must appear. It will not invent a
-  price, a phone number or a project name — put the exact facts you want in the brief, because nothing else
-  appears.
+- **`brief` is the prompt.** Say what it is for, who it is for, and what must appear.
+- **`propertyId` is how the picture becomes theirs.** Give the catalogue row id and the call pulls that
+  project's own photographs *and* its verified facts — project name, price, location. This is the
+  difference between a creative for a business and a stock picture with a logo stuck on it. Find the id
+  with `findCatalogueMatches` in `repo/lib/catalog/find-product.ts` (it tolerates a misspelled project
+  name) or straight from `properties`.
+- **`facts` is what you are allowed to print.** The pipeline refuses to invent a price, a phone number or
+  a project name — whatever you do not pass is simply absent. Measured 1 Dec: the first generated card
+  came back carrying "NO FACTS WERE SUPPLIED", which is honest and useless. Pass the numbers, or accept a
+  card with none. `factsUsed` in the reply tells you what actually reached the model.
 - **`referenceUrls` for anything of theirs**: their logo, their building, the property photo. A non-empty
   list routes to the edit model, which is how the picture carries their actual logo instead of a
   description of one.
@@ -99,28 +109,15 @@ an unusual layout):
 **Do not use playwright or chromium for a static graphic.** It looks easier for HTML and then costs five
 steps fighting headless fonts and paths. `sharp` renders an SVG in one call.
 
-**C. Vendor generation — costs credits, needs approval.** Only for photoreal imagery a composer cannot
-draw. It goes through one endpoint, which is also the only thing that charges the account:
+**C. What it costs.** About 10 credits per image, charged by the route itself — and no approval, because
+this spends the tenant's own render credits, not money on their ad account and not a message to a
+customer. The balance is checked before the vendor call, so a short balance answers **402 with nothing
+generated** and a refusal costs nothing. Do not hunt for `KIE_API_KEY`: the sandbox holds no vendor keys
+by design, and going round the app would hand the owner an image they were never billed for.
 
-```
-# 1. ask for approval first — kind "approval", action "create_asset"
-# 2. then, with the grant in place:
-curl -sS -X POST "$NOBOGENT_APP_URL/api/agent/v3/media/image" \
-  -H "Authorization: Bearer $SUPABASE_USER_JWT" -H "Content-Type: application/json" \
-  -d '{"brief":"a warm photoreal photo of a family outside a new home at golden hour","aspectRatio":"1:1"}'
-```
-
-The body is `{ brief, aspectRatio?, referenceUrls?, runId? }` — `brief` says what the image is **for**, in
-the business's own words, not a keyword list. The approval is spent by the call, so a second image needs a
-second approval.
-
-It returns `{ ok, url, credits, next }` — the URL is the image, and `credits` is what was charged. The
-route checks the balance first and answers **402 with nothing generated** when it is short, so a refusal
-costs no credits. Don't hunt for `KIE_API_KEY`: the sandbox has no vendor keys by design, and calling the
-vendor directly would give away an image the owner was never billed for.
-
-Then `see` the URL you got back. Do not describe the image from the prompt — the prompt is what you asked
+Then `see` the URL you got back. Do not describe the image from the brief — the brief is what you asked
 for, not what was made.
+
 ## 2. Diagnose why something stopped sending or spending
 
 **Measured: 31 steps.** The answer is almost never "the API is down" — it is a row.

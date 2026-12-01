@@ -83,6 +83,20 @@ check(
   !/analyze_video_with_gemini/.test(stripComments(promptTs)) && !/analyze_video_with_gemini/.test(stripComments(guide)),
 );
 
+console.log('\n── the image route takes the catalogue, not just a brief ──');
+/**
+ * Same gap the video route had: a render with no property and no facts comes back pleasant and
+ * anonymous — no building, no price, no configuration — and there is no error, because nothing was handed
+ * in. So the image door must be able to resolve a catalogue row itself.
+ */
+const img = fs.readFileSync('app/api/agent/image/route.ts', 'utf8');
+check('it accepts propertyId', /propertyId/.test(img));
+check('and scopes the lookup to the caller, so another tenant is unreachable', /\.eq\('user_id', caller\.userId\)/.test(img));
+check('property photos join the reference list', /propertyRefs/.test(img));
+check('and its real facts are passed through', /propertyFacts/.test(img));
+check('it reports which facts it actually used', /factsUsed/.test(img));
+check('a missing property is a 404, not a generic render', /status: 404/.test(img));
+
 console.log(`\n${failed === 0 ? 'PASS' : 'FAIL'} — ${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nwhat failed:');
