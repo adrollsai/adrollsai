@@ -44,7 +44,9 @@ import { RAZORPAY_PLANS } from '../utils/razorpay';
 import { planEndDate, DAYS_PER_MONTH_FOR_FRACTIONS } from '../lib/automation/plan-duration';
 import {
   activateSubscription,
+  allowedProfilePatch,
   mergeClientFeatures,
+  PROFILE_PLAN_COLUMNS,
 } from '../lib/automation/subscription-activation';
 import { grantTrialCreditsOnce } from '../lib/automation/billing';
 import { decidePaywall } from '../lib/entitlements';
@@ -555,6 +557,76 @@ async function main() {
     );
   }
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // THE SECOND HALF OF THE OUTAGE.
+  //
+  // `profiles` has no `subscription_id` column — checked directly against production's
+  // information_schema, where of the `subscription*` family only plan, status and valid_until
+  // exist. A PostgREST UPDATE that names a column it cannot find rejects the WHOLE statement, so
+  // every activation wrote nothing at all: no plan, no status, no expiry, no credits balance. Both
+  // routes logged the error and returned HTTP 200 regardless. Every `addon_*` quota column named by
+  // utils/subscription.ts is missing too, so no add-on has ever applied.
+  //
+  // These assertions make that structurally impossible rather than merely fixed once.
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n▸ the plan write can only name columns that exist');
+
+  check(
+    'the allowlist is exactly the four verified columns',
+    [...PROFILE_PLAN_COLUMNS].sort().join(',') ===
+      ['client_features', 'subscription_plan', 'subscription_status', 'subscription_valid_until']
+        .sort()
+        .join(','),
+    [...PROFILE_PLAN_COLUMNS].join(', '),
+  );
+
+  const filtered = allowedProfilePatch({
+    subscription_plan: 'trial',
+    subscription_status: 'trialing',
+    subscription_valid_until: '2026-12-08T00:00:00.000Z',
+    client_features: { a: 1 },
+    subscription_id: 'pay_should_be_dropped',
+  });
+  check(
+    'a column that does not exist is dropped instead of being sent and rejected',
+    !('subscription_id' in filtered) && Object.keys(filtered).length === 4 && filtered.subscription_plan === 'trial',
+    Object.keys(filtered).join(', '),
+  );
+  check(
+    'a patch made only of unknown columns is refused, not sent as an empty update',
+    Object.keys(allowedProfilePatch({ subscription_id: 'x', addon_images: 3 })).length === 0,
+  );
+
+  {
+    const db = new FakeDb({ profile: freshProfile() });
+    const result = await activateSubscription(db, {
+      userId: 'user-under-test',
+      planId: 'trial',
+      paymentId: 'pay_allowlist',
+      creditsToAdd: 1000,
+      now,
+      source: 'webhook',
+    });
+    check(
+      'activation still writes the plan with the allowlist in force',
+      result.ok &&
+        db.profile!.subscription_status === 'trialing' &&
+        db.profile!.subscription_plan === 'trial',
+      `status=${db.profile!.subscription_status} plan=${db.profile!.subscription_plan}`,
+    );
+    check(
+      'and the gateway ids still reach the row, inside client_features',
+      db.profile!.client_features?.razorpay_payment_id === 'pay_allowlist' &&
+        db.profile!.client_features?.has_purchased_trial === true,
+      JSON.stringify(db.profile!.client_features),
+    );
+    check(
+      'the account activated by that write is entitled',
+      decidePaywall(db.profile, null, new Date(now.getTime() + 1000)).mustPay === false,
+    );
+  }
+
+
   console.log('\n▸ the two entry points share one implementation');
   const webhookSrc = fs.readFileSync('lib/automation/razorpay-webhook.ts', 'utf8');
   const routeSrc = fs.readFileSync('app/api/payment/razorpay/webhook/route.ts', 'utf8');
@@ -629,6 +701,20 @@ async function main() {
     'every payment path derives its expiry from the one rule',
     expiryWriters.length >= 3 && ownArithmetic.length === 0,
     ownArithmetic.length ? ownArithmetic.join(', ') : `${expiryWriters.length} paths share it`,
+  );
+
+  // No payment path may name a `profiles` column that does not exist. `subscription_id` is the one
+  // that did the damage: with it in the UPDATE, PostgREST rejects the whole statement, so the plan,
+  // the status and the expiry were never written and the route still answered 200.
+  const badColumnWriters = paymentFiles.filter((file) => {
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
+    // `phonepe_subscription_id` is a key inside client_features (jsonb), not a column.
+    return /(?<!phonepe_)subscription_id\s*:/.test(code);
+  });
+  check(
+    'no payment path writes the nonexistent profiles.subscription_id',
+    badColumnWriters.length === 0,
+    badColumnWriters.join(', ') || `${paymentFiles.length} files scanned`,
   );
   // Scoped to the SUBSCRIPTION branch: a top-up or an add-on has no plan metadata to write, so
   // short-circuiting on `duplicate` there is correct. It was only ever wrong for a plan.

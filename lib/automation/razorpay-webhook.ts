@@ -238,6 +238,31 @@ export async function handleRazorpayEvent(
       };
     }
 
+    // The quota column is checked BEFORE the payment is claimed, and this order is the point. Every
+    // `utils/subscription.ts` add-on names a column (`addon_images`, `addon_videos`, ...) that does
+    // not exist on `profiles`, so the increment can never be written. Claiming first and failing
+    // afterwards would leave a ledger row saying "applied" and a replay reading it as done — the
+    // customer charged for a quota that cannot be raised.
+    const { data: profile, error: readErr } = await admin
+      .from('profiles')
+      .select(addonConfig.quotaKey)
+      .eq('id', userId)
+      .maybeSingle();
+    if (readErr || !profile) {
+      console.error(
+        `[razorpay/webhook] add-on ${addonId} cannot be applied: profiles.${addonConfig.quotaKey} ` +
+          `is not a column — ${readErr?.message || 'no profile row'}`,
+      );
+      return {
+        ok: false,
+        status: 500,
+        message: `Add-on cannot be applied: profiles.${addonConfig.quotaKey} does not exist. A human must credit this account.`,
+        event,
+        handled: 'addon',
+        userId,
+      };
+    }
+
     const claim = await grantCreditsOnce(admin, {
       userId,
       amount: 0,
@@ -264,22 +289,6 @@ export async function handleRazorpayEvent(
         handled: 'addon',
         userId,
         duplicate: true,
-      };
-    }
-
-    const { data: profile, error: readErr } = await admin
-      .from('profiles')
-      .select(addonConfig.quotaKey)
-      .eq('id', userId)
-      .maybeSingle();
-    if (readErr || !profile) {
-      return {
-        ok: false,
-        status: 500,
-        message: 'Could not read the add-on quota to increment it',
-        event,
-        handled: 'addon',
-        userId,
       };
     }
 

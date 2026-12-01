@@ -1,3 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * A gateway webhook payload is arbitrary JSON, and `profiles` rows come back untyped for the same
+ * reason lib/automation/billing.ts is: database.types.ts is stale for this table.
+ */
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -112,20 +116,34 @@ export async function POST(req: Request) {
                     // Fetch current user profile to get credits
                     const { data: profile } = await supabaseAdmin
                         .from('profiles')
-                        .select('credits')
+                        .select('credits, client_features')
                         .eq('id', userId)
                         .single();
 
                     const currentCredits = profile?.credits || 0;
                     const newCredits = currentCredits + creditsToAdd;
+                    const profileFeatures = profile?.client_features;
 
-                    await supabaseAdmin.from('profiles').update({
+                    // NO `subscription_id` here: that column does not exist on `profiles`, and naming
+                    // one unknown column makes PostgREST reject the WHOLE update — which is how a
+                    // verified payment came to write no plan at all. See
+                    // lib/automation/subscription-activation.ts. The gateway id goes in
+                    // client_features, and the write is checked.
+                    const { error: planWriteErr } = await supabaseAdmin.from('profiles').update({
                         subscription_plan: planKey,
                         subscription_status: 'active',
-                        subscription_id: subscriptionId || null,
                         subscription_valid_until: planValidUntil.toISOString(),
+                        client_features: {
+                            ...(typeof profileFeatures === 'object' && !Array.isArray(profileFeatures) ? profileFeatures : {}),
+                            phonepe_subscription_id: subscriptionId || null,
+                        },
                         credits: newCredits
                     }).eq('id', userId);
+
+                    if (planWriteErr) {
+                        console.error('[PhonePe callback] plan write failed:', planWriteErr.message);
+                        return NextResponse.json({ error: 'Plan could not be activated' }, { status: 500 });
+                    }
 
                     // Log subscription transaction
                     if (creditsToAdd > 0) {
@@ -150,20 +168,39 @@ export async function POST(req: Request) {
                         if (userProfile) {
                             const currentAddonCount = userProfile[addon.quotaKey] || 0;
                             const increment = addon.amount || 1;
-                            
-                            await supabaseAdmin.from('profiles').update({
+
+                            // `utils/subscription.ts` names quota columns (`addon_images`,
+                            // `addon_videos`, ...) that do not exist on `profiles`. This used to
+                            // fail silently and report success, so an add-on purchase changed
+                            // nothing at all. It is now a loud failure a human can act on.
+                            const { error: addonErr } = await supabaseAdmin.from('profiles').update({
                                 [addon.quotaKey]: currentAddonCount + increment
                             }).eq('id', userId);
+                            if (addonErr) {
+                                console.error(
+                                    `[PhonePe callback] add-on ${addonId} could not be applied — ` +
+                                        `profiles.${addon.quotaKey} does not exist: ${addonErr.message}`,
+                                );
+                                return NextResponse.json(
+                                    { error: `Add-on could not be applied: profiles.${addon.quotaKey} is missing` },
+                                    { status: 500 },
+                                );
+                            }
                             console.log(`✅ Webhook: Add-on ${addonId} purchased (+${increment}) for user ${userId}`);
                         }
                     }
                 } else {
-                    // Fallback default status update
-                    await supabaseAdmin.from('profiles').update({
+                    // Fallback default status update. Same rule: no `subscription_id`, and the write
+                    // is checked — an unchecked failure here is a payment that silently activates
+                    // nothing while the gateway is told everything went fine.
+                    const { error: fallbackErr } = await supabaseAdmin.from('profiles').update({
                         subscription_status: 'active',
-                        subscription_id: subscriptionId || null,
                         subscription_valid_until: validUntil.toISOString()
                     }).eq('id', userId);
+                    if (fallbackErr) {
+                        console.error('[PhonePe callback] default activation failed:', fallbackErr.message);
+                        return NextResponse.json({ error: 'Plan could not be activated' }, { status: 500 });
+                    }
                     console.log(`✅ Webhook: Default subscription/payment activated for user ${userId}`);
                 }
             }

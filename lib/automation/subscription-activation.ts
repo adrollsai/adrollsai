@@ -195,15 +195,71 @@ function rowIsEntitled(profile: any, now: Date): boolean {
   return when.getTime() > now.getTime();
 }
 
+/**
+ * The ONLY columns this module is allowed to write on `profiles`.
+ *
+ * WHY A CLOSED ALLOWLIST, AND WHY THESE FOUR
+ * `profiles` does not have a `subscription_id` column. It never did — I checked production's
+ * `information_schema` directly: of the `subscription*` family only `subscription_plan`,
+ * `subscription_status` and `subscription_valid_until` exist (120 columns in total, and
+ * `subscription_id` is not one of them).
+ *
+ * That matters because a PostgREST `UPDATE` naming a column it cannot find does not apply the
+ * other columns and skip the bad one — it **rejects the whole statement**. So every activation used
+ * to do this:
+ *
+ *     await admin.from('profiles').update({
+ *         subscription_plan, subscription_status,
+ *         subscription_id: paymentId,          // <- does not exist
+ *         subscription_valid_until, client_features,
+ *     }).eq('id', user.id)                     // <- fails atomically, nothing written
+ *
+ * ...then `console.error` the error and return HTTP 200 as if the account had been activated. That
+ * is the mechanism behind "he paid and the account was not activated": the plan write did not
+ * partially fail, it did not run at all, twice, from two different code paths, and both said
+ * success. The `addon_*` quota columns named by `utils/subscription.ts` do not exist either, so
+ * add-ons have never applied.
+ *
+ * Sending an unknown key is therefore refused here rather than left to the database to reject the
+ * whole update. The Razorpay ids still reach the row — inside `client_features`, where the rest of
+ * the code already reads them from.
+ */
+export const PROFILE_PLAN_COLUMNS = [
+  'subscription_plan',
+  'subscription_status',
+  'subscription_valid_until',
+  'client_features',
+] as const;
+
+export function allowedProfilePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if ((PROFILE_PLAN_COLUMNS as readonly string[]).includes(key)) {
+      safe[key] = value;
+    } else {
+      console.error(
+        `[activation] refusing to write profiles.${key}: not in PROFILE_PLAN_COLUMNS. A single ` +
+          'unknown column makes PostgREST reject the entire update, which is how activations ' +
+          'silently did nothing.',
+      );
+    }
+  }
+  return safe;
+}
+
 async function writePlan(
   admin: any,
   userId: string,
   patch: Record<string, unknown>,
 ): Promise<{ ok: boolean; error?: string }> {
+  const safe = allowedProfilePatch(patch);
+  if (Object.keys(safe).length === 0) {
+    return { ok: false, error: 'no writable column in the plan patch' };
+  }
   try {
     const { data, error } = await admin
       .from('profiles')
-      .update(patch)
+      .update(safe)
       .eq('id', userId)
       .select('id');
     if (error) return { ok: false, error: error.message || String(error) };
@@ -354,15 +410,18 @@ export async function activateSubscription(
   const validUntil = keepExisting ? existingUntil! : end.end;
 
   const status = isTrial ? 'trialing' : 'active';
+  // NOTE: no `subscription_id` here. That column does not exist on `profiles` (only plan, status and
+  // valid_until do), and naming it made PostgREST reject this entire UPDATE — which is exactly how
+  // a verified payment came to write nothing at all. The Razorpay ids live in `client_features`.
   const patch: Record<string, unknown> = {
     subscription_plan: base.planId,
     subscription_status: status,
-    subscription_id: input.subscriptionId || input.paymentId,
     subscription_valid_until: validUntil.toISOString(),
     client_features: mergeClientFeatures(features, {
       payment_type: paymentType,
       is_recurring: paymentType === 'recurring',
       razorpay_subscription_id: input.subscriptionId || null,
+      razorpay_payment_id: input.paymentId,
       ...(isTrial
         ? {
             has_purchased_trial: true,
