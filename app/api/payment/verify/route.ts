@@ -3,6 +3,7 @@ import { createClient } from '@/utils/supabase/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { PLANS, ADDONS } from '@/utils/subscription';
 import { getV2OrderStatus } from '@/utils/phonepe-subscription';
+import { planEndDate } from '@/lib/automation/plan-duration';
 
 const supabaseAdmin = createAdminClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -56,8 +57,10 @@ export async function POST(req: Request) {
                     planLabel = "Pro Plan - Yearly";
                 }
 
-                const planValidUntil = new Date();
-                planValidUntil.setMonth(planValidUntil.getMonth() + monthsValid);
+                // One rule for every payment path: `planEndDate` cannot return a date at or before
+                // now, so a paid plan is never written as already expired. See
+                // lib/automation/plan-duration.ts for the arithmetic bug this replaced.
+                const { end: planValidUntil } = planEndDate({ durationMonths: monthsValid });
 
                 // Fetch current user profile to get credits
                 const { data: profile } = await supabaseAdmin

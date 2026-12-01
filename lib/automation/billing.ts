@@ -584,8 +584,15 @@ export async function grantTrialCreditsOnce(
   opts: { userId: string; totalCredits: number; description: string; ref: string }
 ): Promise<GrantResult> {
   const total = Math.max(0, Math.floor(Number(opts.totalCredits) || 0));
-  const aiAmount = Math.min(TRIAL_CREDIT_SPLIT.ai, total);
-  const callingAmount = Math.min(TRIAL_CREDIT_SPLIT.calling, Math.max(0, total - aiAmount));
+  // Fill the locked calling pot first, then everything remaining is AI credits.
+  //
+  // The previous arithmetic capped BOTH halves at the split — `ai = min(600, total)` and
+  // `calling = min(400, total - ai)` — so any total above 1,000 was silently DROPPED. A trial
+  // advertised at 2,500 credits would have granted 1,000 and reported success. Money that was paid
+  // for must never be discarded because of an arithmetic cap; the split decides the shape of the
+  // grant, not its size.
+  const callingAmount = Math.min(TRIAL_CREDIT_SPLIT.calling, total);
+  const aiAmount = Math.max(0, total - callingAmount);
 
   const [aiGrant, callingGrant] = await Promise.all([
     grantCreditsOnce(supabaseAdmin, {

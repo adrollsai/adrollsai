@@ -1,16 +1,45 @@
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * A webhook payload is arbitrary JSON from a third party: it must be parsed, inspected and rejected
+ * rather than trusted into a type that describes what we hope arrives.
+ */
 import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
-import { 
-    verifyRazorpayWebhookSignature, 
-    RAZORPAY_PLANS, 
-    RAZORPAY_CREDIT_PACKAGES 
-} from '@/utils/razorpay';
-import { ADDONS } from '@/utils/subscription';
+import { verifyRazorpayWebhookSignature } from '@/utils/razorpay';
+import { handleRazorpayEvent } from '@/lib/automation/razorpay-webhook';
 
-const supabaseAdmin = createAdminClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+/**
+ * Razorpay's server-to-server events.
+ *
+ * WHAT THIS ROUTE IS NOW
+ * Check the signature, hand the payload to `lib/automation/razorpay-webhook.ts`, and turn the
+ * outcome into a status code. The activation logic is deliberately not here:
+ *
+ *   - a Next route file may only export HTTP verbs and route config, so anything a test needs to
+ *     call has to live outside it;
+ *   - and this route used to be a second, independent implementation of activation that disagreed
+ *     with the browser's verify call about how long a plan lasts and how credits are added. It is
+ *     what expired a ₹1,179 trial at the instant of purchase on 2026-12-01 and left a paying
+ *     customer staring at the paywall. See `lib/automation/subscription-activation.ts`.
+ *
+ * The one thing this file still owns is the RETRY CONTRACT: a failure must not be acknowledged with
+ * a 200, because Razorpay retries non-2xx responses and every path is idempotent, so a retry is the
+ * right answer to "we could not finish this".
+ */
+
+/**
+ * Built on first use rather than at import time: a malformed environment should fail the one
+ * request that needs the database, not the build.
+ */
+let cachedAdmin: any = null;
+function adminClient(): any {
+    if (!cachedAdmin) {
+        cachedAdmin = createAdminClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!
+        );
+    }
+    return cachedAdmin;
+}
 
 export async function POST(req: Request) {
     try {
@@ -18,123 +47,40 @@ export async function POST(req: Request) {
         const signature = req.headers.get('x-razorpay-signature');
 
         if (!signature || !bodyText) {
-            return NextResponse.json({ error: "Missing webhook signature or payload" }, { status: 400 });
+            return NextResponse.json({ error: 'Missing webhook signature or payload' }, { status: 400 });
         }
 
-        // Verify webhook signature
-        const isValid = verifyRazorpayWebhookSignature(bodyText, signature);
-        if (!isValid) {
-            console.error("[Razorpay Webhook Error] Invalid signature");
-            return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
+        if (!verifyRazorpayWebhookSignature(bodyText, signature)) {
+            console.error('[Razorpay Webhook Error] Invalid signature');
+            return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 401 });
         }
 
-        const eventData = JSON.parse(bodyText);
-        const event = eventData.event;
-        const payload = eventData.payload;
-
-        console.log(`[Razorpay Webhook] Received event: ${event}`);
-
-        // Handle successful payment events & recurring subscription charges
-        if (event === 'payment.captured' || event === 'order.paid' || event === 'subscription.charged') {
-            const isSubscriptionEvent = event === 'subscription.charged';
-            const subEntity = payload?.subscription?.entity;
-            const paymentEntity = payload?.payment?.entity || payload?.order?.entity;
-            const notes = subEntity?.notes || paymentEntity?.notes || {};
-            const userId = notes?.userId;
-            const paymentId = paymentEntity?.id || subEntity?.id || 'webhook_pay';
-
-            if (userId) {
-                const planId = (notes.planId || '').toLowerCase().trim();
-                const packageId = (notes.packageId || '').toLowerCase().trim();
-                const addonId = (notes.addonId || '').toLowerCase().trim();
-                const customCredits = Number(notes.credits || 0);
-
-                const { data: profile } = await supabaseAdmin
-                    .from('profiles')
-                    .select('*')
-                    .eq('id', userId)
-                    .single();
-
-                if (profile) {
-                    const currentCredits = Number(profile.credits || 0);
-
-                    // 1. Subscription activation via webhook
-                    if (planId) {
-                        const planConfig = RAZORPAY_PLANS[planId];
-                        const durationMonths = planConfig?.durationMonths || (notes.durationMonths ? Number(notes.durationMonths) : 1);
-                        const creditsToAdd = planConfig?.creditsIncluded || (notes.creditsIncluded ? Number(notes.creditsIncluded) : 10000);
-                        const planTitle = planConfig?.title || `Pro Plan (${planId})`;
-
-                        const planValidUntil = new Date();
-                        planValidUntil.setMonth(planValidUntil.getMonth() + durationMonths);
-
-                        await supabaseAdmin
-                            .from('profiles')
-                            .update({
-                                subscription_plan: planId,
-                                subscription_status: 'active',
-                                subscription_id: paymentId,
-                                subscription_valid_until: planValidUntil.toISOString(),
-                                credits: currentCredits + creditsToAdd
-                            })
-                            .eq('id', userId);
-
-                        if (creditsToAdd > 0) {
-                            await supabaseAdmin.from('credit_transactions').insert({
-                                user_id: userId,
-                                amount: creditsToAdd,
-                                category: 'subscription',
-                                description: `Activated ${planTitle} via Webhook (#${paymentId.slice(-6)})`
-                            });
-                        }
-                        console.log(`✅ [Razorpay Webhook] Subscription activated for user ${userId}`);
-                    }
-
-                    // 2. Credits top-up via webhook
-                    else if (packageId || customCredits > 0) {
-                        const packageConfig = RAZORPAY_CREDIT_PACKAGES[packageId];
-                        const creditsToAdd = packageConfig?.credits || customCredits;
-                        const packageName = packageConfig?.name || `Credits Top-Up (${creditsToAdd} Credits)`;
-
-                        await supabaseAdmin
-                            .from('profiles')
-                            .update({
-                                credits: currentCredits + creditsToAdd
-                            })
-                            .eq('id', userId);
-
-                        await supabaseAdmin.from('credit_transactions').insert({
-                            user_id: userId,
-                            amount: creditsToAdd,
-                            category: 'topup',
-                            description: `Recharged ${packageName} via Webhook (#${paymentId.slice(-6)})`
-                        });
-                        console.log(`✅ [Razorpay Webhook] Credits added (+${creditsToAdd}) for user ${userId}`);
-                    }
-
-                    // 3. Addon purchase via webhook
-                    else if (addonId) {
-                        const addonConfig = ADDONS[addonId as keyof typeof ADDONS];
-                        if (addonConfig) {
-                            const currentCount = Number(profile[addonConfig.quotaKey] || 0);
-                            const increment = Number(addonConfig.amount || 1);
-
-                            await supabaseAdmin
-                                .from('profiles')
-                                .update({
-                                    [addonConfig.quotaKey]: currentCount + increment
-                                })
-                                .eq('id', userId);
-                            console.log(`✅ [Razorpay Webhook] Addon ${addonId} updated for user ${userId}`);
-                        }
-                    }
-                }
-            }
+        let eventData: any;
+        try {
+            eventData = JSON.parse(bodyText);
+        } catch {
+            return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
         }
 
-        return NextResponse.json({ status: 'ok', received: true });
+        console.log(`[Razorpay Webhook] Received event: ${eventData?.event}`);
+        const outcome = await handleRazorpayEvent(eventData, adminClient());
+
+        if (!outcome.ok) {
+            return NextResponse.json(
+                { status: 'error', received: true, message: outcome.message },
+                { status: outcome.status || 500 }
+            );
+        }
+
+        return NextResponse.json({
+            status: 'ok',
+            received: true,
+            handled: outcome.handled,
+            message: outcome.message,
+            duplicate: outcome.duplicate ?? false,
+        });
     } catch (error: any) {
-        console.error("[Razorpay Webhook Error]:", error);
-        return NextResponse.json({ error: error.message || "Webhook processing error" }, { status: 500 });
+        console.error('[Razorpay Webhook Error]:', error);
+        return NextResponse.json({ error: error.message || 'Webhook processing error' }, { status: 500 });
     }
 }

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { PLANS, ADDONS } from '@/utils/subscription';
 import { RAZORPAY_PLANS } from '@/utils/razorpay';
+import { planEndDate } from '@/lib/automation/plan-duration';
 
 const supabaseAdmin = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -99,8 +100,14 @@ export async function POST(req: Request) {
                         );
                     }
 
-                    const planValidUntil = new Date();
-                    planValidUntil.setMonth(planValidUntil.getMonth() + monthsValid);
+                    // Same arithmetic as every other payment path. `planEndDate` never returns a date
+                    // at or before `now`, which is the bug that expired a paid trial at the instant of
+                    // purchase when the trial's duration was expressed as `durationMonths: 0.23` —
+                    // `setMonth(getMonth() + 0.23)` is a no-op. See lib/automation/plan-duration.ts.
+                    const { end: planValidUntil } = planEndDate({
+                        durationDays: planConfig?.durationDays ?? null,
+                        durationMonths: planConfig?.durationMonths ?? monthsValid,
+                    });
 
                     // Fetch current user profile to get credits
                     const { data: profile } = await supabaseAdmin

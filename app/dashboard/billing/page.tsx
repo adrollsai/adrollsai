@@ -515,7 +515,12 @@ export default function BillingPage() {
                                 </p>
                                 <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-xs text-indigo-100 font-semibold">
                                     <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-amber-400" /> 7 Full Days Access</span>
-                                    <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-amber-400" /> 2,500 Platform Credits</span>
+                                    {/* 1,000, not 2,500. This card advertised 2,500 while
+                                        RAZORPAY_PLANS.trial.creditsIncluded — the number the payment
+                                        actually grants, and the number the onboarding paywall states —
+                                        was 1,000. A customer buying here was promised 1,500 credits that
+                                        no code path would ever add. */}
+                                    <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-amber-400" /> 1,000 Platform Credits</span>
                                     <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-amber-400" /> 15 AI Creatives + 2 AI Videos</span>
                                     <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-amber-400" /> WhatsApp Bot &amp; Meta Ads</span>
                                 </div>

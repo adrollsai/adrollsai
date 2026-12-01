@@ -1,3 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * Razorpay's order/subscription notes and `profiles` rows are both loosely typed JSON here, for the
+ * same reason lib/automation/billing.ts is: database.types.ts is stale for this table.
+ */
 import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import {
@@ -10,7 +14,8 @@ import {
 } from '@/utils/razorpay';
 import { ADDONS } from '@/utils/subscription';
 import { resolveRequestUser } from '@/utils/api-auth';
-import { grantCreditsOnce, grantCallingCreditsOnce, grantTrialCreditsOnce, creditBalance } from '@/lib/automation/billing';
+import { grantCreditsOnce, grantCallingCreditsOnce, creditBalance } from '@/lib/automation/billing';
+import { activateSubscription, resolvePlan } from '@/lib/automation/subscription-activation';
 
 const supabaseAdmin = createAdminClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -20,23 +25,32 @@ const supabaseAdmin = createAdminClient(
 /**
  * Verify a Razorpay payment and apply it exactly once.
  *
- * Two things this route got wrong and must not regress:
+ * WHAT THIS ROUTE IS NOW
+ * It authenticates the caller, validates the signature, resolves the intent from Razorpay's own
+ * order/subscription notes, and then hands the money to
+ * `lib/automation/subscription-activation.ts`. Plan activation is no longer implemented here,
+ * because this is not the only writer — Razorpay's `payment.captured` webhook writes the same row
+ * about fifteen seconds earlier, and the two versions used to disagree about the plan's end date,
+ * the credit maths, and whether a second delivery was a replay. See that module for the account
+ * this broke on 2026-12-01.
  *
- * 1. IT WAS NOT IDEMPOTENT. Every call with a valid signature added the credits
- *    again. A native app on a flaky network retries â€” that is normal behaviour,
- *    and it was free money. The webhook deduped via `processed_webhook_messages`;
- *    this route had nothing. Now the ledger's unique index on `ref` decides the
- *    single winner and every other caller is answered "already applied" without
- *    crediting again.
+ * What this route still owns, and must not regress:
  *
- * 2. IT WAS COOKIE-ONLY. `createClient()` + `auth.getUser()` cannot be reached
- *    from the Flutter/Capacitor client at all, so the native app could take a
- *    payment and then never activate it. `resolveRequestUser` accepts
- *    `Authorization: Bearer <access_token>` as well.
+ * 1. IDEMPOTENCY. Every call with a valid signature used to add the credits again, so a native app
+ *    retrying on a flaky network was free money. Now the ledger's unique index on `ref` decides the
+ *    single winner; every other caller is answered "already applied" without crediting again.
  *
- * Three money objects stay separate: a subscription grants monthly credits, a
- * credit pack is a one-off top-up, an add-on raises a quota. None of them is
- * "the balance"; they all end up as ledger rows with distinct refs.
+ * 2. NON-COOKIE AUTH. `createClient()` + `auth.getUser()` cannot be reached from the Flutter/
+ *    Capacitor client at all, so the native app could take a payment and then never activate it.
+ *    `resolveRequestUser` accepts `Authorization: Bearer <access_token>` as well.
+ *
+ * 3. TRUSTING THE GATEWAY, NOT THE BROWSER. The plan and the credit count come from the notes
+ *    Razorpay stored on the order, read back from the Razorpay API — not from the request body,
+ *    which any client can write.
+ *
+ * Three money objects stay separate: a subscription grants plan credits, a credit pack is a one-off
+ * top-up, an add-on raises a quota. None of them is "the balance"; they all end up as ledger rows
+ * with distinct refs.
  */
 export async function POST(req: Request) {
     try {
@@ -127,23 +141,26 @@ export async function POST(req: Request) {
         }
 
         // --- CASE 1: SUBSCRIPTION PLAN ACTIVATION ---
+        //
+        // The activation itself lives in lib/automation/subscription-activation.ts, because this
+        // route is NOT the only writer. Razorpay's `payment.captured` webhook arrives first (about
+        // three seconds after capture) and used to be a second, disagreeing implementation: it
+        // expired the 999-rupee trial at the instant of purchase, and it credited outside the ledger.
+        // This route then short-circuited on `duplicate` and returned HTTP 200 without writing the
+        // plan at all — so the one code path that could have repaired the account declined to, and a
+        // customer who had paid was left on the paywall until a human edited the row by hand.
+        //
+        // One implementation now, safe in either order: the ledger ref decides who moves the money,
+        // `planEndDate` cannot produce an expiry in the past, and a replay that finds the account
+        // unentitled repairs it instead of shrugging.
         if (effectivePlanId) {
             const isTrial = effectivePlanId === 'trial' || effectivePlanId === '7-days-trial' || Boolean(orderNotes.isTrial);
             const effectivePaymentType = orderNotes.paymentType || body.paymentType || 'one_time';
 
-            if (isTrial && profile.client_features?.has_purchased_trial) {
-                return NextResponse.json({
-                    success: false,
-                    error: "This 7-day trial package has already been purchased once for this account."
-                }, { status: 400 });
-            }
+            const planConfig = resolvePlan(effectivePlanId);
 
-            const planConfig = RAZORPAY_PLANS[effectivePlanId] ||
-                               Object.values(RAZORPAY_PLANS).find(p => p.id === effectivePlanId || p.title.toLowerCase().includes(effectivePlanId));
-
-            const durationMonths = planConfig?.durationMonths || (orderNotes.durationMonths ? Number(orderNotes.durationMonths) : 1);
             // Every credit figure comes from RAZORPAY_PLANS. The last-resort fallback used to be
-            // `isTrial ? 2500 : 10000` â€” a third hardcoded table no pricing page had ever shown, so an
+            // `isTrial ? 2500 : 10000` — a third hardcoded table no pricing page had ever shown, so an
             // unrecognised plan silently granted 10,000 credits. A trial falls back to the trial
             // config, and anything unrecognised grants ZERO and says so, because granting a number
             // nobody priced is worse than granting none.
@@ -162,103 +179,44 @@ export async function POST(req: Request) {
                         'Add it to RAZORPAY_PLANS instead of relying on a fallback.',
                 );
             }
-            const planTitle = planConfig?.title || (isTrial ? '7-Day Trial Pass' : `Pro Plan (${effectivePlanId})`);
 
-            const planValidUntil = new Date();
-            if (isTrial || planConfig?.durationDays) {
-                const days = planConfig?.durationDays || 7;
-                planValidUntil.setDate(planValidUntil.getDate() + days);
-            } else {
-                planValidUntil.setMonth(planValidUntil.getMonth() + durationMonths);
-            }
-
-            // Claim the payment and move the credits in one atomic step. Losing
-            // this race means someone already applied it â€” say so, charge nothing.
-            //
-            // A TRIAL is split across both wallets (600 AI + 400 calling) rather than credited entirely
-            // to the AI pot: a trialist who cannot place a single call has not seen the product, and
-            // telephony spends the locked calling pot now, so funding only `credits` would make the
-            // trial unable to call at all.
-            const grant = isTrial
-                ? await grantTrialCreditsOnce(supabaseAdmin, {
-                      userId: user.id,
-                      totalCredits: creditsToAdd,
-                      description: `Activated ${planTitle} (Razorpay #${razorpay_payment_id.slice(-6)})`,
-                      ref: paymentRef,
-                  })
-                : await grantCreditsOnce(supabaseAdmin, {
+            const activation = await activateSubscription(supabaseAdmin, {
                 userId: user.id,
-                amount: creditsToAdd,
-                category: 'subscription',
-                description: `Activated ${planTitle} (${effectivePaymentType === 'recurring' ? 'Recurring' : 'One-Time'}) (Razorpay #${razorpay_payment_id.slice(-6)})`,
-                ref: paymentRef,
+                planId: effectivePlanId,
+                paymentId: razorpay_payment_id,
+                paymentType: effectivePaymentType,
+                subscriptionId: razorpay_subscription_id || null,
+                durationDays: orderNotes.durationDays ?? null,
+                durationMonths: orderNotes.durationMonths ?? null,
+                creditsToAdd,
+                source: 'verify',
             });
 
-            if (grant.duplicate) {
-                console.log(`[Razorpay Verify] Payment ${razorpay_payment_id} already applied for user ${user.id}; not crediting again.`);
-                return NextResponse.json({
-                    success: true,
-                    message: `This payment was already applied — ${planTitle} is active.`,
-                    plan: isTrial ? 'trial' : effectivePlanId,
-                    credits: await creditBalance(supabaseAdmin, user.id),
-                    validUntil: profile.subscription_valid_until || null,
-                    paymentId: razorpay_payment_id,
-                    paymentType: effectivePaymentType,
-                    isTrial,
-                    duplicate: true,
-                });
+            if (!activation.ok) {
+                const status =
+                    activation.errorCode === 'trial-already-purchased' || activation.errorCode === 'unknown-plan'
+                        ? 400
+                        : 500;
+                console.error(
+                    `[razorpay/verify] ${effectivePlanId} for user ${user.id} failed (${activation.errorCode}): ${activation.error}`,
+                );
+                return NextResponse.json(
+                    { success: false, error: activation.error || 'Payment could not be activated.' },
+                    { status },
+                );
             }
-
-            if (!grant.granted) {
-                console.error(`[Razorpay Verify] Could not apply payment ${razorpay_payment_id} for user ${user.id}`);
-                return NextResponse.json({
-                    success: false,
-                    error: "Payment verified but could not be applied. Support has been notified — please do not pay again."
-                }, { status: 500 });
-            }
-
-            const updatedClientFeatures = {
-                ...(profile.client_features || {}),
-                payment_type: effectivePaymentType,
-                is_recurring: effectivePaymentType === 'recurring' || Boolean(razorpay_subscription_id),
-                razorpay_subscription_id: razorpay_subscription_id || null,
-                ...(isTrial ? {
-                    has_purchased_trial: true,
-                    trial_purchased_at: new Date().toISOString()
-                } : {})
-            };
-
-            // Note: no `credits` write here. grantCreditsOnce already moved the
-            // balance atomically; writing it again would double-count.
-            const { error: updateErr } = await supabaseAdmin
-                .from('profiles')
-                .update({
-                    subscription_plan: isTrial ? 'trial' : effectivePlanId,
-                    subscription_status: isTrial ? 'trialing' : 'active',
-                    subscription_id: razorpay_subscription_id || razorpay_payment_id,
-                    subscription_valid_until: planValidUntil.toISOString(),
-                    client_features: updatedClientFeatures
-                })
-                .eq('id', user.id);
-
-            if (updateErr) {
-                // The money is already in the wallet, which is the safe direction:
-                // the customer has what they paid for even if plan metadata lagged.
-                console.error("[Razorpay Verify DB Update Error]:", updateErr);
-                console.warn(`[Razorpay Verify] Payment ${razorpay_payment_id} credited but plan metadata failed for ${user.id}. Manual reconciliation needed.`);
-            }
-
-            console.log(`✅ [Razorpay Success] Subscription ${effectivePlanId} activated for user ${user.id}. +${creditsToAdd} credits.`);
 
             return NextResponse.json({
                 success: true,
-                message: `Successfully activated ${planTitle}!`,
-                plan: isTrial ? 'trial' : effectivePlanId,
-                credits: grant.balance,
-                validUntil: planValidUntil.toISOString(),
+                message: activation.message,
+                plan: activation.planId,
+                credits: activation.credits,
+                validUntil: activation.validUntil,
                 paymentId: razorpay_payment_id,
                 paymentType: effectivePaymentType,
-                isTrial: isTrial
+                isTrial: activation.isTrial,
+                ...(activation.duplicate ? { duplicate: true } : {}),
+                ...(activation.repaired ? { repaired: true } : {}),
             });
         }
 

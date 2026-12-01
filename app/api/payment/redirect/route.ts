@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { PLANS, ADDONS } from '@/utils/subscription';
 import { getV2OrderStatus } from '@/utils/phonepe-subscription';
+import { planEndDate } from '@/lib/automation/plan-duration';
 
 const supabaseAdmin = createAdminClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -70,8 +71,10 @@ async function handleReturn(req: Request) {
         }
 
         if (paymentIsSuccessful) {
-            const validUntil = new Date();
-            validUntil.setMonth(validUntil.getMonth() + 1);
+            // One rule for every payment path: `planEndDate` cannot return a date at or before now,
+            // so a paid plan is never written as already expired. See
+            // lib/automation/plan-duration.ts for the arithmetic bug this replaced.
+            const validUntil = planEndDate({ durationMonths: 1 }).end;
 
             // 1. Process Plan Upgrade
             if (planId) {
