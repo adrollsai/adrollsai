@@ -272,7 +272,9 @@
     "verify:agent-media": "esbuild scripts/verify-agent-media.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-verify-agent-media.mjs --log-level=warning && node .tmp-verify-agent-media.mjs",
     "verify:spend-gate": "esbuild scripts/verify-spend-gate.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-spend-gate.mjs --log-level=warning && node --env-file=.env.local .tmp-verify-spend-gate.mjs",
     "verify:run-resume-route": "esbuild scripts/verify-run-resume-route.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-run-resume-route.mjs --log-level=warning && node .tmp-verify-run-resume-route.mjs",
-    "verify:wander-brakes": "esbuild scripts/verify-wander-brakes.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-wander.mjs --log-level=warning && node .tmp-verify-wander.mjs"
+    "verify:wander-brakes": "esbuild scripts/verify-wander-brakes.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-wander.mjs --log-level=warning && node .tmp-verify-wander.mjs",
+    "proof:poster": "esbuild scripts/probe-poster-catalogue.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-poster.mjs --log-level=warning && node .tmp-poster.mjs",
+    "proof:video-catalogue": "esbuild scripts/probe-video-catalogue.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-video.mjs --log-level=warning && node .tmp-video.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",
