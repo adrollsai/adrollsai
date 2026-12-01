@@ -10,6 +10,7 @@ import WhatsAppLivePreview from '@/components/WhatsAppLivePreview'
 import CallFeedbackModal from '@/components/CallFeedbackModal'
 import UpdateFollowupModal from '@/components/UpdateFollowupModal'
 import LeadScoreBadge from '@/components/LeadScoreBadge'
+import { useLeadModal } from '../lead-modal'
 import { isHistoryRestrictedForViewer, arePendingActionsHiddenFromViewer } from '@/utils/lead-visibility'
 import { normalizeQualifyingQuestion, parseCustomFields } from '@/utils/lead-scoring'
 import { defaultQualifyingQuestions } from '@/lib/automation/qualifying-questions'
@@ -113,7 +114,11 @@ function cleanTranscript(transcript: any[]) {
 }
 
 function LeadProfilePageContent() {
-    const { id } = useParams()
+    // Rendered as a route, the URL has the [id] segment and nothing else changes. Rendered inside
+    // the CRM list's modal, the URL is still /dashboard/crm, so the id comes from the modal instead.
+    const leadModal = useLeadModal()
+    const routeParams = useParams()
+    const id = (leadModal?.leadId ?? (routeParams as any)?.id) as string
     const router = useRouter()
     const searchParams = useSearchParams()
     const rawImp = searchParams ? searchParams.get('impersonate') : null
@@ -587,15 +592,21 @@ function LeadProfilePageContent() {
     }
 
     const handleNextLead = () => {
-        if (nextLeadId) {
-            router.push(`/dashboard/crm/${nextLeadId}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
+        if (!nextLeadId) return
+        if (leadModal) {
+            leadModal.openLead(nextLeadId)
+            return
         }
+        router.push(`/dashboard/crm/${nextLeadId}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
     }
 
     const handlePrevLead = () => {
-        if (prevLeadId) {
-            router.push(`/dashboard/crm/${prevLeadId}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
+        if (!prevLeadId) return
+        if (leadModal) {
+            leadModal.openLead(prevLeadId)
+            return
         }
+        router.push(`/dashboard/crm/${prevLeadId}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
     }
 
     const updateLocalCRMCache = (updatedLead: any) => {
@@ -1500,7 +1511,11 @@ END:VCARD`
             <div className="p-5 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sticky top-0 z-10">
                 <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto">
                     <button onClick={() => {
-                        if (typeof window !== 'undefined' && window.history.length > 1) {
+                        // In the modal, back means back to the pipeline you never left — the URL
+                        // never changed, so router.back() would walk out of the whole CRM screen.
+                        if (leadModal) {
+                            leadModal.closeLead()
+                        } else if (typeof window !== 'undefined' && window.history.length > 1) {
                             router.back()
                         } else {
                             router.push(impersonateId ? `/dashboard/crm?impersonate=${impersonateId}` : '/dashboard/crm')

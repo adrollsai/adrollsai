@@ -18,6 +18,8 @@ import UpdateFollowupModal from '@/components/UpdateFollowupModal'
 import LeadHistoryModal from '@/components/LeadHistoryModal'
 import GroupLeadDistributionModal from '@/components/GroupLeadDistributionModal'
 import DownloadLeadsModal from '@/components/DownloadLeadsModal'
+import LeadProfilePage from './[id]/page'
+import { LeadModalProvider } from './lead-modal'
 import CsvImportModal from '@/components/CsvImportModal'
 import LeadScoreBadge from '@/components/LeadScoreBadge'
 import LeadAdPreviewModal from '@/components/LeadAdPreviewModal'
@@ -414,6 +416,9 @@ function CRMPageContent() {
   }
 
   // Softphone VoIP Calling Modal State
+  // The lead being shown in the detail modal, or null. Driven by state rather than the URL on
+  // purpose: opening a lead must not cost the operator their place in the pipeline.
+  const [modalLeadId, setModalLeadId] = useState<string | null>(null)
   const [voipModalData, setVoipModalData] = useState<{ isOpen: boolean; phone: string; name?: string; leadId?: string } | null>(null)
 
   const handleOpenVoipCallingModal = (leadOrPhone: any, name?: string, leadId?: string) => {
@@ -2045,10 +2050,10 @@ const leadFields = 'id, created_at, user_id, name, email, phone, notes, status, 
   }
 
   const handleLeadClick = (lead: any) => {
+      // The scroll position is still remembered for the full-page route and for a hard reload,
+      // but the click itself no longer navigates: the lead opens over the list you are working in.
       sessionStorage.setItem('crm_scroll', window.scrollY.toString())
-      const urlParams = new URLSearchParams(window.location.search)
-      const impersonateId = urlParams.get('impersonate')
-      router.push(`/dashboard/crm/${lead.id}${impersonateId ? `?impersonate=${impersonateId}` : ''}`)
+      setModalLeadId(String(lead.id))
   }
 
   // --- ACTIONS ---
@@ -6002,6 +6007,44 @@ END:VCARD\n`
           onClose={() => setVoipModalData(null)}
           onCallFinished={() => fetchLeads()}
         />
+
+        {/* LEAD DETAIL, AS A MODAL.
+            This is the SAME component the /dashboard/crm/[id] route renders — 3,800 lines of call
+            logging, follow-ups, WhatsApp templates and sibling paging, reused rather than
+            reimplemented. The context is the only difference: it supplies the id (the URL has no
+            [id] segment here) and turns the workspace's own back/next/prev buttons into modal state
+            changes, so paging between leads stays inside the modal and back returns you to the
+            pipeline exactly where you left it.
+            `key` remounts the workspace per lead, so nothing from the previous lead's state
+            survives into the next one. z-[130] creates a stacking context above the app chrome;
+            the workspace's own dialogs keep their own layering inside it. */}
+        {modalLeadId && (
+          <LeadModalProvider
+            value={{
+              leadId: modalLeadId,
+              openLead: (nextId: string) => setModalLeadId(nextId),
+              // Refetch on close: everything edited inside the workspace (stage, follow-up, call
+              // outcome) has to show in the list behind it, which — unlike a page navigation — was
+              // never unmounted and would otherwise still be holding stale rows.
+              closeLead: () => {
+                setModalLeadId(null)
+                fetchLeads()
+              },
+            }}
+          >
+            <div className="fixed inset-0 z-[130] bg-[#F8FAFC] overflow-y-auto overscroll-contain">
+              {/* An escape hatch that does not depend on the workspace rendering successfully. */}
+              <button
+                onClick={() => setModalLeadId(null)}
+                aria-label="Close lead"
+                className="fixed top-3 right-3 z-[140] p-2 rounded-full bg-white/90 backdrop-blur border border-slate-200 text-slate-600 shadow-sm hover:bg-white transition-colors"
+              >
+                <X size={16} />
+              </button>
+              <LeadProfilePage key={modalLeadId} />
+            </div>
+          </LeadModalProvider>
+        )}
         </div>
       </div>
     )
