@@ -113,6 +113,24 @@ export default function AgentWelcome({
   onGetStarted: () => void;
   disabled?: boolean;
 }) {
+  /**
+   * A PRESSED CARD HAS TO LOOK PRESSED.
+   *
+   * Measured in the browser: pressing one of these cards changed nothing on screen until the session round
+   * trip came back, so the card read as unresponsive and people pressed it twice. This is set in the same
+   * frame as the click and cleared when the turn starts, which removes "nothing happened" as something the
+   * screen can say.
+   */
+  const [pending, setPending] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!disabled) setPending(null);
+  }, [disabled]);
+  const start = (s: Suggestion) => {
+    if (disabled) return;
+    setPending(s.title);
+    onPrompt(s.prompt);
+  };
+
   return (
     <div className="nobo-welcome px-1 pt-4 pb-8 sm:pt-8 sm:pb-10 flex flex-col items-center text-center font-sans">
       {/* Mascot + greeting bubble. `lg` rather than `xl`: 148px of orb is what made this screen feel
@@ -197,16 +215,18 @@ export default function AgentWelcome({
               key={s.title}
               type="button"
               disabled={disabled}
-              onClick={() => onPrompt(s.prompt)}
+              onClick={() => start(s)}
+              aria-busy={pending === s.title || undefined}
               initial={{ y: 10 }}
               animate={{ y: 0 }}
               transition={{ delay: 0.24 + i * 0.05, duration: 0.3 }}
               className="nobo-suggestion group flex items-start gap-3 px-4 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{
                 background: 'var(--nobo-card)',
-                border: '1px solid var(--dsw-alias-border-l1)',
+                border: `1px solid ${pending === s.title ? s.tint : 'var(--dsw-alias-border-l1)'}`,
                 borderRadius: 16,
                 boxShadow: 'var(--nobo-card-shadow)',
+                opacity: pending && pending !== s.title ? 0.55 : 1,
               }}
             >
               <span
@@ -226,7 +246,7 @@ export default function AgentWelcome({
                   className="mt-0.5 block text-[11.5px] leading-snug"
                   style={{ color: 'var(--dsw-alias-label-tertiary)' }}
                 >
-                  {s.hint}
+                  {pending === s.title ? 'Starting…' : s.hint}
                 </span>
               </span>
             </motion.button>
