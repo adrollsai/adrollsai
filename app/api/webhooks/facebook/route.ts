@@ -631,8 +631,34 @@ export async function POST(request: Request) {
                         const isDirectApproveBtn = buttonReplyId?.startsWith('approve_creative_');
                         const isDirectEditBtn = buttonReplyId?.startsWith('edit_creative_');
                         const trimmedMsg = (messageText || '').trim();
-                        const isApproveText = /^(approve|approved|approve creative|approve and post|publish|publish creative)$/i.test(trimmedMsg);
+                        /**
+                         * "APPROVE 4514d5a6" — the reply the product asks for when more than one creative is
+                         * waiting. Template quick replies carry no payload, so without a code the only thing
+                         * left to go on was "newest", and newest publishes to Facebook, Instagram and LinkedIn.
+                         */
+                        const approveWithCode = trimmedMsg.match(/^(?:approve|approved|publish)\s+([0-9a-f]{6,8})$/i);
+                        const isApproveText = !!approveWithCode || /^(approve|approved|approve creative|approve and post|publish|publish creative)$/i.test(trimmedMsg);
                         const isEditText = /^(edit|edit creative|revise|make changes|change creative)$/i.test(trimmedMsg);
+
+                        if (approveWithCode) {
+                            const code = approveWithCode[1].toLowerCase();
+                            const { data: byCode } = await supabaseAdmin
+                                .from('assets')
+                                .select('id, user_id')
+                                .ilike('id', `${code}%`)
+                                .maybeSingle();
+                            if (byCode) {
+                                console.log(`[Facebook Webhook] 🎨 Approval by code ${code} → asset ${byCode.id}`);
+                                await handleCreativeApproval({
+                                    userId: (byCode as any).user_id,
+                                    assetId: (byCode as any).id,
+                                    fromPhone: cleanFrom
+                                });
+                            } else {
+                                await sendNobogentTextMessage(cleanFrom, `I couldn't find a waiting creative with the code ${code.toUpperCase()}. Reply *APPROVE* to see what is waiting.`);
+                            }
+                            continue;
+                        }
 
                         if (isDirectApproveBtn || isDirectEditBtn) {
                             const assetId = (isDirectApproveBtn ? buttonReplyId.replace('approve_creative_', '') : buttonReplyId.replace('edit_creative_', '')).trim();
@@ -1072,15 +1098,17 @@ export async function POST(request: Request) {
                                     const isApproveButtonClick = buttonReplyId?.startsWith('approve_creative_');
                                     const isEditButtonClick = buttonReplyId?.startsWith('edit_creative_');
                                     const trimmedMsg = (messageText || '').trim();
-                                    const isApproveText = /^(approve|approved|approve creative|approve and post|publish|publish creative)$/i.test(trimmedMsg);
+                                    const approveWithCode = trimmedMsg.match(/^(?:approve|approved|publish)\s+([0-9a-f]{6,8})$/i);
+                                    const isApproveText = !!approveWithCode || /^(approve|approved|approve creative|approve and post|publish|publish creative)$/i.test(trimmedMsg);
                                     const isEditText = /^(edit|edit creative|revise|make changes|change creative)$/i.test(trimmedMsg);
 
                                     if (isApproveButtonClick || isApproveText) {
                                         const assetIdFromBtn = isApproveButtonClick ? buttonReplyId.replace('approve_creative_', '') : null;
-                                        console.log(`[Facebook Webhook] Daily Creative APPROVE triggered for owner ${matchedProfile.id}, asset: ${assetIdFromBtn || 'latest'}`);
+                                        const assetIdFromCode = approveWithCode ? approveWithCode[1].toLowerCase() : null;
+                                        console.log(`[Facebook Webhook] Daily Creative APPROVE triggered for owner ${matchedProfile.id}, asset: ${assetIdFromBtn || assetIdFromCode || 'decide-safely'}`);
                                         await handleCreativeApproval({
                                             userId: matchedProfile.id,
-                                            assetId: assetIdFromBtn,
+                                            assetId: assetIdFromBtn || assetIdFromCode,
                                             fromPhone: cleanFrom,
                                             matchedProfile
                                         });

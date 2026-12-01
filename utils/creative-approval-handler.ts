@@ -373,6 +373,51 @@ export async function getActiveEditingAsset(userId: string) {
 }
 
 /**
+ * Which creative does a bare "Approve" mean? — a pure decision, so it can be tested.
+ *
+ * Returns `{ asset }` when exactly one creative was created in the last 48 hours (the common case: the
+ * daily creative went out this morning and is the only thing waiting), and `{ ask }` in every other case —
+ * nothing waiting, several waiting, or only stale ones. The ask is a real sentence with the codes in it,
+ * because "reply APPROVE <code>" is the only reply that can carry intent through a template quick-reply.
+ */
+export const FRESH_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+export function chooseAssetToApprove(
+  waiting: Array<{ id: string; caption?: string | null; created_at: string; type?: string | null; user_id?: string }>,
+  nowMs: number,
+): { asset?: any; ask: string } {
+  const describe = (a: any) =>
+    `${String(a.caption || a.type || 'creative').replace(/\s+/g, ' ').slice(0, 46)} (${String(a.id).slice(0, 8)})`;
+
+  if (waiting.length === 0) {
+    return {
+      ask: "⚠️ I couldn't find a pending creative to approve. You can generate a new creative anytime from your dashboard!",
+    };
+  }
+
+  const fresh = waiting.filter((a) => nowMs - new Date(a.created_at).getTime() <= FRESH_WINDOW_MS);
+  if (fresh.length === 1) return { asset: fresh[0], ask: '' };
+
+  if (fresh.length > 1) {
+    return {
+      ask:
+        `There are ${fresh.length} creatives waiting for you, so I have not published anything yet:\n\n` +
+        fresh.map((a) => `• ${describe(a)}`).join('\n') +
+        `\n\nReply *APPROVE <code>* with the code in brackets to publish that one.`,
+    };
+  }
+
+  const newest = waiting[0];
+  const when = new Date(newest.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return {
+    ask:
+      `The newest creative still waiting is from ${when}: ${describe(newest)}.\n\n` +
+      `I have not published it, because an old creative going out by accident is worse than a question.\n` +
+      `Reply *APPROVE ${String(newest.id).slice(0, 8)}* if that is the one, or ask me for a fresh one.`,
+  };
+}
+
+/**
  * Handles the "Approve" button click or "Approve" text reply:
  * 1. Finds the creative asset.
  * 2. Checks user's connected socials (Facebook, Instagram, LinkedIn).
@@ -380,6 +425,23 @@ export async function getActiveEditingAsset(userId: string) {
  * 4. Inserts into posts table.
  * 5. Updates asset status to 'Approved'.
  * 6. Replies with confirmation from Nobogent WABA.
+ *
+ * WHY A BARE "Approve" IS NO LONGER ENOUGH TO PUBLISH SOMETHING
+ * -------------------------------------------------------------
+ * `assetId` is only known when the message was an INTERACTIVE button, whose payload carries
+ * `approve_creative_<id>`. The daily message usually goes out as a TEMPLATE (it has to, outside the
+ * 24-hour window), and template quick replies carry no payload — so Meta delivers the button's title as
+ * plain text, "Approve", and everything after that was a guess: *the newest asset in
+ * pending_approval | editing | Draft*.
+ *
+ * Measured 1 Dec on the owner's own account: 25 assets were waiting, the newest being today's video and
+ * the rest dated 13 Sep – 31 Oct. The guess happened to be right that day. It is a guess that PUBLISHES to
+ * Facebook, Instagram and LinkedIn, so being wrong means posting a three-week-old Halloween creative to a
+ * client's live page because somebody replied "Approve" to something else.
+ *
+ * The rule now: an explicit id always wins; a short code (the first 8 characters, which the message asks
+ * the owner to reply with) is resolved by prefix; and if the choice is genuinely ambiguous — more than one
+ * creative waiting inside 48 hours, or the newest one older than that — it asks instead of publishing.
  */
 export async function handleCreativeApproval(params: {
   userId: string;
@@ -391,20 +453,41 @@ export async function handleCreativeApproval(params: {
 
   console.log(`[Creative Approval] Handling approval for user ${userId}, assetId: ${assetId || 'latest'}`);
 
-  // 1. Fetch target asset (by specific ID if provided, otherwise latest pending/draft for user)
+  const code = assetId && assetId !== 'latest' && assetId.length < 36 ? assetId.toLowerCase() : null;
+
+  // 1. Fetch target asset (by explicit id or code if provided, otherwise decide whether guessing is safe)
   let assetQuery = supabaseAdmin
     .from('assets')
     .select('*, properties(id, title, configurations)');
 
-  if (assetId && assetId !== 'latest') {
+  if (assetId && assetId !== 'latest' && !code) {
     assetQuery = assetQuery.eq('id', assetId);
-  } else {
-    // Find latest pending or draft asset
+  } else if (code) {
+    // A short code from a text reply ("APPROVE 4514d5a6") — resolve it by prefix, scoped to this owner.
     assetQuery = assetQuery
       .eq('user_id', userId)
       .in('status', ['pending_approval', 'editing', 'Draft'])
-      .order('created_at', { ascending: false })
+      .ilike('id', `${code}%`)
       .limit(1);
+  } else {
+    /**
+     * No id and no code: only safe when the choice cannot be ambiguous. `chooseAssetToApprove` decides, and
+     * it is a pure function so the decision itself can be tested without a database.
+     */
+    const { data: waiting } = await supabaseAdmin
+      .from('assets')
+      .select('id, caption, created_at, type')
+      .eq('user_id', userId)
+      .in('status', ['pending_approval', 'editing', 'Draft'])
+      .order('created_at', { ascending: false })
+      .limit(6);
+
+    const choice = chooseAssetToApprove((waiting ?? []) as any[], Date.now());
+    if (!choice.asset) {
+      await sendNobogentTextMessage(fromPhone, choice.ask);
+      return { success: false, message: choice.ask };
+    }
+    return executeAssetApproval(choice.asset.user_id || userId, choice.asset, fromPhone, matchedProfile);
   }
 
   const { data: asset, error: assetErr } = await assetQuery.maybeSingle();
