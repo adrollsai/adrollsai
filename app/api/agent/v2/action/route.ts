@@ -118,6 +118,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Action not found or already processed' }, { status: 404 });
     }
 
+    /**
+     * ONLY A PENDING ROW CAN BE DECIDED.
+     *
+     * An approval that has been spent is marked `used` by `consumeApproval`. Re-approving it flipped it
+     * back to `approved`, which made one "yes" live again — the exact re-use the spend gate exists to
+     * prevent. A decided row is a 409, not another success.
+     */
+    const currentStatus = String((event as any).status || '').toLowerCase();
+    if (currentStatus !== 'pending') {
+      return NextResponse.json(
+        {
+          error: `This action was already ${currentStatus || 'decided'}. Nothing changed.`,
+          status: currentStatus || 'decided',
+        },
+        { status: 409 },
+      );
+    }
+
     if (decision === 'rejected') {
       /**
        * CANCEL MUST ACTUALLY LAND.

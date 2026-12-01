@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { applyInternalAction } from './internal';
+import { autoSendAllowedForAccount, sequenceApprovedByOwner, templateApprovalState } from './consent';
 import { resolveNotificationRecipients, sendGenericEmail } from '@/utils/email-helper';
 import { SCHEDULES, SETTINGS } from './store';
 import type { ScheduledStep } from './scheduling';
@@ -137,28 +138,33 @@ export async function queueDueStep(
   }
 
   /**
-   * AUTO-SEND: DOES THIS ACCOUNT WANT ITS AUTOMATIONS TO ACTUALLY RUN?
+   * DOES THIS PARTICULAR AUTOMATION RUN ITSELF? (owner's policy, 1 Dec)
    *
-   * `flow_settings.auto_send` (default TRUE). The previous design had no such switch at all, on the
-   * reasoning that "the only way to be sure a customer is not messaged by a machine is to have no
-   * switch" — which made a flow a to-do list for a human, not an automation. The owner's point is
-   * the correct one: an automation whose every step waits for approval is not doing the job.
+   * The account switch alone was not consent: `flow_settings.auto_send` is one flag for everything, so a
+   * flow the owner had never seen would send too, and the flag lived in a column that did not exist — the
+   * read threw, the catch treated "unreadable" as "send", and every flow auto-sent. The owner's decision is
+   * per SEQUENCE: one "yes" to this automation authorises its steps; nothing else does.
    *
-   * Set `auto_send = false` for an account that wants the old manual-approval behaviour; nothing else
-   * changes. Quiet hours, the WhatsApp 24-hour window, the template rule and outbound test mode are
-   * ALL still enforced downstream by `dispatchBlockers`, so this switch only decides whether a human
-   * is in the loop — never whether the rules apply.
+   * So auto-send now needs BOTH:
+   *   1. this account still wants automations to run (`flow_settings.auto_send !== false`), and
+   *   2. an owner approval recorded for THIS flow id, in `agent_events` — the one table the agent's own
+   *      token cannot write (see migration 20261201000100), which is why consent lives there and not on
+   *      the automation row the agent authors.
+   *
+   * And a third rule that is not a preference but Meta's: a step that names a template may only run itself
+   * when that template is APPROVED. An unapproved name is refused at send time, in front of a customer —
+   * exactly the failure the agent reported honestly when it built the Diwali sequence.
    */
-  let autoSend = true;
-  try {
-    const { data: flowSettings } = await supabase
-      .from(SETTINGS)
-      .select('auto_send')
-      .eq('user_id', userId)
-      .maybeSingle();
-    if ((flowSettings as any)?.auto_send === false) autoSend = false;
-  } catch {
-    autoSend = true; // unreadable setting: behave like an automation, which is the default now
+  const accountAllows = await autoSendAllowedForAccount(supabase, userId);
+  const consent = await sequenceApprovedByOwner(supabase, userId, step.flowId);
+  let autoSend = accountAllows && consent.approved;
+  let holdReason = consent.reason;
+  if (autoSend && templateName) {
+    const template = await templateApprovalState(supabase, userId, templateName);
+    if (template !== 'approved') {
+      autoSend = false;
+      holdReason = `the template "${templateName}" is ${template === 'unknown' ? 'not in the library' : template}, so this step waits for a person`;
+    }
   }
 
   /**
@@ -181,11 +187,12 @@ export async function queueDueStep(
     flow_step_index: step.stepIndex,
     trigger: payload.trigger ?? null,
     run_key: runKey,
-    // Approved by the flow itself when the account wants automations to run. The per-minute
+    // Approved by the owner's consent for THIS flow when both rules above hold. The per-minute
     // /api/cron/flows worker picks these up and sends them through the same guarded dispatcher, so
     // auto-send is not a second, unguarded send path.
     status: autoSend ? 'approved' : 'pending_approval',
     ...(autoSend ? { approved_at: new Date().toISOString(), decided_at: new Date().toISOString() } : {}),
+    ...(autoSend ? {} : { error_message: holdReason ? String(holdReason).slice(0, 300) : null }),
   });
   if (qErr) {
     // A queue write that fails must fail the step, not be swallowed: a step marked "done" whose
@@ -195,7 +202,9 @@ export async function queueDueStep(
 
   return {
     kind: 'queued_for_approval',
-    detail: `queued ${step.kind} for ${(lead as any)?.name || phone} — waiting for approval`,
+    detail: autoSend
+      ? `queued ${step.kind} for ${(lead as any)?.name || phone} — the automation is approved, so it sends itself`
+      : `queued ${step.kind} for ${(lead as any)?.name || phone} — waiting for approval (${holdReason || 'no standing approval'})`,
     stepId: step.id,
   };
 }
