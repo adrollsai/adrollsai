@@ -122,17 +122,50 @@ export default function AgentWelcome({
    * screen can say.
    */
   const [pending, setPending] = React.useState<string | null>(null);
+  /**
+   * THE OWNER'S OWN WORDS, ON SCREEN, IN THE SAME FRAME.
+   *
+   * The real bubble is rendered from the session log, which cannot exist until the server has created the
+   * session — so pressing a card left this whole screen unchanged for a second or more, and it read as a
+   * dead button. This shows the exact text that was sent, immediately, with a working line under it. It is
+   * replaced by the real transcript the moment the turn starts, because this component unmounts then.
+   */
+  const [sentText, setSentText] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!disabled) setPending(null);
+    if (!disabled) {
+      setPending(null);
+      setSentText(null);
+    }
   }, [disabled]);
   const start = (s: Suggestion) => {
     if (disabled) return;
     setPending(s.title);
+    setSentText(s.prompt);
     onPrompt(s.prompt);
   };
 
   return (
     <div className="nobo-welcome px-1 pt-4 pb-8 sm:pt-8 sm:pb-10 flex flex-col items-center text-center font-sans">
+      {sentText && (
+        <div className="mb-4 w-full max-w-lg text-left">
+          <div
+            className="ml-auto max-w-[85%] rounded-2xl px-4 py-2.5 text-[13px] leading-snug"
+            style={{
+              background: 'rgba(124,58,237,0.10)',
+              border: '1px solid rgba(124,58,237,0.28)',
+              color: 'var(--dsw-alias-label-primary)',
+            }}
+          >
+            {sentText}
+          </div>
+          <div className="mt-2 flex items-center gap-2 pl-1">
+            <span className="inline-block h-2 w-2 animate-pulse rounded-full" style={{ background: '#7c3aed' }} />
+            <span className="text-[12px] font-medium" style={{ color: 'var(--dsw-alias-label-tertiary)' }}>
+              Sent — working on it…
+            </span>
+          </div>
+        </div>
+      )}
       {/* Mascot + greeting bubble. `lg` rather than `xl`: 148px of orb is what made this screen feel
           crowded on a laptop, and the words were doing the work anyway. */}
       <div className="nobo-welcome-orb relative flex items-start justify-center">
