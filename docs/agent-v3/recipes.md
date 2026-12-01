@@ -474,6 +474,23 @@ worse than no report.
 number that justifies it. "Rohit has 41 leads and has contacted 3" is the sentence. Two people only? Say
 so in two lines, not a table.
 
+**THREE THINGS THAT HAVE ALREADY KILLED THIS REPORT — do not repeat them**
+
+*The account is bigger than your CRM.* Measured 1 Dec: a super-admin login sees **34,716 lead rows and
+~118,000 history rows** across every client on the platform, while that login's own book is about
+**1,678**. Filter by `user_id` before counting anything, and when a total looks implausibly large, say
+which scope you are quoting instead of reporting the platform's number as the owner's business.
+
+*A row-by-row scan cannot finish.* The same run tried to page through both tables and **ran out of time
+with no answer at all** — the single failure an owner notices most. You do not need rows; you need four
+counts per person, and a count is a `HEAD` request with `Prefer: count=exact` on a filtered query: a
+number, no rows, milliseconds. Four counts per teammate is a report. Ten thousand rows is a stall.
+
+*One mass send makes everybody look busy.* A broadcast to the whole book ("1st_dec_webinar", 30 Nov)
+writes a touch against every lead it reached, so "recently contacted" means "was on a list", not "a
+person spoke to them". Exclude the bulk send by template name or timestamp before judging who is sitting
+on leads, and say that you excluded it.
+
 ## 15. The leads most likely to close
 
 **"Go through the CRM and tell me who to contact first, and why, with evidence."**

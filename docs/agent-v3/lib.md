@@ -57,7 +57,7 @@ everything else is what the agent operates on.
 - `lib/agent/engine/attachment-kinds.ts` (84L) — How to open an attached file, decided by what it IS rather than by what it is called.
 - `lib/agent/engine/attachments.ts` (103L) — Reading the attachment markers out of a user message.
 - `lib/agent/engine/e2b-executor.ts` (891L) — The E2B adapter for the v3 verbs.
-- `lib/agent/engine/loop.ts` (739L) — The v3 loop.
+- `lib/agent/engine/loop.ts` (749L) — The v3 loop.
 - `lib/agent/engine/prompt.ts` (201L)
 - `lib/agent/engine/proof.ts` (140L) — The proof gate — the difference between an agent that is useful and one that lies.
 - `lib/agent/engine/see.ts` (57L) — The `see` verb, actually wired.

@@ -53,17 +53,27 @@ export type TaskShape = 'look' | 'answer' | 'make' | 'campaign' | 'investigate';
  * time budgets below are measured against real jobs and are generous.
  */
 export const SHAPE_BUDGETS: Record<TaskShape, { expectedSteps: number; budgetMs: number }> = {
-  /** A number, a list, "what is X". One read, one script, then say it. */
-  look: { expectedSteps: 14, budgetMs: 180_000 },
+  /**
+   * A number, a list, "what is X". One read, one script, then say it.
+   *
+   * MEASURED THIRD TIME, 1 Dec: "show me how my team is performing — for each person, how many leads
+   * assigned, how many contacted…" classifies here because it says "how many", and it DIED at 261 seconds
+   * against a 180-second budget, mid-scan, with no answer at all. The phrasing is a lookup; the work is a
+   * handful of counts per person over a table with 34,000 rows. Three minutes was never enough for that,
+   * and a budget that produces silence is worse than a budget that produces a slightly late answer.
+   */
+  look: { expectedSteps: 14, budgetMs: 420_000 },
   /** A question about the product or how something works. */
-  answer: { expectedSteps: 16, budgetMs: 180_000 },
+  answer: { expectedSteps: 16, budgetMs: 300_000 },
   /**
    * An image, a video, a page, a document.
    *
-   * Measured twice on the same real request: **15 steps** and **29 steps** for one poster, depending
-   * on how much it iterates on the design. 60 is the shape of that job, not a ceiling on it.
+   * MEASURED, 1 Dec, on a real 15-second video request: 31 steps, then `stop=time` at 620 seconds having
+   * said "building the creative now" — cut off immediately before the expensive part. An image is 310s;
+   * a video is materially more, and 600s could not cover it. Nine hundred is the ceiling the worker's
+   * 28-minute slice allows with room to checkpoint.
    */
-  make: { expectedSteps: 60, budgetMs: 600_000 },
+  make: { expectedSteps: 60, budgetMs: 900_000 },
   /** A campaign, a broadcast, a calling run — anything with a gate in it. */
   campaign: { expectedSteps: 60, budgetMs: 900_000 },
   /** Open-ended: "find out why X is happening". */

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T05:05:47.590Z",
+  "generatedAt": "2026-12-01T05:55:39.058Z",
   "tables": [
     {
       "name": "ads",
@@ -3647,7 +3647,7 @@
     {
       "path": "lib/agent/engine/loop.ts",
       "summary": "The v3 loop.",
-      "lines": 739
+      "lines": 749
     },
     {
       "path": "lib/agent/engine/prompt.ts",
