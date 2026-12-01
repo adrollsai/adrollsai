@@ -834,7 +834,9 @@ export default function CreationPage() {
                         propertyTitle: effectiveTitle,
                         existingTaskId: data.taskId,
                         existingCaption: data.caption,
-                        batchId: batchId
+                        batchId: batchId,
+                        // So the asset the worker saves is the same shape as the one asked for.
+                        ratio: "4:5"
                     })
                 }).catch(err => console.error("Worker trigger failed:", err));
                 
@@ -1590,7 +1592,10 @@ export default function CreationPage() {
                 propId: selectedPropId || null,
                 propertyTitle: prop?.title || '',
                 existingTaskId: taskId,
-                existingCaption: generatedCaption
+                existingCaption: generatedCaption,
+                // The same ratio the picker showed. Without it the worker stored the provider's raw
+                // canvas, so this creative appeared at one shape in the chat and another in Assets.
+                ratio: selectedRatio
             })
         }).catch(err => console.error("Worker trigger failed:", err));
 

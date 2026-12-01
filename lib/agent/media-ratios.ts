@@ -6,27 +6,121 @@
  * actually fill the feed with, so that is what the app offers by default. The ratio the image
  * provider accepts is a different thing: the Flare image models do not carry a 4:5 enum at all.
  *
- * The old code resolved that mismatch in three separate places (this repo's `chat` route,
- * `createKieImageTask`, and the image skill's prompt builder) by quietly asking for 3:4 and
- * hoping someone cropped later. Nothing cropped, so every "4:5" creative shipped narrower than
- * the placement it was bought for.
+ * WHAT WENT WRONG TWICE
+ * First the code quietly asked for 3:4 and never cropped, so a 4:5 creative shipped narrower than
+ * the placement it was bought for. Then it swung the other way: every ratio was sent to the
+ * provider as `auto` and the ratio was only *described in words* in the prompt. Words are not a
+ * contract. `auto` resolves to the model's own default — 1:1 — so on 2026-12-01 an admin in the
+ * Creation tab asked for 4:5, kie.ai's log showed a 1:1 task, and the finished square was then
+ * cropped to 4:5 by trimming ~20% of the WIDTH, which is why the design came back cut off at the
+ * sides. The prompt sentence had asked it not to.
  *
- * THE DECISION THIS FILE ENCODES
- *   - every ratio the operator can pick is sent to the provider as `auto`;
- *   - the ratio itself is stated in WORDS inside the prompt, with its pixel frame, so the model
- *     composes to it instead of to whatever its default happens to be;
- *   - one function does both, so a new call site cannot implement it differently.
+ * THE DECISION THIS FILE ENCODES (and why it can be a decision and not a hope)
+ *   - the provider's accepted ratios are KNOWN, not guessed: `PROVIDER_ASPECT_RATIOS` below is the
+ *     `aspect_ratio` enum from kie.ai's own docs for `gpt-image-2-5-flare-text-to-image`
+ *     (auto, 1:1, 3:2, 2:3, 4:3, 3:4, 16:9, 9:16, 21:9, 27:16, 16:27, 9:8, 8:9);
+ *   - `auto` is NEVER sent, because `auto` is the bug: it means "you choose", and it chooses square;
+ *   - every offered ratio is mapped to the supported ratio that survives the mandatory crop best,
+ *     so 4:5 is generated on a 3:4 canvas and only ~6% of the height is trimmed, not 20% of the
+ *     width;
+ *   - the ratio is also stated in words in the prompt, inside the safe area of that canvas, so the
+ *     model composes for the delivered frame rather than for its own default;
+ *   - one function does all of it, so a new call site cannot implement it differently.
  *
  * PURE: no I/O, no env, no clock, no random — so a gate can pin it without a vendor call.
  */
+
+/**
+ * Every `aspect_ratio` value `gpt-image-2-5-flare-text-to-image` accepts.
+ *
+ * Verified against kie.ai's API reference, not inferred from behaviour. `auto` is listed because
+ * the API accepts it and is deliberately EXCLUDED from the mapping below: `auto` is what let a
+ * 4:5 request become a 1:1 square.
+ */
+export const PROVIDER_ASPECT_RATIOS = [
+  'auto',
+  '1:1',
+  '3:2',
+  '2:3',
+  '4:3',
+  '3:4',
+  '16:9',
+  '9:16',
+  '21:9',
+  '27:16',
+  '16:27',
+  '9:8',
+  '8:9',
+] as const;
+
+export type ProviderAspectRatio = Exclude<(typeof PROVIDER_ASPECT_RATIOS)[number], 'auto'>;
 
 /** Every ratio this app offers for an image, best-first. 4:5 leads because it is the feed unit. */
 export const OFFERED_IMAGE_RATIOS = ['4:5', '1:1', '9:16', '16:9'] as const;
 
 export type OfferedImageRatio = (typeof OFFERED_IMAGE_RATIOS)[number];
 
-/** What every image request sends instead of a ratio the provider may not have. */
-export const PROVIDER_ASPECT_RATIO = 'auto' as const;
+function numericRatio(value: string): number {
+  const [w, h] = value.split(':').map(Number);
+  return w && h ? w / h : 1;
+}
+
+/**
+ * How much of a generated image survives a centre-weighted `cover` crop from `source` to `target`.
+ *
+ * `cover` crops only the overflowing axis, so the retained fraction is the smaller ratio over the
+ * larger one. 1.0 means the crop is a no-op.
+ */
+export function retainedFraction(sourceRatio: number, targetRatio: number): number {
+  if (!sourceRatio || !targetRatio) return 0;
+  return Math.min(sourceRatio, targetRatio) / Math.max(sourceRatio, targetRatio);
+}
+
+export interface ProviderRatioChoice {
+  /** The value sent as `aspect_ratio`. Never `auto`. */
+  providerRatio: ProviderAspectRatio;
+  /** What the operator asked for. */
+  targetRatio: OfferedImageRatio;
+  /** Fraction of the generated image that survives the crop to the target frame. */
+  retained: number;
+  /** Percent trimmed off the cropped axis on each side. 0 when the provider ratio is exact. */
+  trimEachSidePercent: number;
+}
+
+/**
+ * The supported ratio to generate on so that cropping to `ratio` costs the least.
+ *
+ * Ties are broken toward the taller canvas for portrait targets and the wider canvas for landscape,
+ * because a centre `cover` crop then trims the axis that carries least information.
+ */
+export function providerRatioFor(ratio: unknown): ProviderRatioChoice {
+  const target = normaliseImageRatio(ratio);
+  const targetValue = numericRatio(target);
+
+  let best: ProviderRatioChoice | null = null;
+  for (const candidate of PROVIDER_ASPECT_RATIOS) {
+    if (candidate === 'auto') continue;
+    const providerValue = numericRatio(candidate);
+    const retained = retainedFraction(providerValue, targetValue);
+    const choice: ProviderRatioChoice = {
+      providerRatio: candidate,
+      targetRatio: target,
+      retained,
+      trimEachSidePercent: Math.max(0, (1 - retained) * 100) / 2,
+    };
+    if (
+      !best ||
+      retained > best.retained + 1e-9 ||
+      (Math.abs(retained - best.retained) <= 1e-9 &&
+        ((targetValue < 1 && providerValue < numericRatio(best.providerRatio)) ||
+          (targetValue > 1 && providerValue > numericRatio(best.providerRatio))))
+    ) {
+      best = choice;
+    }
+  }
+  // `PROVIDER_ASPECT_RATIOS` always contains at least one non-auto value.
+  return best!;
+}
 
 export interface FrameSpec {
   /** The ratio itself, as the operator and the social platform name it. */
@@ -43,51 +137,48 @@ export interface FrameSpec {
 }
 
 /**
- * Pixels are the frame the composition should be built in. They are guidance to the model, not
- * a crop instruction — the provider returns whatever it returns and the prompt is what steers it.
+ * Pixels are the frame the composition should be built in, and the sentence names that frame in
+ * words. The canvas the model is actually given is `providerRatioFor(ratio)`; when it differs the
+ * sentence says so and reserves the margins that will be trimmed.
  */
-export const FRAME_BY_RATIO: Readonly<Record<OfferedImageRatio, FrameSpec>> = {
-  '4:5': {
-    ratio: '4:5',
-    label: '4:5 Portrait',
-    where: 'Instagram + Facebook feed',
-    width: 1080,
-    height: 1350,
-    sentence:
-      'Compose the whole design for a 4:5 portrait frame, 1080 by 1350 pixels — taller than a ' +
-      'square, shorter than a story. Leave nothing outside this frame and crop nothing at the edges.',
-  },
-  '1:1': {
-    ratio: '1:1',
-    label: '1:1 Square',
-    where: 'grid tile, carousel',
-    width: 1080,
-    height: 1080,
-    sentence:
-      'Compose the whole design for a 1:1 square frame, 1080 by 1080 pixels. Leave nothing outside ' +
-      'this frame and crop nothing at the edges.',
-  },
-  '9:16': {
-    ratio: '9:16',
-    label: '9:16 Vertical',
-    where: 'Stories, Reels, Shorts',
-    width: 1080,
-    height: 1920,
-    sentence:
-      'Compose the whole design for a 9:16 vertical frame, 1080 by 1920 pixels — a full-screen ' +
-      'phone frame. Leave nothing outside this frame and crop nothing at the edges.',
-  },
-  '16:9': {
-    ratio: '16:9',
-    label: '16:9 Landscape',
-    where: 'link ads, YouTube, website',
-    width: 1920,
-    height: 1080,
-    sentence:
-      'Compose the whole design for a 16:9 landscape frame, 1920 by 1080 pixels. Leave nothing ' +
-      'outside this frame and crop nothing at the edges.',
-  },
+const FRAMES: Readonly<Record<OfferedImageRatio, Omit<FrameSpec, 'sentence'>>> = {
+  '4:5': { ratio: '4:5', label: '4:5 Portrait', where: 'Instagram + Facebook feed', width: 1080, height: 1350 },
+  '1:1': { ratio: '1:1', label: '1:1 Square', where: 'grid tile, carousel', width: 1080, height: 1080 },
+  '9:16': { ratio: '9:16', label: '9:16 Vertical', where: 'Stories, Reels, Shorts', width: 1080, height: 1920 },
+  '16:9': { ratio: '16:9', label: '16:9 Landscape', where: 'link ads, YouTube, website', width: 1920, height: 1080 },
 };
+
+/**
+ * The frame sentence, built from the ratio AND the canvas it will be generated on.
+ *
+ * When the canvas is exact the instruction is simply "compose to this frame". When it is not (4:5
+ * on a 3:4 canvas) the model is told the canvas, told the safe area, and told which margins will be
+ * trimmed — so the trim removes empty margin instead of cutting the headline in half.
+ */
+export function frameSentence(frame: Omit<FrameSpec, 'sentence'>, choice: ProviderRatioChoice): string {
+  const base =
+    `Compose the whole design for a ${frame.ratio} frame, ${frame.width} by ${frame.height} pixels`;
+  const placement =
+    frame.ratio === '1:1'
+      ? ' — a square that fills a grid tile or carousel.'
+      : frame.ratio === '4:5'
+        ? ' — taller than a square, shorter than a story.'
+        : frame.ratio === '9:16'
+          ? ' — a full-screen phone frame.'
+          : ' — a wide landscape frame.';
+  if (choice.retained >= 0.999) {
+    return `${base}${placement} Leave nothing outside this frame and crop nothing at the edges.`;
+  }
+  const margin = Math.max(1, Math.round(choice.trimEachSidePercent + 1));
+  return (
+    `${base}${placement} ` +
+    `The canvas you are drawing on is ${choice.providerRatio}, so the finished image will be trimmed ` +
+    `by about ${margin}% at each end of the longer axis. Keep that margin empty: no text, no price, ` +
+    `no logo, no face may sit within ${margin}% of the top or bottom edge (or of the left or right ` +
+    'edge, for a landscape frame). The headline, price badge and call to action must all sit inside ' +
+    'the centred safe area, well clear of those margins.'
+  );
+}
 
 /** The ratio used when nobody chose one. 4:5 is the feed unit, so it is the safe default. */
 export const DEFAULT_IMAGE_RATIO: OfferedImageRatio = '4:5';
@@ -127,6 +218,17 @@ export function normaliseImageRatio(value: unknown): OfferedImageRatio {
   return DEFAULT_IMAGE_RATIO;
 }
 
+/**
+ * The frame for every offered ratio, with its sentence built from the canvas the provider will
+ * actually generate on. Computed once at module load; `providerRatioFor` is pure, so this is stable.
+ */
+export const FRAME_BY_RATIO: Readonly<Record<OfferedImageRatio, FrameSpec>> = Object.fromEntries(
+  OFFERED_IMAGE_RATIOS.map((ratio) => {
+    const base = FRAMES[ratio];
+    return [ratio, { ...base, sentence: frameSentence(base, providerRatioFor(ratio)) }];
+  }),
+) as Readonly<Record<OfferedImageRatio, FrameSpec>>;
+
 /** The frame sentence for a ratio. Never throws — see `normaliseImageRatio`. */
 export function frameSentenceFor(ratio: unknown): string {
   return FRAME_BY_RATIO[normaliseImageRatio(ratio)].sentence;
@@ -155,22 +257,27 @@ export function withFrameSentence(prompt: string, ratio: unknown): string {
 /**
  * The one function a payload builder calls.
  *
- * Returns both halves of the decision together, because sending `auto` without the sentence is
- * exactly the bug this file exists to prevent: the model then composes to its own default and
- * the operator silently gets a ratio they did not choose.
+ * Returns the ratio to send AND the prompt to send, together, because those two are one decision:
+ * a concrete `aspect_ratio` without the safe-area sentence crops the design, and the sentence
+ * without a concrete ratio is the bug that turned 4:5 into a 1:1 square.
  */
 export function providerImageRequest(prompt: string, ratio: unknown): {
-  aspectRatio: typeof PROVIDER_ASPECT_RATIO;
+  /** The `aspect_ratio` to send. A real member of the provider's enum — never `auto`. */
+  aspectRatio: ProviderAspectRatio;
   prompt: string;
   ratio: OfferedImageRatio;
   frame: FrameSpec;
+  /** How much of the generated image survives the crop to the target frame. */
+  provider: ProviderRatioChoice;
 } {
   const resolved = normaliseImageRatio(ratio);
+  const choice = providerRatioFor(resolved);
   return {
-    aspectRatio: PROVIDER_ASPECT_RATIO,
+    aspectRatio: choice.providerRatio,
     prompt: withFrameSentence(prompt, resolved),
     ratio: resolved,
     frame: FRAME_BY_RATIO[resolved],
+    provider: choice,
   };
 }
 

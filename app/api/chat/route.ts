@@ -718,11 +718,18 @@ ${singleLogo ? `- IMAGE 2 is the official business logo: Place it cleanly in an 
         imageField = 'image_input';
     }
 
-    // Every offered ratio goes to the provider as `auto`, with the ratio stated in words in the
-    // prompt. The Flare image models carry no 4:5 enum, and the old "ask for 3:4 instead" was
-    // never followed by a crop — so a 4:5 creative silently shipped at 3:4.
-    // lib/agent/media-ratios.ts is the single owner of that rule.
+    // The provider gets a REAL ratio from its own enum — never `auto`, which it resolves to a 1:1
+    // square (that is how a 4:5 creative came back square and then had 20% of its width sliced off
+    // by the crop). `providerImageRequest` picks the supported ratio that survives the crop to the
+    // requested frame best, and adds the prompt sentence that reserves the margins the crop takes.
+    // lib/agent/media-ratios.ts owns that decision, and the ratios it can return are the enum
+    // published for this model.
     const framed = providerImageRequest(finalImagePrompt, aspectRatio);
+    logToFile(
+      `FRAME: asked ${framed.ratio} -> provider ${framed.aspectRatio} ` +
+        `(keeps ${(framed.provider.retained * 100).toFixed(1)}% of the image, trims ` +
+        `${framed.provider.trimEachSidePercent.toFixed(1)}% each side)`,
+    );
 
     let payload: any = {
       "model": kieModel,
@@ -756,12 +763,17 @@ ${singleLogo ? `- IMAGE 2 is the official business logo: Place it cleanly in an 
     } catch (primaryError: any) {
         logToFile(`FAILOVER TRIGGERED: ${primaryError.message}. Switching to the image text-to-image route (${MEDIA_MODELS.image.id})...`);
         
-        // FAILOVER: Fall back to text-to-image if image fetch failed on primary model
+        // FAILOVER: fall back to text-to-image if the reference fetch failed on the primary model.
+        //
+        // This used to resend the RAW ratio (`4:5`) and the UNFRAMED prompt. `4:5` is not in this
+        // model's enum, so the failover could not have succeeded for the default ratio either — and
+        // when it did run on a ratio it happened to accept, it silently dropped the frame sentence.
+        // Both payloads are now built from the same decision.
         const failoverPayload = {
             model: MEDIA_MODELS.image.id,
             input: {
-                prompt: finalImagePrompt,
-                aspect_ratio: aspectRatio,
+                prompt: framed.prompt,
+                aspect_ratio: framed.aspectRatio,
                 resolution: "1K",
                 output_format: "png"
             }

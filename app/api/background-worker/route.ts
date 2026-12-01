@@ -22,7 +22,13 @@ export async function POST(req: Request) {
     try {
         const body = await req.json();
         // Accept either payload (from Products) OR existingTaskId (from Creation Chat)
-        const { userId, propId, propertyTitle, payload, existingTaskId, existingCaption, batchId } = body;
+        //
+        // `ratio` is optional and is what makes the asset this worker PERSISTS match the one the
+        // Creation tab shows. The tab polls /api/check-status with the ratio it asked for, so the
+        // image in the chat is cropped to that frame — while this worker used to store the provider's
+        // raw output, so the same creative appeared at a different shape in Assets. Passing the ratio
+        // through means check-status does the framing once and both surfaces show one image.
+        const { userId, propId, propertyTitle, payload, existingTaskId, existingCaption, batchId, ratio } = body;
 
         // Authenticate the caller and authorise the account the work is billed
         // and written to. `userId` arrives in the body, and the asset row below
@@ -139,7 +145,10 @@ export async function POST(req: Request) {
                             'Content-Type': 'application/json',
                             'Cookie': cookieHeader 
                         },
-                        body: JSON.stringify({ taskId })
+                        // The ratio travels with the poll: check-status is where the delivered frame
+                        // is made true (lib/media/frame), so the URL this worker stores is already
+                        // the right shape instead of the provider's raw canvas.
+                        body: JSON.stringify(ratio ? { taskId, ratio } : { taskId })
                     });
                     const checkData = await checkResponse.json();
 
