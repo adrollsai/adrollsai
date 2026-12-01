@@ -85,7 +85,20 @@ export async function POST(request: NextRequest) {
       supabase: supabaseAdmin,
       userId: user.id,
       phone: digits,
-      objective: 'This is a short test call from Nobogent. Ask the person whether the voice sounded clear, then end the call politely.',
+      objective: (() => {
+      /**
+       * THE SCRIPT IS THE CALLER'S, WHEN THERE IS ONE.
+       *
+       * This was a hardcoded string — "ask whether the voice sounded clear" — so a caller could pass a real
+       * script and have it silently ignored. That is exactly what happened on the first webinar test call:
+       * the objective asked for attendance confirmation for the 7:30 PM session and the line about the
+       * joining link arriving by email, and the call asked whether the voice was clear instead.
+       */
+      const asked = String(body?.objective ?? body?.script ?? '').trim();
+      return asked.length >= 20
+        ? asked.slice(0, 1200)
+        : 'This is a short test call from Nobogent. Ask the person whether the voice sounded clear, then end the call politely.';
+    })(),
       // Capped and concrete: the bridge builds its greeting from this, and a long sentence produced a
       // 25-second opener that got barged over.
       reason: 'your Nobogent test call',
