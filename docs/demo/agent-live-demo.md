@@ -189,10 +189,11 @@ rather than in the chat.
 | **Email** | `demo@nobogent.com` |
 | **Password** | `DemoNobogent#2026` |
 | **Business** | Skyline Realty Demo — fictional developer, Mohali / Zirakpur / Derabassi |
-| **Credits** | 20,000 AI + 2,000 calling |
+| **Credits** | 50,000 AI + 5,000 calling |
 | **Catalogue** | 6 projects with real facts and generated photographs (Rs 48 L – Rs 2.4 Cr) |
 | **CRM** | 12 leads across stages, 2 team members, activity history, one unassigned pile |
 | **WhatsApp** | shared platform number attached — nothing sends without your approval |
+| **Plan** | enterprise / active until 1 Dec 2027 (activated, not a null-plan account) |
 | **Meta** | deliberately NOT connected |
 
 `npm run proof:demo-account` re-seeds it (idempotent, and it never overwrites the photographs), and
