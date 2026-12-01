@@ -437,9 +437,32 @@ export interface ApprovedAction {
  * right tile.
  */
 export function supabaseApprovalStore(supabase: any, userId: string, sessionId?: string): ApprovalStore {
+  /**
+   * THE APPROVAL LEDGER IS WRITTEN BY THE SERVER, ALWAYS.
+   *
+   * An `agent_events` row with status `approved` IS the permission every spend path reads, so that table is
+   * service-role-write-only (migration 20261201000100). This store used to write with whatever client the
+   * caller passed in — and the chat route passes the OWNER'S session client, so every `ask`/approval step
+   * failed with "could not record the approval request": measured 1 Dec, a request to pause a live campaign
+   * ran 60+ steps and could not even file its own approval.
+   *
+   * So the client is chosen here, not by the caller: the service key when it is available (every server path),
+   * and the passed client only as a last resort so a test double still works.
+   */
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const serviceUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  let db: any = supabase;
+  if (serviceKey && serviceUrl) {
+    try {
+      const { createClient } = require('@supabase/supabase-js');
+      db = createClient(serviceUrl, serviceKey, { auth: { persistSession: false } });
+    } catch {
+      db = supabase;
+    }
+  }
   return {
     async approved(actionType) {
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from('agent_events')
         .select('payload, status, created_at')
         .eq('user_id', userId)
@@ -473,7 +496,7 @@ export function supabaseApprovalStore(supabase: any, userId: string, sessionId?:
      */
     async consumeApproval(actionId) {
       try {
-        await supabase
+        await db
           .from('agent_events')
           .update({ status: 'used', updated_at: new Date().toISOString() })
           .eq('user_id', userId)
@@ -509,7 +532,7 @@ export function supabaseApprovalStore(supabase: any, userId: string, sessionId?:
         if (wanted.length > 24) {
           try {
             const since = new Date(Date.now() - 30 * 60_000).toISOString();
-            const { data: open } = await supabase
+            const { data: open } = await db
               .from('agent_events')
               .select('payload')
               .eq('user_id', userId)
@@ -532,7 +555,7 @@ export function supabaseApprovalStore(supabase: any, userId: string, sessionId?:
         }
 
         const actionId = 'act_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-6);
-        const { error } = await supabase.from('agent_events').insert({
+        const { error } = await db.from('agent_events').insert({
           user_id: userId,
           event_type: 'PENDING_ACTION_APPROVAL',
           status: 'pending',
