@@ -458,6 +458,15 @@ export function useHarnessSession(impersonateId?: string | null): UseHarnessSess
             impersonate: impersonateId || undefined,
           }),
         });
+        /**
+         * An answer that needed no run: the log already holds the reply, so reload the projection instead of
+         * waiting for a worker that was never started. Without this the screen simply stayed blank.
+         */
+        if (body.answeredByFastLane) {
+          await openSession(sessionId);
+          setError(null);
+          return null;
+        }
         const run = body.run as RunSummary;
         setActiveRun(run);
         setError(null);

@@ -133,6 +133,46 @@ export async function POST(req: Request) {
     })();
   }
 
+  /**
+   * THE FAST LANE, ON THE PATH THE BROWSER ACTUALLY USES.
+   *
+   * This route is what a normal message in the web app posts to, and a worker advances the run. The shortcut
+   * was first put in /api/agent/v3/chat — the streaming fallback — so the owner's tab never reached it while a
+   * direct probe did. Then it was put in the worker, which answered into the log that the browser only reads
+   * through a stream that had already closed: a blank screen.
+   *
+   * Here it answers BEFORE a run is queued: the question and the answer are both written to the log, and the
+   * response says `answeredByFastLane` so the client reloads the projection instead of waiting for a run that
+   * will never exist. Three tables reads instead of three minutes.
+   */
+  if (message) {
+    try {
+      const { answerWithoutWorkspace } = await import('@/lib/agent/engine/fast-lane');
+      const { createClient: createAdminForLane } = await import('@supabase/supabase-js');
+      const laneDb = createAdminForLane(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } },
+      );
+      const fast = await answerWithoutWorkspace({ supabase: laneDb as any, userId: actingUserId, prompt: message });
+      if (fast) {
+        await appendEvents(supabase, sessionId, [
+          createEvent('assistant.text', { id: 'a_' + Date.now().toString(36), text: fast.text }),
+        ]);
+        console.log(`[runs] fast lane "${fast.door}" answered ${message.slice(0, 40)} without a workspace`);
+        return NextResponse.json({
+          ok: true,
+          answeredByFastLane: true,
+          door: fast.door,
+          sessionId,
+          text: fast.text,
+        });
+      }
+    } catch (laneErr: any) {
+      console.warn('[runs] fast lane skipped:', laneErr?.message || laneErr);
+    }
+  }
+
   const goal = typeof body.goal === 'string' && body.goal.trim() ? body.goal.trim() : message;
 
   // A run with no instruction is unrunnable: the worker rebuilds the conversation from the
