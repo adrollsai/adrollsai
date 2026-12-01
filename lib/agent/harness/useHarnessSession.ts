@@ -239,6 +239,28 @@ export function useHarnessSession(impersonateId?: string | null): UseHarnessSess
 
   const createSession = useCallback(
     async (opts?: { title?: string; workspaceId?: string }) => {
+      /**
+       * THE SIDEBAR SHOWS THE NEW SESSION IMMEDIATELY.
+       *
+       * "New session" used to do nothing visible until two round trips had finished (create, then open), so the
+       * button read as dead and people pressed it again — which is how one click became three sessions. A
+       * placeholder is inserted now and replaced by the real row when the server answers; if the create fails
+       * the placeholder is removed, so the sidebar never claims a session that does not exist.
+       */
+      const placeholderId = `pending-${Date.now()}`;
+      setSessions((prev) => [
+        {
+          id: placeholderId,
+          title: opts?.title || 'New session',
+          workspaceId: opts?.workspaceId || 'default',
+          status: 'idle',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          pending: true,
+        } as any,
+        ...prev,
+      ]);
+      setActiveId(placeholderId);
       try {
         const body = await jsonFetch(withImp('/api/agent/v2/sessions'), {
           method: 'POST',
@@ -248,7 +270,7 @@ export function useHarnessSession(impersonateId?: string | null): UseHarnessSess
           }),
         });
         const summary = body.session as HarnessSessionSummary;
-        setSessions((prev) => [summary, ...prev]);
+        setSessions((prev) => [summary, ...prev.filter((s) => s.id !== placeholderId)]);
         setActiveId(summary.id);
         setState(null);
         lastSeqRef.current = 0;
@@ -261,6 +283,7 @@ export function useHarnessSession(impersonateId?: string | null): UseHarnessSess
         setError(null);
         return summary.id;
       } catch (err: any) {
+        setSessions((prev) => prev.filter((s) => s.id !== placeholderId));
         setError(err?.message || 'Could not create session');
         return null;
       }

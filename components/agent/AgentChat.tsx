@@ -672,6 +672,15 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
    * any other.
    */
   const [staged, setStaged] = useState<{ id: string; text: string }[]>([]);
+  /**
+   * THE OWNER'S OWN MESSAGE, ON SCREEN BEFORE ANY SERVER ROUND TRIP.
+   *
+   * The transcript is a projection of the event log, so a typed message could not appear until the server had
+   * created the session, written the row and the projection came back — measured in a real browser as four to
+   * five seconds of a screen that looked frozen after Enter. This holds the text locally and appends it to the
+   * transcript immediately; it is dropped the moment the real item arrives from the log, so it never duplicates.
+   */
+  const [pendingUser, setPendingUser] = useState<{ id: string; text: string } | null>(null);
   const handleSendRef = useRef<(text?: string) => Promise<void>>(async () => {});
 
   // Two-step delete confirmation: holds the id awaiting a second click.
@@ -1324,6 +1333,8 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
     const sentText = fullPrompt;
     setInput('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    // Show it before anything is written down: the log catches up within a second and this is dropped then.
+    setPendingUser({ id: `pending-${Date.now()}`, text: fullPrompt });
 
     // ── durable log ──────────────────────────────────────────────────────
     // Ensure a real session exists BEFORE the request so the turn has somewhere
@@ -2449,7 +2460,19 @@ export default function AgentChat({ impersonateId, impersonatedName }: AgentChat
               // stream. On finish the projection is reloaded and replaces it.
               <>
                 <HarnessTranscript
-                  items={projected?.items ?? []}
+                  items={[
+                    ...(projected?.items ?? []),
+                    /**
+                     * The owner's message, shown while the log catches up. Dropped as soon as the projection
+                     * carries the same text, so the bubble never appears twice.
+                     */
+                    ...(pendingUser &&
+                    !(projected?.items ?? []).some(
+                      (item: any) => item.kind === 'user' && String(item.text || '').trim() === pendingUser.text.trim(),
+                    )
+                      ? [{ kind: 'user' as const, id: pendingUser.id, text: pendingUser.text }]
+                      : []),
+                  ]}
                   onOptionSelect={handleSend}
                   onResume={handleSend}
                   activeApprovalId={pendingApproval?.actionId ?? null}
