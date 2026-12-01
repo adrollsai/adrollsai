@@ -68,7 +68,7 @@ console.log(`problems: ${plan.problems.length ? plan.problems.join(' | ') : 'non
 console.log('planned actions:');
 for (const a of plan.actions) {
   console.log(
-    `  ${String(a.kind).padEnd(9)} delay=${String(a.delayMinutes ?? '-').padEnd(6)} before=${String(a.beforeEventMinutes ?? '-').padEnd(5)} ` +
+    `  ${String(a.kind).padEnd(9)} delay=${String((a as any).delayMinutes ?? (a as any).seconds ?? '-').padEnd(6)} before=${String((a as any).beforeEventMinutes ?? '-').padEnd(5)} ` +
       `template=${String((a as any).templateName ?? '-').padEnd(16)} text=${String((a as any).text ?? '-').slice(0, 40)}`,
   );
 }

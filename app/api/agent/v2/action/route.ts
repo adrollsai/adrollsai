@@ -68,6 +68,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    /**
+     * THE DECISION IS WRITTEN BY THE SERVER, NOT BY THE CALLER'S TOKEN.
+     *
+     * An `agent_events` row with status `approved` IS the permission the whole review gate reads. If the
+     * same credential the agent holds can write that status, the gate can be satisfied by the thing it is
+     * meant to constrain — and measured on 1 Dec, it could: a user token, and the anon key that ships in
+     * the browser, could insert an `approved` row directly. Those tables are service-role-write-only now,
+     * so this route authorises the human above and then writes the decision with the service key.
+     */
+    const { createClient: createAdminClient } = await import('@supabase/supabase-js');
+    const admin = createAdminClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { persistSession: false } },
+    );
+
     const { actionId, decision } = await req.json();
 
     if (!actionId || !['approved', 'rejected'].includes(decision)) {
@@ -86,7 +102,7 @@ export async function POST(req: Request) {
       user.email === 'rchopra489@gmail.com';
 
     // Find the pending action event
-    let query = supabase
+    let query = admin
       .from('agent_events')
       .select('*')
       .eq('event_type', 'PENDING_ACTION_APPROVAL')
@@ -110,7 +126,7 @@ export async function POST(req: Request) {
        * row stayed `pending` — the card said cancelled and the gate still held the step. The row's new state is now read
        * back and reported, and only a row that is genuinely decided counts as success.
        */
-      const { error: rejectError } = await supabase
+      const { error: rejectError } = await admin
         .from('agent_events')
         .update({
           status: 'rejected',
@@ -119,7 +135,7 @@ export async function POST(req: Request) {
         .eq('id', event.id)
         .eq('status', 'pending');
 
-      const { data: afterReject } = await supabase
+      const { data: afterReject } = await admin
         .from('agent_events')
         .select('status')
         .eq('id', event.id)
@@ -147,7 +163,7 @@ export async function POST(req: Request) {
     const actionType = String(event.payload?.actionType ?? 'custom');
     const outcome = approvalOutcome(actionType);
 
-    await supabase
+    await admin
       .from('agent_events')
       .update({ status: outcome.status, updated_at: new Date().toISOString() })
       .eq('id', event.id);
