@@ -283,7 +283,9 @@
     "proof:lead-trigger": "esbuild scripts/probe-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-lead-trigger.mjs --log-level=warning && node --env-file=.env.local .tmp-lead-trigger.mjs",
     "proof:form-lead": "esbuild scripts/probe-form-lead.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-form-lead.mjs --log-level=warning && node --env-file=.env.local .tmp-form-lead.mjs",
     "proof:demo-account": "esbuild scripts/seed-demo-account.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-seed-demo.mjs --log-level=warning && node --env-file=.env.local .tmp-seed-demo.mjs",
-    "proof:quickstart": "esbuild scripts/probe-quickstart.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-quickstart.mjs --log-level=warning && node --env-file=.env.local .tmp-quickstart.mjs"
+    "proof:quickstart": "esbuild scripts/probe-quickstart.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-quickstart.mjs --log-level=warning && node --env-file=.env.local .tmp-quickstart.mjs",
+    "proof:demo-portal": "esbuild scripts/seed-demo-portal.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-seed-portal.mjs --log-level=warning && node --env-file=.env.local .tmp-seed-portal.mjs",
+    "proof:demo-images": "esbuild scripts/fill-demo-images.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-demo-images.mjs --log-level=warning && node --env-file=.env.local .tmp-demo-images.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",
