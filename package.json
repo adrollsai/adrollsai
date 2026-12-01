@@ -281,7 +281,9 @@
     "verify:automation-consent": "esbuild scripts/verify-automation-consent.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-auto-consent.mjs --log-level=warning && node .tmp-verify-auto-consent.mjs",
     "verify:lead-trigger": "esbuild scripts/verify-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-lead-trigger.mjs --log-level=warning && node .tmp-verify-lead-trigger.mjs",
     "proof:lead-trigger": "esbuild scripts/probe-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-lead-trigger.mjs --log-level=warning && node --env-file=.env.local .tmp-lead-trigger.mjs",
-    "proof:form-lead": "esbuild scripts/probe-form-lead.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-form-lead.mjs --log-level=warning && node --env-file=.env.local .tmp-form-lead.mjs"
+    "proof:form-lead": "esbuild scripts/probe-form-lead.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-form-lead.mjs --log-level=warning && node --env-file=.env.local .tmp-form-lead.mjs",
+    "proof:demo-account": "esbuild scripts/seed-demo-account.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-seed-demo.mjs --log-level=warning && node --env-file=.env.local .tmp-seed-demo.mjs",
+    "proof:quickstart": "esbuild scripts/probe-quickstart.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-quickstart.mjs --log-level=warning && node --env-file=.env.local .tmp-quickstart.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",

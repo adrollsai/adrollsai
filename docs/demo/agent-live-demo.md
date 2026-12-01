@@ -178,3 +178,48 @@ rather than in the chat.
 > "This is not a chat window with an assistant in it. It has the account's own login, it reads the real
 > catalogue and the real delivery data, and it either finishes the job or tells you why it cannot. Watch it
 > answer the question your support inbox has been getting all week."
+
+---
+
+## 6. The demo account
+
+| | |
+|---|---|
+| **URL** | https://app.pipixel.io |
+| **Email** | `demo@nobogent.com` |
+| **Password** | `DemoNobogent#2026` |
+| **Business** | Skyline Realty Demo — fictional developer, Mohali / Zirakpur / Derabassi |
+| **Credits** | 20,000 AI + 2,000 calling |
+| **Catalogue** | 6 projects with real facts and generated photographs (Rs 48 L – Rs 2.4 Cr) |
+| **CRM** | 12 leads across stages, 2 team members, activity history, one unassigned pile |
+| **WhatsApp** | shared platform number attached — nothing sends without your approval |
+| **Meta** | deliberately NOT connected |
+
+`npm run proof:demo-account` re-seeds it (idempotent, and it never overwrites the photographs), and
+`npm run proof:quickstart` rehearses the six welcome cards against it, printing calls, seconds and the first
+line of each answer.
+
+### What each card does on THIS account, measured
+
+| Card | Measured | On the demo account |
+|---|---|---|
+| Team performance | 131 s, 20 calls | Names who is sitting on leads |
+| Hot leads | 190 s, 25 calls | Ranks the twelve demo leads with reasons |
+| Whole business | 195 s, 22 calls | The full picture, with no ad spend to report |
+| Campaign performance | ~142 s | One line: Meta is not connected, here is what to connect |
+| WhatsApp broadcast | ~175 s | Prepares a real plan from the demo audience, then waits for approval |
+| Meta ad campaign | ~360 s | Same as campaign performance, but slow: it reads the launch path before concluding |
+
+**For a live call, tap Team performance, Hot leads and Whole business.** The two Meta cards are honest but
+their answer is "connect your Meta account", which is not the story you are telling. The broadcast card is
+safe — it prepares a plan and stops at the approval.
+
+### Things this account is good for showing
+
+- **A creative made from the catalogue.** Ask for a poster for "Skyline Heights, Zirakpur": the price, the
+  location and the photograph come out of the catalogue row, not out of the prompt. About 8 credits, 4–6 min.
+- **The fact guardrail.** Ask for a poster that states a price it was not given and it refuses to invent one,
+  naming the number it could not verify. That guardrail rejected one of my own seed briefs ("three sides
+  open"), which is how I know it works.
+- **The approval gate.** Every WhatsApp send, ad launch and video render asks first, names the cost, and
+  spends one "yes" on one action.
