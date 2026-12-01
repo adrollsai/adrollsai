@@ -79,12 +79,34 @@ export function classifyFastLane(prompt: string): FastAnswer['door'] | null {
 const money = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : `₹${Math.round(Number(n)).toLocaleString('en-IN')}`;
 
+/**
+ * A count that cannot sink the whole answer.
+ *
+ * The door runs a dozen counts in parallel. `Promise.all` means ONE slow or failing query throws away the whole
+ * fast lane and the turn silently falls back to the 100-second engine path — measured 1 Dec: the same question
+ * answered in 3 s once and took 16 tool calls a minute later, which is exactly what a silent fallback looks
+ * like. Every count is settled independently now, and a figure that cannot be read is reported as unknown
+ * rather than as zero or as a reason to give up.
+ */
 async function count(supabase: SupabaseClient, table: string, userId: string, apply?: (q: any) => any) {
-  let query = supabase.from(table).select('id', { count: 'exact', head: true }).eq('user_id', userId);
-  if (apply) query = apply(query);
-  const { count: value } = await query;
-  return value ?? 0;
+  try {
+    let query = supabase.from(table).select('id', { count: 'exact', head: true }).eq('user_id', userId);
+    if (apply) query = apply(query);
+    const { count: value, error } = await query;
+    if (error) {
+      console.warn(`[fast-lane] count failed on ${table}: ${error.message}`);
+      return null;
+    }
+    return value ?? 0;
+  } catch (err: any) {
+    console.warn(`[fast-lane] count threw on ${table}: ${err?.message || err}`);
+    return null;
+  }
 }
+
+/** "· " separated pieces that skip an unreadable figure instead of printing a lie. */
+const figured = (label: string, value: number | null, suffix = ''): string | null =>
+  value === null ? null : `${label} ${value}${suffix}`;
 
 /**
  * Business, catalogue, pipeline and delivery in one answer — the "where do I stand" question.
@@ -115,7 +137,7 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
   const accounted = Object.values(stages).reduce((a, b) => a + b, 0);
   if (Number(totalLeads) > accounted) stages['other stages'] = Number(totalLeads) - accounted;
 
-  const total = Number(totalLeads);
+  const total = Number(totalLeads ?? 0);
   const catalogue = (properties ?? []) as any[];
   /**
    * Brochure prices are written "₹82 L" and "₹1.24 Cr", so reading the digits alone turned ₹1.05 Cr into "₹1"
@@ -136,7 +158,7 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
     return money(rupees);
   };
   const prices = catalogue.map((p) => toRupees(p.price)).filter((n) => n > 0);
-  const connected = Number(callsConnected);
+  const connected = Number(callsConnected ?? 0);
 
   const lines: string[] = [];
   lines.push(`**${profile?.business_name ?? 'This account'}**${profile?.industry ? ` — ${profile.industry}` : ''}`);
@@ -149,7 +171,7 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
     .map(([stage, n]) => `${stage} ${n}`)
     .join(' · ');
   if (stageLine) lines.push(`**Pipeline:** ${stageLine}`);
-  lines.push(`**Calls logged:** ${Number(callsTotal)}${connected ? `, ${connected} connected` : ''}`);
+  lines.push(`**Calls logged:** ${Number(callsTotal ?? 0)}${connected ? `, ${connected} connected` : ''}`);
   const { data: broadcastRows } = await supabase
     .from('whatsapp_broadcasts')
     .select('title, status, total_recipients, sent_count, failed_count, created_at')
