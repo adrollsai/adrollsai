@@ -64,6 +64,8 @@ import {
   type LedgerReader,
 } from '../lib/automation/credit-reconcile';
 import * as creditReconcile from '../lib/automation/credit-reconcile';
+import fs from 'node:fs';
+import path from 'node:path';
 import { CREDIT_COSTS } from '../utils/credits';
 
 let pass = 0;
@@ -265,8 +267,8 @@ function checkTiers() {
 
   const capacity = tierCapacity(tierById('growth')!);
   check(
-    '5,000 credits is 500 images, 100 video chunks (1,500 s) and 1,000 call minutes',
-    capacity.images === 500 && capacity.videoChunks === 100 && capacity.videoSeconds === 1500 && capacity.callMinutes === 1000,
+    '5,000 credits is 500 images, 100 video chunks (1,500 s) and 1,250 call minutes — at 4 a minute',
+    capacity.images === 500 && capacity.videoChunks === 100 && capacity.videoSeconds === 1500 && capacity.callMinutes === 1250,
     `${capacity.images} images / ${capacity.videoSeconds}s video / ${capacity.callMinutes} min`,
   );
   check(
@@ -301,6 +303,61 @@ function checkTiers() {
     'a top-up never beats the plan rate',
     topUpRatePaisePerCredit() === paisePerCredit(tierById(RECOMMENDED_TIER_ID)!),
     `${topUpRatePaisePerCredit()} paise per credit`,
+  );
+
+  /**
+   * TWO DECISIONS THAT MUST NOT DRIFT BACK (owner, 1 Dec).
+   *
+   * 1. **No per-message price.** The client's WhatsApp Business account pays Meta directly, on their own
+   *    bill. Both places that used to charge ₹0.10 of "cost" per message — the manual send in
+   *    `app/api/whatsapp/chat` and the automated reminder cron — billed the same message twice and put our
+   *    margin on somebody else's invoice. The price constants are gone; this is the ratchet.
+   * 2. **A call minute is 4 credits**, which is what the live path actually charges (1 credit for a
+   *    started minute + 0.05/second). The constant said 5, so the pricing card promised one thing and the
+   *    ledger did another.
+   */
+  check(
+    'no WhatsApp message carries a credit price',
+    !('WHATSAPP_INBOUND' in CREDIT_COSTS) && !('WHATSAPP_OUTBOUND' in CREDIT_COSTS),
+    'Meta bills the client directly on their own WABA, so a per-message credit is a second bill',
+  );
+  {
+    const chargedPerMessage: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (/^(node_modules|\.next|\.git|out|scripts)$/.test(entry.name)) continue;
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(p);
+        // `utils/credits.ts` DEFINES the helper and its category union; it cannot charge anybody itself.
+        else if (/\.(ts|tsx)$/.test(entry.name) && !p.endsWith(path.join('utils', 'credits.ts'))) {
+          const src = fs.readFileSync(p, 'utf8');
+          for (const m of src.matchAll(/deductCredits(?:ByCost)?\([\s\S]{0,320}?'whatsapp'/g)) {
+            chargedPerMessage.push(p.replace(process.cwd() + path.sep, ''));
+          }
+        }
+      }
+    };
+    walk(process.cwd());
+    check(
+      'and nothing in app/ or lib/ deducts credits under the whatsapp category',
+      chargedPerMessage.length === 0,
+      [...new Set(chargedPerMessage)].slice(0, 3).join(' | ') || 'clean',
+    );
+  }
+  check(
+    'a connected call minute is 4 credits',
+    CREDIT_COSTS.VOICE_CALL_MINUTE === 4,
+    `${CREDIT_COSTS.VOICE_CALL_MINUTE} credits/minute`,
+  );
+  check(
+    'which is exactly what the live path charges: 1 per started minute + 0.05/second',
+    1 + 0.05 * 60 === CREDIT_COSTS.VOICE_CALL_MINUTE,
+    `1 + 60 x 0.05 = ${1 + 0.05 * 60}`,
+  );
+  check(
+    'and the capacity view moved with it, so no plan promises more minutes than it sells',
+    tierCapacity(tierById('growth')!).callMinutes === 1250,
+    `${tierCapacity(tierById('growth')!).callMinutes} minutes on 5,000 credits`,
   );
   check(
     'a ₹100 top-up is 50 credits, and a part credit is not sold',

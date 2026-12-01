@@ -315,7 +315,7 @@ export async function POST(req: Request) {
         }
 
         // Pre-flight credits check (manual outbound message = Rs. 0.10 cost * 2x markup = 0.2 credits)
-        const { hasEnoughCredits, deductCreditsByCost } = await import('@/utils/credits')
+        const { hasEnoughCredits } = await import('@/utils/credits')
         const hasCredits = await hasEnoughCredits(supabaseAdmin, ownerUserId, 0.2)
         if (!hasCredits) {
             return NextResponse.json({ error: 'Insufficient credits. Please top up your Nobo Credits to send WhatsApp messages.' }, { status: 402 })
@@ -530,14 +530,16 @@ export async function POST(req: Request) {
             }, { status: 400 })
         }
 
-        // Deduct manual sending credits (Rs. 0.10 cost = 2 credits)
-        await deductCreditsByCost(
-            supabaseAdmin,
-            ownerUserId,
-            0.10,
-            'whatsapp',
-            `Manual WhatsApp outbound message to ${chat.recipient_name || 'Prospect'} (${cleanRecipient})`
-        )
+        /**
+         * NO CHARGE FOR THE MESSAGE ITSELF.
+         *
+         * This used to deduct ₹0.10 of cost (0.2 credits) for every manual send. But the WhatsApp Business
+         * account is the client's own: Meta bills THEM, at Meta's rate, on their own bill. Charging again
+         * here was putting our margin on somebody else's invoice — a credit line for a message the
+         * customer had already paid for. Removed on the owner's instruction (1 Dec).
+         *
+         * The AI reply *generation* is still metered, because those tokens are ours.
+         */
 
         // Save to whatsapp_messages — use resolved template text if available
         let logText = templateName 

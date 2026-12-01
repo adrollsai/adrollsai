@@ -1213,9 +1213,16 @@ export async function POST(request: Request) {
                                     }
                                     botResponseText = (botResponseText || '').trim() || "Hi! Your request has been noted.";
                                     // Dynamic billing for owner query
+                                    /**
+                                     * This charges for OUR model tokens (plus a fixed infrastructure base) when the
+                                     * assistant answers the owner on WhatsApp — not for the WhatsApp message, which
+                                     * Meta bills to the client's own account. The category says so now: 'whatsapp'
+                                     * was reading like a per-message fee in the ledger, and there is no per-message
+                                     * fee any more.
+                                     */
                                     const ownerTokensCost = calculateLLMCost(ownerUsage.modelName, ownerUsage.promptTokens, ownerUsage.completionTokens);
                                     const totalOwnerCost = 0.05 + ownerTokensCost; // Rs. 0.05 infra base + LLM cost
-                                    await deductCreditsByCost(supabaseAdmin, matchedProfile.id, totalOwnerCost, 'whatsapp', 'WhatsApp Owner Chat - AI Assistant Query');
+                                    await deductCreditsByCost(supabaseAdmin, matchedProfile.id, totalOwnerCost, 'ai_generation', 'WhatsApp Owner Chat - AI Assistant Query');
                                     
                                     const recipientNumber = cleanFrom;
                                     const whatsappToken = matchedProfile.whatsapp_access_token || matchedProfile.facebook_token || process.env.DEV_WHATSAPP_ACCESS_TOKEN;

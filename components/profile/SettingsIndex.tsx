@@ -165,7 +165,7 @@ export function buildSettingsCategories(opts: { flaggedCount: number }): Setting
         {
           id: 'usage',
           label: 'Track Usage & Quotas',
-          hint: 'Credits spent on images, video, calls and messages',
+          hint: 'Credits spent on images, video and calls',
           icon: <BarChart3 size={18} />,
           href: '/dashboard/usage',
           roles: OWNER_ROLES,

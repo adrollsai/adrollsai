@@ -1,12 +1,28 @@
 import { createClient } from '@supabase/supabase-js'
 
+/**
+ * What each unit costs the customer, in credits (1 credit = ₹1 before GST).
+ *
+ * TWO THINGS ARE DELIBERATELY NOT PRICED HERE.
+ *
+ * 1. **WhatsApp messages.** The client's own WhatsApp Business account pays Meta directly, on their own
+ *    Meta bill, at Meta's own rate. We are not the reseller: adding a per-message price put our margin
+ *    on somebody else's invoice, and it showed up as a line of credits on a bill for a message the
+ *    customer had already paid for. The two constants that used to live here (`WHATSAPP_INBOUND`,
+ *    `WHATSAPP_OUTBOUND`) are gone, and the per-message deductions that used them are gone too.
+ *
+ * 2. **What a message costs us**, which is also nothing — for the same reason.
+ *
+ * `VOICE_CALL_MINUTE` is 4, and that is the number the live path actually charges: 1 credit for a
+ * started minute plus 0.05 credits per second, which is 4 credits for a full minute (measured: a
+ * 6-second call charges 1.3). The old value here was 5, so the pricing card said one thing and the
+ * ledger said another.
+ */
 export const CREDIT_COSTS = {
-  VOICE_CALL_MINUTE: 5,        // 5 credits per minute for connected calls (rounded up to nearest minute)
+  VOICE_CALL_MINUTE: 4,        // 4 credits per connected minute: 1 per started minute + 0.05/second
   VOICE_CALL_UNCONNECTED: 0.02, // 0.02 credits per unconnected attempt (busy, no answer, rejected)
   AI_VIDEO_15SEC_CHUNK: 50,   // 50 credits per 15-second video (e.g. 45s = 150 credits)
   AI_IMAGE_GENERATION: 10,    // 10 credits per image generated
-  WHATSAPP_INBOUND: 0.2,       // Rs. 0.20 priced to customer (2x markup of Rs. 0.10 cost)
-  WHATSAPP_OUTBOUND: 0.4,      // Rs. 0.40 priced to customer (2x markup of Rs. 0.20 cost)
   AI_COPY_GENERATION: 1.0,     // Rs. 1.00 priced to customer (2x markup of Rs. 0.50 cost)
   META_CAMPAIGN_LAUNCH: 10     // Rs. 10.00 priced to customer (2x markup of Rs. 5.00 cost)
 };
@@ -186,11 +202,26 @@ export async function hasEnoughCredits(
  */
 export type CreditPot = 'ai' | 'calling'
 
+/**
+ * Ledger categories.
+ *
+ * `whatsapp` survives for HISTORICAL rows only. Nothing charges under it any more: the client's own WhatsApp
+ * Business account pays Meta for messages, so a per-message credit was a second bill for the same message.
+ * The assistant's own model tokens on a WhatsApp turn are `ai_generation`.
+ */
+export type CreditCategory =
+  | 'calling'
+  | 'whatsapp'
+  | 'ai_generation'
+  | 'campaign_launch'
+  | 'topup'
+  | 'subscription'
+
 export async function deductCredits(
   supabaseAdmin: any,
   userId: string,
   amount: number,
-  category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
+  category: CreditCategory,
   description: string
 ): Promise<boolean> {
   if (amount <= 0) return false
@@ -335,7 +366,7 @@ export async function addCredits(
   supabaseAdmin: any,
   userId: string,
   amount: number,
-  category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
+  category: CreditCategory,
   description: string
 ): Promise<boolean> {
   if (amount <= 0) return false
@@ -445,7 +476,7 @@ export async function deductCreditsByCost(
   supabaseAdmin: any,
   userId: string,
   rupeeCost: number,
-  category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
+  category: CreditCategory,
   description: string
 ): Promise<boolean> {
   if (rupeeCost <= 0) return false;

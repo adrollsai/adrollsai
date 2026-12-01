@@ -173,7 +173,7 @@ Hinglish by default; on-screen text English only.
   decision (**₹9,999 = 5,000 credits**, ₹2.00/credit; Starter ₹4,999 = 1,500 at
   ₹3.33; Scale ₹24,999 = 15,000 at ₹1.67, so a bigger plan is always a better rate).
   `tierCapacity()` reads `CREDIT_COSTS` rather than copying it, so "5,000 credits"
-  is also 500 images / 1,500 s of video / 1,000 call minutes and cannot drift from
+  is also 500 images / 1,500 s of video / 1,250 call minutes and cannot drift from
   the price list. `tierTableProblems()` refuses a table with a misplaced zero
   (credits per ₹100 must stay inside [5, 200]) — my first draft of the table failed
   its own rate rule, which is how the guard earned its place.

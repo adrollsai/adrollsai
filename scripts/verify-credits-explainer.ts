@@ -1,29 +1,31 @@
 /**
- * Can the owner (and the agent) actually find out what 5,000 credits buy?
+ * "What do my 5,000 credits actually buy?" — the sentence the customer reads, proven against the table
+ * that charges them.
  *
- * §3.7 asks for a "what 5,000 credits buys" breakdown. The arithmetic already existed and was correct
- * — `describeTier` renders "₹9,999 — 5,000 credits: 500 images, or 375s of video, or 1000 call minutes"
- * — but nothing customer-facing ever called it; only the admin ledger route did. So the breakdown
- * existed in code and nowhere a person could see it, and the agent had no way to answer the question
- * except by doing the division itself.
+ * WHAT CHANGED AND WHY THIS FILE WAS REWRITTEN
+ * --------------------------------------------
+ * This gate used to build a v2 agent context (`createAgentContext`) and call the `nobogent_credits_explainer`
+ * tool out of it. That whole harness is gone — v2 was replaced by `lib/agent/engine/` — so the gate died on
+ * an import of `next/headers` before it checked anything, for as long as v2 has been gone.
  *
- * This calls the real tool through the real orchestrator and checks the numbers are the real ones,
- * derived from CREDIT_COSTS and the plan table rather than restated here.
+ * The claims worth proving did not change, and neither did the place that answers them: the plan table
+ * (`lib/automation/credit-tiers.ts`) renders the pricing-card sentences, and the credits explainer the agent
+ * calls (`lib/agent/mcp/nobogent_app_mcp.ts`) reads the SAME unit prices from `CREDIT_COSTS`. So this now
+ * asserts the sentences and the source of the prices rather than a dead tool's return value.
  *
- *   npx esbuild scripts/verify-credits-explainer.ts --bundle --platform=node --format=esm \
- *     --packages=external --outfile=.tmp-credits-explainer.mjs && node .tmp-credits-explainer.mjs
+ * It also guards the two pricing decisions of 1 Dec: no per-message credit, and 4 credits a call minute.
  *
- * Read-only. Spends nothing.
+ *   npm run verify:credits-explainer
  */
-import dotenv from 'dotenv';
-import { createClient } from '@supabase/supabase-js';
-import { createAgentContext } from '../lib/agent/orchestrator';
-import { CREDIT_TIERS, RECOMMENDED_TIER_ID, tierCapacity } from '../lib/automation/credit-tiers';
+import fs from 'node:fs';
+import {
+  CREDIT_TIERS,
+  RECOMMENDED_TIER_ID,
+  describeTier,
+  tierById,
+  tierCapacity,
+} from '../lib/automation/credit-tiers';
 import { CREDIT_COSTS } from '../utils/credits';
-
-dotenv.config({ path: '.env.local', quiet: true });
-
-const ORG = '9c0748de-e3da-4ea1-b323-4ce736b5ca7c'; // Procolor, 5,000 credits
 
 let pass = 0;
 let fail = 0;
@@ -37,104 +39,67 @@ const check = (name: string, ok: boolean, detail = '') => {
   }
 };
 
-const sb = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL as string,
-  process.env.SUPABASE_SERVICE_ROLE_KEY as string,
-  { auth: { persistSession: false } },
-);
+const growth = CREDIT_TIERS.find((t) => t.monthlyCredits === 5000)!;
+const sentence = describeTier(growth);
+const capacity = tierCapacity(growth);
 
-// A billing question, so the turn looks like the one that prompts this.
-const ctx = await createAgentContext(sb as any, ORG, {
-  intentText: 'what do my 5000 credits buy, and what does a video cost?',
-});
-const tool = (ctx.tools as any).nobogent_credits_explainer;
+console.log(`\n5,000-credit plan reads:\n  ${sentence}\n`);
 
-check('the explainer is available on a plain billing question', Boolean(tool?.execute));
+check('the 5,000-credit plan exists', Boolean(growth));
+check('the sentence is priced in rupees, not paise', /^₹/.test(sentence), sentence.slice(0, 20));
+check('it states the credits AND what they buy', /5,000 credits/.test(sentence) && /images/.test(sentence));
+check('video is quoted in minutes, not raw seconds', /min of video/.test(sentence), sentence.slice(-60));
 check(
-  'the prompt tells the agent to use it instead of doing the arithmetic',
-  /nobogent_credits_explainer/.test(String(ctx.systemPrompt)) &&
-    /never work that arithmetic out yourself/i.test(String(ctx.systemPrompt)),
-);
-
-if (!tool?.execute) {
-  console.log(`\n${pass} passed, ${fail} failed`);
-  process.exit(1);
-}
-
-const result = await tool.execute({}, {} as any);
-console.log(`\nbalance: ${result?.balance} (known: ${result?.balanceKnown})`);
-console.log('unit prices:', JSON.stringify(result?.unitPrices));
-console.log('this balance buys:', JSON.stringify(result?.thisBalanceBuys));
-for (const plan of result?.plans ?? []) {
-  console.log(`  ${plan.summary}`);
-}
-
-check('the tool succeeds', result?.success === true, String(result?.error ?? ''));
-
-// The prices must be the SAME source of truth as the ledger, not a restatement.
-check(
-  'unit prices come from CREDIT_COSTS',
-  result?.unitPrices?.image === CREDIT_COSTS.AI_IMAGE_GENERATION &&
-    result?.unitPrices?.video15s === CREDIT_COSTS.AI_VIDEO_15SEC_CHUNK &&
-    result?.unitPrices?.callMinute === CREDIT_COSTS.VOICE_CALL_MINUTE &&
-    result?.unitPrices?.copy === CREDIT_COSTS.AI_COPY_GENERATION,
-  JSON.stringify(result?.unitPrices),
-);
-
-check(
-  'it reports every plan in the table',
-  (result?.plans ?? []).length === CREDIT_TIERS.length,
-  `${(result?.plans ?? []).length} of ${CREDIT_TIERS.length}`,
+  'the numbers in the sentence are the table’s numbers, not a second copy',
+  sentence.includes(String(capacity.images)) &&
+    sentence.includes(String(capacity.callMinutes)) &&
+    sentence.includes(String(capacity.videoSeconds / 60)),
+  `${capacity.images} images / ${capacity.videoSeconds / 60} min / ${capacity.callMinutes} min`,
 );
 check(
-  'exactly one plan is marked recommended',
-  (result?.plans ?? []).filter((p: any) => p.recommended).length === 1,
-);
-check(
-  'the recommended plan is the one the code names',
-  (result?.plans ?? []).some((p: any) => p.recommended && p.id === RECOMMENDED_TIER_ID),
+  'exactly one plan is recommended, and it is the one the code names',
+  CREDIT_TIERS.filter((t) => t.recommended).length === 1 && tierById(RECOMMENDED_TIER_ID)?.recommended === true,
   RECOMMENDED_TIER_ID,
 );
+check(
+  'every plan renders a sentence with all three units',
+  CREDIT_TIERS.every((t) => /images/.test(describeTier(t)) && /video/.test(describeTier(t)) && /call minutes/.test(describeTier(t))),
+  `${CREDIT_TIERS.length} plans`,
+);
 
-// The headline case from §3.7: 5,000 credits must state what it buys, and match the table.
-const growth = (result?.plans ?? []).find((p: any) => p.credits === 5000);
-if (growth) {
-  const expected = tierCapacity(CREDIT_TIERS.find((t) => t.monthlyCredits === 5000)!);
-  check(
-    'the 5,000-credit plan states what it buys',
-    growth.includes?.images === expected.images && growth.includes?.videoSeconds === expected.videoSeconds,
-    `${growth.includes?.images} images, ${growth.includes?.videoSeconds}s video, ${growth.includes?.callMinutes} call minutes`,
-  );
-  check(
-    'its summary sentence names images and video in one line',
-    /images/.test(String(growth.summary)) && /video/.test(String(growth.summary)),
-    String(growth.summary).slice(0, 120),
-  );
-  check(
-    'video is quoted in minutes, not raw seconds',
-    /min of video/.test(String(growth.summary)),
-    String(growth.summary).slice(0, 120),
-  );
-  check(
-    'the summary is priced in rupees, not paise',
-    /^₹/.test(String(growth.summary)),
-    String(growth.summary).slice(0, 30),
-  );
-} else {
-  check('a 5,000-credit plan exists to describe', false, 'no tier with 5,000 credits');
-}
+// ── the two decisions of 1 Dec ────────────────────────────────────────────────
+check(
+  'a connected call minute is 4 credits',
+  CREDIT_COSTS.VOICE_CALL_MINUTE === 4,
+  `${CREDIT_COSTS.VOICE_CALL_MINUTE} credits/minute`,
+);
+check(
+  'so 5,000 credits is 1,250 call minutes',
+  capacity.callMinutes === 1250,
+  `${capacity.callMinutes}`,
+);
+check(
+  'and no WhatsApp message is sold at a credit price',
+  !('WHATSAPP_INBOUND' in CREDIT_COSTS) && !('WHATSAPP_OUTBOUND' in CREDIT_COSTS),
+  'the client pays Meta on their own bill',
+);
 
-// An unreadable balance must never be presented as zero.
-if (result?.balance === null) {
-  check('an unreadable balance is labelled unknown, not zero', result?.balanceKnown === false);
-} else {
-  check(
-    'the balance is a real number and what it buys is consistent',
-    typeof result?.balance === 'number' &&
-      result.thisBalanceBuys.images === Math.floor(result.balance / CREDIT_COSTS.AI_IMAGE_GENERATION),
-    `balance ${result?.balance} -> ${result?.thisBalanceBuys?.images} images`,
-  );
-}
+// ── where the agent reads the prices from ─────────────────────────────────────
+const mcp = fs.readFileSync('lib/agent/mcp/nobogent_app_mcp.ts', 'utf8');
+check(
+  'the agent’s credits explainer reads CREDIT_COSTS, so it cannot drift from the ledger',
+  /callMinute: CREDIT_COSTS\.VOICE_CALL_MINUTE/.test(mcp) &&
+    /image: CREDIT_COSTS\.AI_IMAGE_GENERATION/.test(mcp) &&
+    /video15s: CREDIT_COSTS\.AI_VIDEO_15CHUNK|video15s: CREDIT_COSTS\.AI_VIDEO_15SEC_CHUNK/.test(mcp),
+);
+check(
+  'it floors each figure rather than rounding a promise up',
+  /Math\.floor\(balance \/ unitPrices\.image\)/.test(mcp) && /Math\.floor\(balance \/ unitPrices\.callMinute\)/.test(mcp),
+);
+check(
+  'an unreadable balance is reported as unknown, never as zero',
+  /balanceKnown/.test(mcp) && /do not assume zero/i.test(mcp),
+);
 
 console.log(`\n${'='.repeat(64)}\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

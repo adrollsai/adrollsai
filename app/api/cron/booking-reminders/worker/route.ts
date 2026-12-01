@@ -436,17 +436,12 @@ export async function POST(request: NextRequest) {
             description: `⏰ Automated ${reminderType} appointment reminder sent via WhatsApp.`
           })
 
-          // Deduct credits
-          try {
-            const { deductCreditsByCost } = await import('@/utils/credits')
-            await deductCreditsByCost(
-              supabaseAdmin,
-              lead.user_id,
-              0.10,
-              'whatsapp',
-              `Automated WhatsApp appointment reminder (${reminderType}) to ${lead.name || 'Prospect'}`
-            )
-          } catch (crErr) {}
+          /**
+           * The reminder message is not charged to the client's credits.
+           *
+           * Their own WhatsApp Business account pays Meta for it, on their own bill, at Meta's rate.
+           * Deducting ₹0.10 of "cost" here billed the same message twice — once by Meta, once by us.
+           */
         }
       } catch (err: any) {
         console.error(`[CRON REMINDERS WORKER] Exception sending WhatsApp reminder:`, err.message)

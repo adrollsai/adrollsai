@@ -531,7 +531,7 @@ export function createNobogentAppMcpTools(supabase: SupabaseClient, userId: stri
      * "What does my balance actually buy?"
      *
      * The pricing table already knew how to say this — `describeTier` renders
-     * "₹9,999 — 5,000 credits: 500 images, or 375s of video, or 1000 call minutes" — but only the
+     * "₹9,999 — 5,000 credits: 500 images, or 1,500s of video, or 1,250 call minutes" — but only the
      * admin ledger route ever called it. So an owner asking "what do 5,000 credits buy?" either got
      * a number with no units, or the agent did the arithmetic itself and got it wrong.
      *

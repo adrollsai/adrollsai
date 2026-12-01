@@ -7,7 +7,7 @@
  * says an image costs 10 credits and 15 s of video costs 50; a plan says it grants
  * 5,000 credits a month. Only when you put those two numbers side by side does
  * "5,000 credits" become a promise a customer can hold you to — 500 images, or
- * 1,500 seconds of video, or 1,000 call minutes. So this module owns the plan
+ * 1,500 seconds of video, or 1,250 call minutes. So this module owns the plan
  * table AND the translation from credits into what they actually buy, and
  * `tierTableProblems()` makes a bad edit to the table fail a gate rather than
  * quietly sell credits below cost.
