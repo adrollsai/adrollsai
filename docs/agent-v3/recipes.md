@@ -442,33 +442,45 @@ do about it. Do not paste the report — summarise it and offer the detail.
 leads?"** The roster and the definition of "contacted" both already exist; use them rather than inventing
 your own bar, or two reports will disagree.
 
+**COUNT. DO NOT FETCH ROWS.** This is the whole recipe. Measured on 1 Dec: this account has **5 people
+and 1,679 leads**. Four counts per person is **20 numbers**, and a count is a `HEAD` with
+`Prefer: count=exact` — no rows travel, and it takes milliseconds:
+
 ```
 import { createClient } from '@supabase/supabase-js'
 import { loadTeam } from '@/lib/agent/ceo-fix'
-import { isContacted } from '@/lib/agent/ceo-metrics'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
   global: { headers: { Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}` } },
   auth: { persistSession: false },
 })
-const team = await loadTeam(db, process.env.NOBOGENT_USER_ID!)
-for (const person of team) {
-  const { data: leads } = await db
-    .from('leads')
-    .select('id, name, pipeline_stage, status, created_at, custom_fields, next_followup')
-    .eq('user_id', process.env.NOBOGENT_USER_ID!)
-    .eq('assigned_to', person.id)
-  const rows = leads ?? []
-  const contacted = rows.filter((r) => isContacted(r)).length
-  const moved = rows.filter((r) => /visit done|revisit|meeting|negotiation|deal|token|purchased|booked/i.test(String(r.pipeline_stage || r.status))).length
-  const sitting = rows.filter((r) => !isContacted(r) && /new lead|new|contacted/i.test(String(r.pipeline_stage || r.status))).length
-  console.log(`${person.name}\t assigned ${rows.length}\t contacted ${contacted}\t moved ${moved}\t untouched ${sitting}`)
+const uid = process.env.NOBOGENT_USER_ID!
+
+/** A COUNT: returns a number, fetches no rows. */
+async function count(extra: string): Promise<number> {
+  const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/leads?select=id&user_id=eq.${uid}${extra}`, {
+    method: 'HEAD',
+    headers: {
+      apikey: process.env.SUPABASE_ANON_KEY!,
+      Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}`,
+      Prefer: 'count=exact',
+    },
+  })
+  return Number((r.headers.get('content-range') || '0-0/0').split('/')[1] || 0)
+}
+
+for (const person of await loadTeam(db, uid)) {
+  const assigned = await count(`&assigned_to=eq.${person.id}`)
+  const dialled = await count(`&assigned_to=eq.${person.id}&voice_call_status=not.is.null`)
+  const fresh = await count(`&assigned_to=eq.${person.id}&pipeline_stage=in.("New Lead","New")`)
+  const moved = await count(`&assigned_to=eq.${person.id}&pipeline_stage=in.("Visit Done","Revisit Done","Meeting Done","Negotiation","Deal/Token","Appointment Booked")`)
+  console.log(`${person.name}\t${assigned}\t${dialled}\t${fresh}\t${moved}`)
 }
 ```
 
-Wait — `isContacted` is the app's own definition, so "contacted" here means what the product means. If a
-field it needs is missing from your select, read it: a report that silently counts zero for everybody is
-worse than no report.
+Five people, twenty counts, one script. If you find yourself writing a `select()` that returns rows, or
+paging, or touching `lead_history`, stop — you have taken the road that produced **no answer at all** on a
+live run.
 
 **When you answer:** one line per person, worst first, and name the person who needs attention with the
 number that justifies it. "Rohit has 41 leads and has contacted 3" is the sentence. Two people only? Say
@@ -477,14 +489,13 @@ so in two lines, not a table.
 **THREE THINGS THAT HAVE ALREADY KILLED THIS REPORT — do not repeat them**
 
 *The account is bigger than your CRM.* Measured 1 Dec: a super-admin login sees **34,716 lead rows and
-~118,000 history rows** across every client on the platform, while that login's own book is about
-**1,678**. Filter by `user_id` before counting anything, and when a total looks implausibly large, say
-which scope you are quoting instead of reporting the platform's number as the owner's business.
+~118,000 history rows** across every client on the platform, while that login's own book is **1,679**.
+Filter by `user_id` before counting anything, and when a total looks implausibly large, say which scope
+you are quoting instead of reporting the platform's number as the owner's business.
 
-*A row-by-row scan cannot finish.* The same run tried to page through both tables and **ran out of time
-with no answer at all** — the single failure an owner notices most. You do not need rows; you need four
-counts per person, and a count is a `HEAD` request with `Prefer: count=exact` on a filtered query: a
-number, no rows, milliseconds. Four counts per teammate is a report. Ten thousand rows is a stall.
+*A row-by-row scan cannot finish.* The measured failure: the agent said "34.7k leads and 118k history
+rows — I'll page through both", and **ran out of time with no answer at all** — the single failure an
+owner notices most. It was paging the PLATFORM table for a question about five people.
 
 *One mass send makes everybody look busy.* A broadcast to the whole book ("1st_dec_webinar", 30 Nov)
 writes a touch against every lead it reached, so "recently contacted" means "was on a list", not "a
@@ -528,3 +539,39 @@ configuration, a booked visit, a call that connected for 134 seconds. "Engaged r
 
 Give the top five, one line each: name, stage, the evidence, and the action. Then offer to reassign or
 schedule the follow-ups in the same breath — that is the part that converts.
+
+## 16. Make a video
+
+**"Make a 15-second video", "a reel for this offer", "add captions to this clip".**
+The `/api/video/render` route is cookie-only, so you cannot call it — and the paid avatar/long-form
+pipelines need keys your workspace does not hold. What you DO have is the tools inside your own sandbox:
+**ffmpeg** (present and verified on every box) and the **hyperframes CLI** with a headless browser. That
+is enough for a real short video, and it is the path that works.
+
+**Pick the cheapest thing that satisfies the ask:**
+
+- **Slides + music or silence (most requests, ~2-4 minutes).** Render 4–6 stills — poster frames you
+  already know how to make well — then cut them into an mp4:
+  `ffmpeg -framerate 1/3 -i out/frames/f%02d.png -vf "scale=1080:1920,format=yuv420p" -r 30 -c:v libx264 out/reel.mp4`
+  Add a fade between frames, and a caption burn-in with `drawtext` if the owner wants words on screen.
+- **Motion graphics (a launch film, kinetic type, a chart).** Use the `hyperframes` CLI: write the HTML,
+  render to frames, assemble with ffmpeg. Read `skills/` for the house video rules first — there is a
+  skill for exactly this and it is cheaper than rediscovering it.
+- **Talking head / avatar / voice-over.** You cannot do this: it needs the paid vendor keys. Say so in one
+  sentence, name the closest thing you CAN do, and offer that instead.
+
+**Verify before you deliver, and verify with a tool rather than by hope:**
+`ffprobe -v error -show_entries format=duration,size:stream=width,height,codec_name -of default=nw=1 out/reel.mp4`
+Then pull a frame with `ffmpeg -ss 2 -i out/reel.mp4 -frames:v 1 out/check.png` and `see` it. A video you
+have not looked at is a video you do not know exists — a black 0-byte mp4 renders without error and
+uploads fine.
+
+**Measured, 1 Dec, so you know what "too long" looks like:** a request for "a short 15-second video
+creative" spent **113 tool calls and 620 seconds and produced no file at all** — it was still grepping the
+map for the word "video" when the clock ran out. It never ran a single ffmpeg command. If you are past
+about 15 calls on a video and you have not yet run ffmpeg once, stop exploring and start rendering frames:
+the pictures are the video, and you already know how to make pictures.
+
+**Deliver the file, not a promise.** Say the path, the duration and the dimensions, and offer the platform
+variants (9:16 story, 1:1 feed, 16:9). The artefact lives in `out/` — name it explicitly so the owner can
+find it.

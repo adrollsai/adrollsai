@@ -128,7 +128,17 @@ const covered: Array<[string, RegExp]> = [
 for (const [label, re] of covered) {
   check(`"${label}" has a recipe`, re.test(recipes.replace(/\s+/g, ' ')) || re.test(recipes));
 }
-check('the team recipe uses the app\'s own definition of "contacted"', /isContacted/.test(recipes));
+check(
+  'the team recipe counts instead of fetching rows',
+  /Prefer: 'count=exact'/.test(recipes) && /DO NOT FETCH ROWS/i.test(recipes),
+  'the measured failure was paging 34k rows; a HEAD count is the fix',
+);
+check('the team recipe uses the app\'s own roster', /loadTeam/.test(recipes));
+check('the team recipe names the scope trap', /34,716/.test(recipes) && /filter by `user_id`/i.test(recipes.replace(/\s+/g, ' ')));
+check('there is a recipe for making a video', /## 16\. Make a video/.test(recipes));
+check('the video recipe names the tools the sandbox actually has', /ffmpeg/.test(recipes) && /hyperframes/i.test(recipes));
+check('the video recipe requires ffprobe verification, not hope', /ffprobe/.test(recipes));
+check('the video recipe records that 620 seconds produced nothing', /620 seconds/.test(recipes) && /no file at all/i.test(recipes));
 check('the whole-business recipe uses gatherDayMetrics', /gatherDayMetrics/.test(recipes));
 check('the hot-leads recipe uses readJsonObject, not a raw object', /readJsonObject/.test(recipes) && !/JSON\.parse\(row\.custom_fields/.test(recipes));
 
