@@ -49,6 +49,37 @@ export async function POST(request: Request) {
 
     const user: { id: string } | null = { id: actionAuth.userId };
 
+    /**
+     * A DEMO ACCOUNT MAY READ META. IT MAY NOT SPEND ON IT.
+     *
+     * The demo account borrows the owner's Meta tokens so the Ads tab has real campaigns to show — which
+     * means the reads are real, and a launch from it would spend the owner's budget while somebody is
+     * presenting. The gate above is an approval, and the person demonstrating is able to give that
+     * approval, so the approval is not a brake here.
+     *
+     * `profiles.business_info.demo = true` is set by the demo seed. For those accounts this endpoint
+     * refuses, and every campaign read keeps working: showing campaigns, spend and cost-per-lead is the
+     * point; launching one on stage is not.
+     */
+    const { data: demoGuard } = await supabaseAdmin
+        .from('profiles')
+        .select('business_info')
+        .eq('id', user.id)
+        .maybeSingle();
+    const demoFlag = (demoGuard as any)?.business_info?.demo;
+    if (demoFlag === true || String(demoFlag ?? '').toLowerCase() === 'true') {
+        return NextResponse.json(
+            {
+                error:
+                    'This is a demo account: it reads the ad account so campaigns and spend are visible, but it will ' +
+                    'not launch or change anything. Launch from the real account.',
+                demoAccount: true,
+                actionType: 'ad_spend',
+            },
+            { status: 403 },
+        );
+    }
+
     // --- 0. Resolve Target User ID ---
     const url = new URL(request.url);
     const impersonateId = url.searchParams.get('impersonate');
