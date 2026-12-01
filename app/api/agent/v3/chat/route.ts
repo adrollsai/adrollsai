@@ -133,7 +133,45 @@ export async function POST(req: Request) {
       text: prompt,
     });
 
-    const stream = createUIMessageStream({
+    /**
+   * THE FAST LANE, BEFORE THE WORKSHOP.
+   *
+   * A question about the account does not need a sandbox: measured 1 Dec, "what business am I looking at and
+   * how many leads do I have" spent 12 tool calls and 92 seconds booting a workspace to run two table reads.
+   * `answerWithoutWorkspace` recognises the handful of questions that are a query, answers them, and returns
+   * null for everything else — so the engine (and the ceiling it gives us) is untouched.
+   *
+   * The answer is written to the log like any other, so the transcript, the sidebar and a page refresh all
+   * behave exactly as they do for a full turn.
+   */
+  try {
+    const { answerWithoutWorkspace } = await import('@/lib/agent/engine/fast-lane');
+    const { createClient: createAdmin } = await import('@supabase/supabase-js');
+    const adminDb = createAdmin(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { persistSession: false } },
+    );
+    const fast = await answerWithoutWorkspace({ supabase: adminDb as any, userId: subjectId, prompt });
+    if (fast) {
+      await appendEvent(supabase, sessionId, 'assistant.text', { text: fast.text });
+      console.log(`[agent-v3 route] fast lane "${fast.door}" answered ${prompt.slice(0, 40)} without a sandbox`);
+      const fastStream = createUIMessageStream({
+        execute: async ({ writer }) => {
+          if (createdSession) writer.write({ type: 'data-session', data: { sessionId } });
+          const textId = `t-${Date.now().toString(36)}`;
+          writer.write({ type: 'text-start', id: textId });
+          writer.write({ type: 'text-delta', id: textId, delta: fast.text });
+          writer.write({ type: 'text-end', id: textId });
+        },
+      });
+      return createUIMessageStreamResponse({ stream: fastStream });
+    }
+  } catch (fastErr: any) {
+    console.warn('[agent-v3 route] fast lane skipped:', fastErr?.message || fastErr);
+  }
+
+  const stream = createUIMessageStream({
       execute: async ({ writer }) => {
         /**
          * If this request had to open the session, tell the client which one.
