@@ -150,6 +150,23 @@ async function main() {
     check(`  …with the ${action} action`, /guardAgentSpend\(/.test(body) && new RegExp(`actionType: '${action}'`).test(body));
   }
 
+  console.log('\n── a route that takes a bearer must spend the grant it needed ──');
+  /**
+   * Reading a live approval and never clearing it turns ONE "yes" into a standing licence: measured
+   * 1 Dec, `/api/video/generate` gated a Bearer caller but left the row `approved`, so a single tap
+   * authorised an unbounded series of videos, each a new task, each charged. The image route already
+   * did this correctly; this is the ratchet that keeps both honest.
+   */
+  const bearerGated: Array<[string, string]> = [
+    ['app/api/video/generate/route.ts', 'create_asset'],
+    ['app/api/agent/v3/media/image/route.ts', 'create_asset'],
+  ];
+  for (const [file, action] of bearerGated) {
+    const src = fs.readFileSync(file, 'utf8');
+    check(`${file.split('/').pop()} requires the ${action} approval`, /requireApprovalFor\(/.test(src) && new RegExp(`'${action}'`).test(src));
+    check('  …and spends it, so one consent is one render', /consumeApproval\(/.test(src));
+  }
+
   console.log('\n── and the agent is told the rule, not left to discover it ──');
   const prompt = fs.readFileSync('lib/agent/engine/prompt.ts', 'utf8');
   check(

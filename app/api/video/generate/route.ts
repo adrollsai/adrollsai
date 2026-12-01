@@ -384,6 +384,20 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Invalid script provided' }, { status: 400 });
         }
 
+        /**
+         * Spend the grant, once, and only on a render that is actually starting.
+         *
+         * `requireApprovalFor` reads a live approval row; it does not clear it. Without this, a single
+         * tap of "Approve" would authorise an unbounded series of videos — each one a new task, each one
+         * charged — which is the opposite of what the owner agreed to. Placed after the script check so
+         * a malformed body cannot burn the approval, and before the first vendor call so it cannot be
+         * spent twice. Same rule /api/agent/v3/media/image already follows.
+         */
+        if (didBearerAuth && approval.actionId) {
+            const { consumeApproval } = await import('@/lib/agent/engine/approval-guard');
+            await consumeApproval(supabaseAdmin, user.id, approval.actionId).catch(() => {});
+        }
+
         // Clean dialogue to ensure no phone numbers or digits sequence get spoken
         if (script.dialogue) {
             script.dialogue = script.dialogue.replace(/\b\d{4,}\b/g, 'get in touch');

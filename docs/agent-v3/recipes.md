@@ -602,6 +602,10 @@ POST $NOBOGENT_APP_URL/api/video/generate        (GATED - needs the approval abo
 - It returns **task ids, not a file** — the render is queued, lands in Assets when it finishes, and the
   owner is notified. Say it is rendering, give the task count, and **do not re-render the same brief while
   it is billing**. Tell them where it will appear rather than pretending you have an mp4.
+- **The render spends the approval.** One "yes" buys one render: the moment it starts, the grant is marked
+  used and a second POST is refused. Check the script's dialogue and scenes BEFORE you spend it, because a
+  re-render needs a fresh approval — and if a render fails at the vendor, say what failed instead of
+  quietly re-posting the same thing.
 - `propertyId` picks a catalogue item to feature. **Always pass it when the video is about one of
   their projects** — it is what makes the footage their building instead of a generic dusk shot.
 - `images` (up to 4, public https) OVERRIDES the rest, in this precedence: `images` in your request →
