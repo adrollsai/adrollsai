@@ -136,9 +136,17 @@ check(
 check('the team recipe uses the app\'s own roster', /loadTeam/.test(recipes));
 check('the team recipe names the scope trap', /34,716/.test(recipes) && /filter by `user_id`/i.test(recipes.replace(/\s+/g, ' ')));
 check('there is a recipe for making a video', /## 16\. Make a video/.test(recipes));
-check('the video recipe names the tools the sandbox actually has', /ffmpeg/.test(recipes) && /hyperframes/i.test(recipes));
-check('the video recipe requires ffprobe verification, not hope', /ffprobe/.test(recipes));
-check('the video recipe records that 620 seconds produced nothing', /620 seconds/.test(recipes) && /no file at all/i.test(recipes));
+/**
+ * The video recipe must point at the Creation-tab pipeline, because that is what exists: both
+ * `/api/video/script` and `/api/video/generate` already accept the agent's bearer token. The first
+ * version of this recipe sent the agent to build films in its own sandbox, which is the wrong default
+ * when the real pipeline — Grok Imagine clips, Gemini TTS voiceover, Suno music — is two POSTs away.
+ */
+check('the video recipe uses the Creation pipeline, not a hand-built film', /\/api\/video\/script/.test(recipes) && /\/api\/video\/generate/.test(recipes));
+check('and names the models it therefore gets', /Grok Imagine/.test(recipes) && /Suno/.test(recipes));
+check('and says the render returns task ids, not a file', /task ids, not a file|taskIds/i.test(recipes));
+check('the video recipe still keeps ffprobe for the graphics route', /ffprobe/.test(recipes));
+check('the video recipe records that 620 seconds produced nothing', /620 seconds/.test(recipes) && /produced nothing/i.test(recipes));
 check('the whole-business recipe uses gatherDayMetrics', /gatherDayMetrics/.test(recipes));
 check('the hot-leads recipe uses readJsonObject, not a raw object', /readJsonObject/.test(recipes) && !/JSON\.parse\(row\.custom_fields/.test(recipes));
 

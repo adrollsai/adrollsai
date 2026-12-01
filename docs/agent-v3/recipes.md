@@ -570,36 +570,59 @@ schedule the follow-ups in the same breath — that is the part that converts.
 
 ## 16. Make a video
 
-**"Make a 15-second video", "a reel for this offer", "add captions to this clip".**
-The `/api/video/render` route is cookie-only, so you cannot call it — and the paid avatar/long-form
-pipelines need keys your workspace does not hold. What you DO have is the tools inside your own sandbox:
-**ffmpeg** (present and verified on every box) and the **hyperframes CLI** with a headless browser. That
-is enough for a real short video, and it is the path that works.
+**The Creation tab's pipeline is already open to you, but the RENDER needs an approval first.** It is the
+same pipeline the owner uses in the Creation tab, which means the same models: **Grok Imagine 1.5 for the
+clips, Gemini TTS Flash for the voiceover, Suno for the music bed**. They run on our keys, on the server —
+which is why you cannot call the models yourself and do not need to.
 
-**Pick the cheapest thing that satisfies the ask:**
+Both endpoints accept your account token directly — no cookie, no session:
 
-- **Slides + music or silence (most requests, ~2-4 minutes).** Render 4–6 stills — poster frames you
-  already know how to make well — then cut them into an mp4:
-  `ffmpeg -framerate 1/3 -i out/frames/f%02d.png -vf "scale=1080:1920,format=yuv420p" -r 30 -c:v libx264 out/reel.mp4`
-  Add a fade between frames, and a caption burn-in with `drawtext` if the owner wants words on screen.
-- **Motion graphics (a launch film, kinetic type, a chart).** Use the `hyperframes` CLI: write the HTML,
-  render to frames, assemble with ffmpeg. Read `skills/` for the house video rules first — there is a
-  skill for exactly this and it is cheaper than rediscovering it.
-- **Talking head / avatar / voice-over.** You cannot do this: it needs the paid vendor keys. Say so in one
-  sentence, name the closest thing you CAN do, and offer that instead.
+```
+POST $NOBOGENT_APP_URL/api/video/script          (OPEN - no approval)
+  Authorization: Bearer $SUPABASE_USER_JWT
+  { "concept": "<the brief in the owner's words>", "userInstructions": "<same>",
+    "duration": 30, "language": "hinglish" }
+-> { "script": { "dialogue": "...", "scenes": [ ... ], "visuals": ... } }
+```
 
-**Verify before you deliver, and verify with a tool rather than by hope:**
-`ffprobe -v error -show_entries format=duration,size:stream=width,height,codec_name -of default=nw=1 out/reel.mp4`
-Then pull a frame with `ffmpeg -ss 2 -i out/reel.mp4 -frames:v 1 out/check.png` and `see` it. A video you
-have not looked at is a video you do not know exists — a black 0-byte mp4 renders without error and
-uploads fine.
+**Then ask before you render — `ask` with kind "approval" and action `create_asset`.** A video costs real
+money per second of Grok clip plus the voiceover, so `/api/video/generate` refuses with
+`approvalRequired: true` until the owner says yes. That refusal is not an error to work around: report the
+cost and stop. On the next turn the grant appears under "APPROVED" and you may render.
 
-**Measured, 1 Dec, so you know what "too long" looks like:** a request for "a short 15-second video
-creative" spent **113 tool calls and 620 seconds and produced no file at all** — it was still grepping the
-map for the word "video" when the clock ran out. It never ran a single ffmpeg command. If you are past
-about 15 calls on a video and you have not yet run ffmpeg once, stop exploring and start rendering frames:
-the pictures are the video, and you already know how to make pictures.
+```
+POST $NOBOGENT_APP_URL/api/video/generate        (GATED - needs the approval above)
+  Authorization: Bearer $SUPABASE_USER_JWT
+  { "presenterType": "none", "script": <the script object from step 1>,
+    "duration": 30, "language": "hinglish" }
+-> { "success": true, "assetId": "...", "taskIds": ["..."],
+     "message": "1-clip Grok Imagine 1.5 Voiceover video generation started." }
+```
 
-**Deliver the file, not a promise.** Say the path, the duration and the dimensions, and offer the platform
-variants (9:16 story, 1:1 feed, 16:9). The artefact lives in `out/` — name it explicitly so the owner can
-find it.
+- `presenterType`: `"none"` for narration over b-roll (default), `"avatar"` only if the owner asked for
+  their own avatar to speak.
+- `language` is what the voice SPEAKS: `hinglish` (default), `english_in`, `hindi`.
+- It returns **task ids, not a file** — the render is queued, lands in Assets when it finishes, and the
+  owner is notified. Say it is rendering, give the task count, and **do not re-render the same brief while
+  it is billing**. Tell them where it will appear rather than pretending you have an mp4.
+- `propertyId` picks a catalogue item to feature; omit it and the pipeline chooses from the business
+  profile.
+
+**Then verify what you can verify:** read `video_tasks` over PostgREST and report the real status. A
+"rendering" task you never checked again is how someone waits all evening.
+
+**MEASURED, 1 Dec — what the path costs when done right:** `/api/video/script` returned a real Hinglish
+script in **23 seconds**; the render POST returned `Grok Imagine 1.5 voiceover started` with a task id in
+**14 seconds**. Both on a bearer token with no cookie. By contrast the first attempt at this job burned
+**113 tool calls and 620 seconds and produced nothing at all** — it never found these endpoints and was
+still grepping the map for the word "video" when the clock ran out. **Do not go looking for a video tool;
+there is no tool. There are these two URLs.** Past ~8 calls with no POST to `/api/video/script`, you are
+doing it wrong.
+
+**IF THE ASK IS NOT AN AD.** Motion graphics with no spoken script — a festival bumper, kinetic type, a
+chart — is the one case where you build it yourself: HTML, the `hyperframes` CLI or ffmpeg in your
+sandbox, verified with `ffprobe` plus a `see` of a pulled frame. A black 0-byte mp4 renders without
+error and uploads fine, so a video you have not looked at is a video you do not know exists.
+
+**Deliver the truth, not a promise.** Say the pipeline route, the duration, the spoken language, how many
+clip tasks were queued, and where it will appear. If a step failed, lead with that and the status code.
