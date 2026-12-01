@@ -207,6 +207,13 @@ Give the owner `why` in their language, and act on the code that dominates:
 - **131042 — the WhatsApp account** (payment or eligibility). Every further send is refused too; that is
   the one case where the owner has to fix something at Meta, and you say so plainly.
 
+**One call answers the codes — do not write five scripts to re-derive them.** The route has already
+counted every code exactly. The ONE extra query worth making is the overlap: how many of this audience also
+received a marketing template from you in the last few days. Measured 1 Dec, that query produced the
+sentence that actually mattered — *1,319 of the last campaign's 1,419 people had been sent marketing three
+times in four days, which is exactly what trips Meta's cap*. Reporting the codes without it leaves the
+owner thinking the product is broken when the cadence is what needs changing.
+
 Never report a failure total without its causes: "1,004 failed" is the sentence that produced the same
 support question three days running.
 

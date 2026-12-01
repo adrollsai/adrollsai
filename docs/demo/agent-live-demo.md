@@ -51,24 +51,28 @@ type a second message; a second turn queues behind the first.
 
 ---
 
-### Segment B — "why did a thousand messages fail?" (5–15 s, the best live moment)
+### Segment B — "why did a thousand messages fail?" (1–2 min, the best live moment)
 
 Type:
 
 > Why did my last broadcast fail for a thousand people? Was it something we did?
 
-**Expected:** one tool call to `/api/agent/broadcasts`, then a sentence like *"443 of 1,448 delivered;
-1,004 were refused by Meta — 835 × marketing frequency cap, 226 × unreachable, 14 × held in a Meta
-experiment… the biggest cause is the frequency cap, nothing is wrong with these numbers and nobody needs
-contacting — send again in a few days."*
+**Expected:** 11–12 tool calls, 75–135 s (rehearsed twice), and an answer like *"1,419 people, 734 arrived,
+685 refused — 441 marketing frequency cap, 230 unreachable, 14 held in a Meta experiment … the same core
+audience got three marketing templates in four days, and 1,319 of the last send's 1,419 were in both earlier
+ones. That is exactly the sequence that trips Meta's cap."*
 
-**Why this segment:** it is fast, it is true, and it is the exact question that used to become a support
-ticket. Measured on this account: 20 campaigns carried failure counts, every one of them had `error_code`
-NULL, and the reasons were sitting in the rows the whole time. The agent now answers it in one step instead
-of a dozen.
+**Why this segment:** it is true, it is specific, and it is the question that used to become a support
+ticket. Measured on this account: 20 campaigns carried failure counts, every one had `error_code` NULL, and
+the reasons were sitting in the rows the whole time. The agent now answers in one step — and the overlap
+number is the part a human analyst would take an afternoon to find.
 
 **Point at:** it distinguishes "your account is blocked, fix it at Meta" from "Meta throttled marketing
-cadence, wait a few days". A product that cannot tell those apart makes the owner panic for nothing.
+cadence, and here is the cadence that caused it". A product that cannot tell those apart makes the owner
+panic for nothing.
+
+**Do not interrupt it while it computes the overlap** — that second query is where the good sentence comes
+from.
 
 ---
 
