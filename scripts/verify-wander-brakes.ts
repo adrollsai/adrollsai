@@ -107,6 +107,31 @@ check('it states the measured cost it must not repeat', /101 tool calls/.test(re
 check('it forbids inventing a campaign name or a spend figure', /Never invent a campaign name/i.test(recipes));
 check('it requires a verdict per campaign and a bounded list of changes', /keep, cut, or fix/i.test(recipes) && /six numbered changes/i.test(recipes));
 
+/**
+ * EVERY promoted button on the welcome screen must have a recipe. Measured cost of not having one:
+ * "campaign performance" was a button for weeks with no recipe, and took 101 tool calls and 917 seconds
+ * the first time it was pressed on a live account. The other five are pressed just as often.
+ */
+console.log('\n── every promoted button has a recipe ──');
+const welcome = fs.readFileSync('components/agent/AgentWelcome.tsx', 'utf8');
+const prompts = [...welcome.matchAll(/prompt:\s*\n?\s*'([^']{40,})'/g)].map((m) => m[1]);
+check('the welcome screen still defines its buttons', prompts.length >= 5, `${prompts.length} found`);
+const recipeText = recipes.toLowerCase();
+const covered: Array<[string, RegExp]> = [
+  ['campaign performance', /## 12\. Analyse how the ad campaigns/],
+  ['whole business', /## 13\. The whole business/],
+  ['team performance', /## 14\. How each person on the team/],
+  ['hot leads', /## 15\. The leads most likely to close/],
+  ['meta ad campaign', /## 3\. Launch an ad campaign/],
+  ['whatsapp broadcast', /## 4\. Send a WhatsApp broadcast/],
+];
+for (const [label, re] of covered) {
+  check(`"${label}" has a recipe`, re.test(recipes.replace(/\s+/g, ' ')) || re.test(recipes));
+}
+check('the team recipe uses the app\'s own definition of "contacted"', /isContacted/.test(recipes));
+check('the whole-business recipe uses gatherDayMetrics', /gatherDayMetrics/.test(recipes));
+check('the hot-leads recipe uses readJsonObject, not a raw object', /readJsonObject/.test(recipes) && !/JSON\.parse\(row\.custom_fields/.test(recipes));
+
 console.log(`\n${failed === 0 ? 'PASS' : 'FAIL'} — ${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nwhat failed:');

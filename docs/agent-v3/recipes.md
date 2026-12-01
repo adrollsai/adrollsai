@@ -408,3 +408,106 @@ you are doing it wrong — stop and answer with what you have, saying what you c
 
 **Never invent a campaign name, a spend figure or a lead count.** Every number in this answer is read
 from Meta or from the CRM, and a number you cannot point at a row for is worse than no answer.
+
+## 13. The whole business, in one picture
+
+**"Give me the full picture — leads, calls, campaigns, ad spend, anything stuck. What needs my attention first?"**
+Another promoted button. The app computes this every morning for the daily brief, so all of it already
+exists — do not rebuild it from raw tables.
+
+```
+import { createClient } from '@supabase/supabase-js'
+import { gatherDayMetrics } from '@/lib/agent/ceo-metrics'
+import { analyseDay, renderReport } from '@/lib/agent/ceo-findings'
+
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
+  global: { headers: { Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}` } },
+  auth: { persistSession: false },
+})
+const metrics = await gatherDayMetrics(db, process.env.NOBOGENT_USER_ID!, {})
+const findings = analyseDay(metrics)
+console.log(renderReport(metrics, findings, { limit: 12 }))
+```
+
+`gatherDayMetrics` already covers leads in, contacted, calls placed and connected, campaigns and spend,
+credit runway and what is stuck. `analyseDay` turns that into ranked findings, and `renderReport` writes
+them in plain English. **One script, three calls, and the answer is already in the owner's words.**
+
+Then answer: the three numbers that changed most, the one thing that needs them today, and what you would
+do about it. Do not paste the report — summarise it and offer the detail.
+
+## 14. How each person on the team is performing
+
+**"For each team member: leads assigned, actually contacted, moved forward, closed — and who is sitting on
+leads?"** The roster and the definition of "contacted" both already exist; use them rather than inventing
+your own bar, or two reports will disagree.
+
+```
+import { createClient } from '@supabase/supabase-js'
+import { loadTeam } from '@/lib/agent/ceo-fix'
+import { isContacted } from '@/lib/agent/ceo-metrics'
+
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
+  global: { headers: { Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}` } },
+  auth: { persistSession: false },
+})
+const team = await loadTeam(db, process.env.NOBOGENT_USER_ID!)
+for (const person of team) {
+  const { data: leads } = await db
+    .from('leads')
+    .select('id, name, pipeline_stage, status, created_at, custom_fields, next_followup')
+    .eq('user_id', process.env.NOBOGENT_USER_ID!)
+    .eq('assigned_to', person.id)
+  const rows = leads ?? []
+  const contacted = rows.filter((r) => isContacted(r)).length
+  const moved = rows.filter((r) => /visit done|revisit|meeting|negotiation|deal|token|purchased|booked/i.test(String(r.pipeline_stage || r.status))).length
+  const sitting = rows.filter((r) => !isContacted(r) && /new lead|new|contacted/i.test(String(r.pipeline_stage || r.status))).length
+  console.log(`${person.name}\t assigned ${rows.length}\t contacted ${contacted}\t moved ${moved}\t untouched ${sitting}`)
+}
+```
+
+Wait — `isContacted` is the app's own definition, so "contacted" here means what the product means. If a
+field it needs is missing from your select, read it: a report that silently counts zero for everybody is
+worse than no report.
+
+**When you answer:** one line per person, worst first, and name the person who needs attention with the
+number that justifies it. "Rohit has 41 leads and has contacted 3" is the sentence. Two people only? Say
+so in two lines, not a table.
+
+## 15. The leads most likely to close
+
+**"Go through the CRM and tell me who to contact first, and why, with evidence."**
+The qualification answers and the score are already on the lead, in `custom_fields` — which is TEXT
+holding JSON, never an object. Read it with the app's own reader.
+
+```
+import { createClient } from '@supabase/supabase-js'
+import { readJsonObject } from '@/lib/flows/json-column'
+
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
+  global: { headers: { Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}` } },
+  auth: { persistSession: false },
+})
+const { data } = await db
+  .from('leads')
+  .select('id, name, phone, pipeline_stage, status, next_followup, created_at, custom_fields')
+  .eq('user_id', process.env.NOBOGENT_USER_ID!)
+  .not('pipeline_stage', 'in', '("Lost/NI","Already Purchased","Dealer","Different Requirement")')
+  .order('created_at', { ascending: false })
+  .limit(400)
+
+for (const row of data ?? []) {
+  const cf = readJsonObject(row.custom_fields)
+  const score = Number(cf.lead_score ?? 0)
+  const tier = String(cf.lead_tier ?? '')
+  const qualified = cf.qualification_completed === true || cf.is_qualified === true
+  if (score || tier || qualified) console.log(JSON.stringify({ name: row.name, stage: row.pipeline_stage, score, tier, qualified, next: row.next_followup }))
+}
+```
+
+Rank by the score the app already assigned, then by how recently they engaged, then by whether a next
+action is already overdue. **Every "why" you give must be a fact from that row** — a budget band, a
+configuration, a booked visit, a call that connected for 134 seconds. "Engaged recently" is not evidence.
+
+Give the top five, one line each: name, stage, the evidence, and the action. Then offer to reassign or
+schedule the follow-ups in the same breath — that is the part that converts.
