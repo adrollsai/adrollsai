@@ -496,6 +496,27 @@ export async function ensureWorkspace(userId: string): Promise<{ ready: boolean;
     const deps = (sentinel.raw.match(/deps=(\S+)/) || [])[1] || 'full';
     if (sentinel.installed === wanted) return { ready: true, detail, deps };
 
+  /**
+   * A NEWER BUILD IS NOT WORTH A REPAVE.
+   *
+   * This returned not-ready on any version change, so every deploy repaved every live sandbox. Measured
+   * 1 Dec: eight publishes in one day meant eight cold starts, each 60-90 seconds before the agent could
+   * say a word. The owner's experience was "it never warms up", and they were right.
+   *
+   * A sandbox that already holds a working checkout with dependencies installed is worth serving for a
+   * while: the code is refreshed when the box expires and provisions itself again. Opt back in with
+   * AGENT3_REPAVE_ON_VERSION=1 for the rare change that must reach every sandbox immediately.
+   */
+  if (process.env.AGENT3_REPAVE_ON_VERSION !== '1') {
+    if (sentinel.installed !== wanted) {
+      console.log(
+        `[agent3] workspace build ${sentinel.installed || '(unstamped)'} differs from deployment ${wanted}; ` +
+          'serving the installed build instead of repaving (set AGENT3_REPAVE_ON_VERSION=1 to force)',
+      );
+    }
+    return { ready: true, detail: `${detail} (installed build)`, deps };
+  }
+
     // Already tried this build and the archive still disagrees. Do not loop: the archive is the truth.
     if (sentinel.attempted === wanted) {
       console.warn(
