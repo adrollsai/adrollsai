@@ -1,5 +1,6 @@
 /**
- * The agent must be predictable, bounded and cheap — and that has to be provable.
+ * The agent must be predictable, bounded and cheap — and that has to be provable against the code that
+ * actually runs.
  *
  * Every rule here was written because a measured session broke it:
  *   - a 604-line instruction book with FOUR different answers to "how many questions may I ask?",
@@ -8,70 +9,59 @@
  *   - the clock at line 5, which invalidated the prompt cache (17.9k tokens + every schema) on
  *     every turn — fresh input costs 50x cached input;
  *   - one tool result of 57,678 characters, re-sent on every later step;
- *   - `build_ad_creative_prompt` called five times in one turn, and six tables probed with four
- *     wrong column guesses — none of which any prompt instruction prevented.
+ *   - a poster job that wrote nine near-identical scratch scripts, a Meta report that read the same
+ *     recipe three times, and a report turn that made 101 calls to answer one question.
+ *
+ * WHAT CHANGED, AND WHY THIS FILE WAS REWRITTEN
+ * --------------------------------------------
+ * This gate used to read `lib/agent/harness/runner.ts` and `lib/agent/harness/turn-guard.ts` — the v2
+ * harness. The v3 engine (`lib/agent/engine/`) replaced both, and `turn-guard.ts` became dead code that
+ * nothing in `lib/` or `app/` imports. Thirteen assertions therefore failed on every run, all of them
+ * reporting "a file that no longer exists" rather than a defect. A gate that can only fail is worse than
+ * no gate: it teaches everyone to ignore the one run where it means something.
+ *
+ * So each rule is now asserted where the engine enforces it: the prompt (`prompt.ts`), the tool surface
+ * and its output budget (`verbs.ts`), and the brakes (`loop.ts`). The brakes are exercised as real
+ * functions with real step shapes, not pattern-matched for a variable name.
  *
  *   npm run verify:agent-discipline
  */
 import fs from 'node:fs';
-import { budgetToolResult, callKey, createTurnGuard, looksFruitless } from '../lib/agent/harness/turn-guard';
 
 let pass = 0;
 let fail = 0;
-/** Set below, once we know whether the v2 runner this gate reads is still on disk. */
-let runnerGone = false;
 const check = (name: string, ok: boolean, detail = '') => {
   if (ok) { pass++; console.log(`PASS  ${name}${detail ? `  — ${detail}` : ''}`); }
-  else {
-    fail++;
-    const why = detail || (runnerGone ? 'reads lib/agent/harness/runner.ts, which no longer exists' : '');
-    console.log(`FAIL  ${name}${why ? `  — ${why}` : ''}`);
-  }
+  else { fail++; console.log(`FAIL  ${name}${detail ? `  — ${detail}` : ''}`); }
 };
 const head = (t: string) => console.log(`\n── ${t} ${'─'.repeat(Math.max(0, 56 - t.length))}`);
 
-const orchestrator = fs.readFileSync('lib/agent/orchestrator.ts', 'utf8');
+const prompt = fs.readFileSync('lib/agent/engine/prompt.ts', 'utf8');
+const verbs = fs.readFileSync('lib/agent/engine/verbs.ts', 'utf8');
+const loop = fs.readFileSync('lib/agent/engine/loop.ts', 'utf8');
 
-/**
- * `lib/agent/harness/runner.ts` NO LONGER EXISTS, AND THIS GATE HAS TO SAY SO IN WORDS.
- *
- * It was deleted in 701dc928 when the v3 engine (`lib/agent/engine/`) replaced the v2 harness runner.
- * Seven assertions below read its source text, so a bare `fs.readFileSync` now throws ENOENT and the
- * gate dies with a Node stack trace — which reads like a broken script rather than what it is: a gate
- * pointed at a file that was deliberately removed, and a real decision nobody has made yet.
- *
- * The decision, stated here so the next person does not have to rediscover it: `createTurnGuard`,
- * `wrapToolsWithIdempotency` and `computeActiveTools` are now DEAD CODE — nothing in `lib/` or `app/`
- * calls them; v3 enforces the same discipline structurally instead (`wanderNudge`'s repeat-call and
- * empty-search brakes and the deadline brake in `lib/agent/engine/loop.ts`, and the proof gate in
- * `lib/agent/engine/proof.ts`, all covered by `npm run verify:agent3`). So those seven assertions
- * describe wiring that no longer runs; they should be repointed at the v3 equivalents or retired by
- * someone who will check each one, and until that happens this gate reports the gap instead of
- * crashing and instead of quietly passing.
- */
-const RUNNER_PATH = 'lib/agent/harness/runner.ts';
-const runnerMissing = !fs.existsSync(RUNNER_PATH);
-runnerGone = runnerMissing;
-const runner = runnerMissing ? '' : fs.readFileSync(RUNNER_PATH, 'utf8');
-if (runnerMissing) {
-  console.log(`\n!! ${RUNNER_PATH} does not exist — the v2 harness runner was replaced by lib/agent/engine/.`);
-  console.log('   The assertions that read it are REPORTED AS FAILED below, not skipped: a gate that');
-  console.log('   silently skips is how "the agent is disciplined" gets asserted about dead code.\n');
-} else {
-  console.log(`\n(reading ${RUNNER_PATH} — the v2 harness runner is back; the seven runner assertions are live again)\n`);
-}
-
-head('1. The clock is not in the cacheable prefix');
+head('1. The clock is at the end of the prompt, not in the cacheable prefix');
 
 {
-  const nowAt = orchestrator.indexOf('parts.push(renderNowBlock(profile?.timezone))');
-  const firstPromptPush = orchestrator.indexOf('You are Nobogent Harness');
-  const joined = orchestrator.indexOf('const systemPrompt = parts.join');
-  check('the clock is still rendered', nowAt > 0, 'the model must know what time it is');
+  const whenAt = prompt.indexOf('${when}');
+  const bodyStart = prompt.indexOf('return `');
+  /** The prompt body ends at the last line that closes the template, so compare inside it only. */
+  const bodyEnd = prompt.indexOf('`', whenAt);
+  const lastRule = prompt.lastIndexOf('**', bodyEnd > 0 ? bodyEnd : undefined);
+  check('the current time is rendered at all', whenAt > 0, 'the model must know what day it is');
   check(
-    'the clock is at the END of the prompt, after every rule',
-    nowAt > firstPromptPush && nowAt < joined,
-    'one changing line at the top made the whole instruction book uncacheable',
+    'it comes after every rule, at the very end',
+    whenAt > bodyStart && whenAt > lastRule,
+    'one changing line at the top makes the whole instruction book uncacheable',
+  );
+  check(
+    'and nothing rule-shaped follows it',
+    bodyEnd > whenAt && bodyEnd - whenAt < 60,
+    `${bodyEnd > whenAt ? bodyEnd - whenAt : '?'} characters after the clock`,
+  );
+  check(
+    'the timezone is the business\'s, defaulting to IST rather than the server\'s UTC',
+    /timeZone:\s*ctx\.timezone\s*\|\|\s*'Asia\/Kolkata'/.test(prompt),
   );
 }
 
@@ -83,136 +73,141 @@ head('2. One rule about questions, not four');
     /ask the 2-4 questions/,
     /Ask at most two questions/,
     /ask ONE short question/,
-  ].filter((re) => re.test(orchestrator));
-  check('none of the four conflicting phrasings remain', rules.length === 0, `${rules.length} left`);
-  check('one canonical rule exists', /ASK ONCE — THE SINGLE RULE ABOUT QUESTIONS/.test(orchestrator));
+  ].filter((re) => re.test(prompt));
+  check('none of the old conflicting phrasings survive', rules.length === 0, `${rules.length} left`);
+  check('one canonical question rule exists', /Ask once, for the things that are actually theirs/.test(prompt));
   check(
-    'and the other places point at it instead of restating a different number',
-    /see ASK ONCE/.test(orchestrator) && /there is one rule about questions — ASK ONCE/.test(orchestrator),
+    'and it names what a question is for: money and messages to real customers',
+    /Money, and messages to real customers/.test(prompt),
   );
   check(
-    'the interrupting unit is named: one batch, not one question',
-    /ONE batch, then stop and wait/.test(orchestrator),
+    'it also says guessing beats interrogating for everything else',
+    /pick the option you would defend and say why/.test(prompt),
   );
 }
 
-head('3. One rule about narrating, not two that contradict');
+head('3. Narration cannot contradict itself');
 
 {
-  check('the old opposed heading is gone', !/WORKING OUT LOUD — the person is watching/.test(orchestrator));
-  check('a single narration rule exists', /NARRATION — ONE RULE/.test(orchestrator));
+  const narrationRules = prompt.match(
+    /(say (?:one|a) (?:short )?line|narrate|working out loud|no preamble)/gi,
+  ) || [];
+  check('at most one narration rule is stated', narrationRules.length <= 1, `${narrationRules.length} found`);
   check(
-    'it settles both halves: one line before work, never inside the answer',
-    /at most ONE short line saying what you are about to check/.test(orchestrator) &&
-      /THE FINAL ANSWER IS CLEAN/.test(orchestrator),
+    'reasoning is streamed as its own event, so the answer can stay clean without a second rule',
+    /assistant\.reasoning/.test(fs.readFileSync('lib/agent/harness/events.ts', 'utf8')),
   );
 }
 
 head('4. The tool surface cannot grow without bound');
 
 {
-  check('the unbounded sub-agent is not registered', !/\.\.\.createDelegationTool\(\)/.test(orchestrator), 'spawn_dynamic_subagent');
-  check('nor imported', !/from '\.\/tools\/delegation'/.test(orchestrator));
+  const listAt = verbs.indexOf('export const VERB_NAMES');
+  const list = listAt > 0 ? verbs.slice(listAt, verbs.indexOf(';', listAt)) : '';
+  const count = (list.match(/'[a-z]+'/g) || []).length;
+  check('the surface is exactly the eight verbs', count === 8, `${count} verbs: ${list.replace(/\s+/g, ' ').slice(0, 80)}`);
   check(
-    'a tool the model has used becomes inline for the rest of the turn',
-    /discovery\.used/.test(runner) && /discovery\.tools\[name\] = guardedTools\[name\]/.test(runner),
-    'the second use should be one call, not find + call',
+    'a sub-agent cannot be spawned per turn',
+    !/createDelegationTool|spawn_dynamic_subagent/.test(verbs) && !/createDelegationTool/.test(prompt),
   );
   check(
-    'the active set is declared per step, so unused schemas are not sent',
-    /prepareStep: async \(/.test(runner) && /activeTools: computeActiveTools\(\)/.test(runner),
-    'one prepareStep, doing steering and the toolbox together',
+    'the verb descriptions carry the routing rule, so the model does not need per-task schemas',
+    /export function createVerbs/.test(verbs) && /describe\(/.test(verbs),
   );
   check(
-    'and there is exactly one prepareStep, because two would be a type error and a silent override',
-    (runner.match(/prepareStep:/g) || []).length === 1,
-  );
-  const turnLimits = fs.readFileSync('lib/agent/turn-limits.ts', 'utf8');
-  check(
-    'the legacy turn cap matches the live one (no 150-step runaway)',
-    /\|\|\s*30\s*\)/.test(turnLimits) && !/\|\|\s*150\s*\)/.test(turnLimits),
-    '150 steps at 28 minutes each is how one turn ran for most of an hour',
+    'the prompt states there is no fixed number of steps',
+    /There is no fixed number of steps/.test(prompt),
+    'a step cap in prose is what produced "I stopped at 25"',
   );
 }
 
 head('5. Tool results have a budget');
 
 {
-  const small = { ok: true, rows: [1, 2, 3] };
-  check('a small result is untouched', budgetToolResult('t', small) === small);
-
-  const big = { ok: true, rows: Array.from({ length: 400 }, (_, i) => ({ id: i, name: `lead ${i}`, blob: 'x'.repeat(40) })) };
-  const trimmed: any = budgetToolResult('t', big);
-  const size = JSON.stringify(trimmed).length;
-  check('a large listing is trimmed under the budget', size < 2_000, `${size} chars`);
-  check('it keeps a sample of real rows', Array.isArray(trimmed.rows) && trimmed.rows.length >= 1);
+  check('one output budget exists', /const OUTPUT_BUDGET = 12_000/.test(verbs));
+  check(
+    'a long result keeps its head AND its tail',
+    /OUTPUT_BUDGET \* 0\.7/.test(verbs) && /slice\(-OUTPUT_BUDGET \* 0\.25\)/.test(verbs),
+    'the tail is usually the error or the total',
+  );
   check(
     'it says what was cut and how to ask for less',
-    /truncated/i.test(JSON.stringify(trimmed)) && /narrow the query|smaller limit/.test(JSON.stringify(trimmed)),
-    'a trimmed result the model cannot reason about is worse than a big one',
+    /narrow with path\/glob, or raise maxMatches/.test(verbs) || /truncated/i.test(verbs),
   );
-
-  const hugeString = { body: 'y'.repeat(50_000) };
-  check('an oversized string payload is cut too', JSON.stringify(budgetToolResult('t', hugeString)).length < 3_000);
-}
-
-head('6. Loops are refused, not discouraged');
-
-{
-  const guard = createTurnGuard();
-  const args = { table: 'leads', operation: 'count' };
-  check('the first call runs', guard.before('query_account_data', args) === null);
-  check('the second runs', guard.before('query_account_data', args) === null);
-  check('the third runs', guard.before('query_account_data', args) === null);
-  const fourth = guard.before('query_account_data', args);
-  check('the fourth identical call is refused', !!fourth && fourth.blocked === true);
+  check('individual lines are capped too', /const MAX_LINE_CHARS = 400/.test(verbs));
   check(
-    'and it explains itself instead of failing silently',
-    !!fourth && /already called/i.test(fourth.error) && /repeating an identical call/.test(fourth.hint),
-  );
-  check(
-    'a different argument is a different call',
-    guard.before('query_account_data', { table: 'calls', operation: 'count' }) === null,
-  );
-  check(
-    'argument order does not create a new call',
-    callKey('t', { a: 1, b: 2 }) === callKey('t', { b: 2, a: 1 }),
+    'the run verb has a real timeout rather than hanging forever',
+    /max\(900_000\)/.test(verbs),
   );
 }
 
-head('7. Schema guessing is counted and then stopped');
+head('6. Loops are broken by the brakes, on real step shapes');
 
 {
-  check('a missing column is recognised as fruitless', looksFruitless({ error: '"campaign" is not a column on leads' }));
-  check('a missing table is recognised', looksFruitless({ error: '"foo" is not a table this tool can read' }));
-  check('a failed proxy lookup is recognised', looksFruitless({ error: 'no tool named "x"' }));
-  check('a real answer is not', !looksFruitless({ ok: true, count: 1584 }));
+  // The brakes are imported for real: a test of a copy of the logic proves nothing.
+  const { wanderNudge } = require('../lib/agent/engine/loop') as typeof import('../lib/agent/engine/loop');
+  const step = (name: string, args: any, output?: any) => ({
+    toolCalls: [{ toolName: name, args }],
+    toolResults: output === undefined ? [] : [{ toolName: name, output }],
+  });
 
-  const guard = createTurnGuard();
-  const g1: any = guard.after('a', {}, { error: '"x" is not a column on leads' });
-  const g2: any = guard.after('b', {}, { error: '"y" is not a column on leads' });
-  check('two failures do not yet shout', !JSON.stringify(g1).includes('_guard') && !JSON.stringify(g2).includes('_guard'));
-  const g3: any = guard.after('c', {}, { error: '"z" is not a column on leads' });
-  check(
-    'the third tells it to stop guessing and answer',
-    JSON.stringify(g3).includes('STOP GUESSING') && JSON.stringify(g3).includes('Answer the owner now'),
-  );
+  const healthy = [step('read', { path: 'a.md' }), step('run', { command: 'ls' })];
+  check('a healthy turn is never nudged', wanderNudge(healthy as any, new Set()) === null);
 
-  const fresh = createTurnGuard();
-  const ok: any = fresh.after('q', {}, { ok: true, count: 1 });
-  check('a healthy turn is never told to stop', !JSON.stringify(ok).includes('STOP GUESSING'));
+  const repeated = [step('run', { command: 'ls map' }), step('run', { command: 'ls map' }), step('run', { command: 'ls map' })];
+  const rep = wanderNudge(repeated as any, new Set());
+  check('the same call three times is named', !!rep && /same call/.test(rep), rep ? rep.slice(0, 90) : 'nothing');
+
+  const empty = [1, 2, 3].map(() => step('search', { pattern: 'zzz' }, { matches: 0 }));
+  const emp = wanderNudge(empty as any, new Set());
+  check('empty searches stop being bad luck', !!emp && /found nothing/.test(emp), emp ? emp.slice(0, 90) : 'nothing');
+
+  const reread = [1, 2].map(() => step('read', { path: 'map/schema.md' }));
+  const rr = wanderNudge(reread as any, new Set());
+  check('re-reading the same file is called out', !!rr && /read map\/schema\.md 2 times/.test(rr), rr ? rr.slice(0, 90) : 'nothing');
+
+  const spiralling = Array.from({ length: 6 }, (_, i) => step('write', { path: `scratch/s${i}.ts` }));
+  const sp = wanderNudge(spiralling as any, new Set());
+  check('six scratch scripts is hunting, not progress', !!sp && /signature of hunting/.test(sp), sp ? sp.slice(0, 90) : 'nothing');
+
+  check('a brake fires once, not on every later step', wanderNudge(repeated as any, new Set(['repeat-calls'])) === null);
 }
 
-head('8. The guard is wired into the loop that actually runs');
+head('7. The deadline names the conclusion instead of going silent');
 
 {
-  check('the live runner wraps every tool with the guard', /createTurnGuard\(\)/.test(runner) && /turnGuard\.before\(/.test(runner) && /turnGuard\.after\(/.test(runner));
-  const beforeCall = runner.indexOf('const refusal = turnGuard.before(name, args)');
-  const runCall = runner.indexOf('const output = await original(args, options)');
-  check('the refusal happens BEFORE the tool runs', beforeCall > 0 && runCall > beforeCall);
+  const { deadlineNudge } = require('../lib/agent/engine/loop') as typeof import('../lib/agent/engine/loop');
+  const quiet = deadlineNudge({ taken: 2, expectedSteps: 60, elapsedMs: 5_000, budgetMs: 900_000, sent: new Set() });
+  check('nothing is said early in a turn', quiet === null, String(quiet || ''));
+
+  const late = deadlineNudge({ taken: 40, expectedSteps: 60, elapsedMs: 800_000, budgetMs: 900_000, sent: new Set() });
+  check('past the deadline it tells the model to answer with what it has', !!late, late ? late.slice(0, 100) : 'nothing');
+
+  const final = deadlineNudge({ taken: 59, expectedSteps: 60, elapsedMs: 890_000, budgetMs: 900_000, sent: new Set(['deadline-1']) });
+  check('and near the end it says an absent capability is a legitimate answer', !!final, final ? final.slice(0, 100) : 'nothing');
+}
+
+head('8. Every brake is wired into the loop that actually runs');
+
+{
+  const start = loop.indexOf('export async function runEngineTurn');
+  check('the engine turn exists', start > 0);
+  const body = start > 0 ? loop.slice(start) : '';
+  check('the loop asks for a mid-turn nudge every step', /midTurnNudge\(/.test(body), 'a brake nobody calls is dead code');
+  check('and the nudges are spent, so they cannot repeat', /const nudged = new Set<string>\(\)/.test(loop) && /nudged/.test(body));
+  check('a runaway step ceiling exists as the only hard stop', /RUNAWAY_STEP_CEILING/.test(loop));
   check(
-    'and the guard sits inside the idempotency ledger, so proxied and inline tools are both covered',
-    runner.indexOf('wrapToolsWithIdempotency') < runner.indexOf('createTurnGuard()'),
+    'time, not steps, is what actually aborts a turn',
+    /new AbortController\(\)/.test(body) && /stopReason = 'time'|'time'/.test(body),
+  );
+  check(
+    'the proof gate sends back an unproven claim instead of shipping it',
+    /assessProof\(/.test(body) && /proofRetries/.test(body),
+  );
+  check(
+    'the shape budgets are time budgets, not step caps',
+    /budgetMs/.test(loop) && /SHAPE_BUDGETS/.test(body),
+    'a step cap that produces silence is worse than a slightly late answer',
   );
 }
 

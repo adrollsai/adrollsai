@@ -1,4 +1,4 @@
-﻿/**
+/**
  * In-memory PostgREST emulator â€” just enough of the Supabase query builder for
  * `lib/agent/harness/store.ts`.
  *
@@ -29,6 +29,8 @@ class QueryBuilder implements PromiseLike<{ data: any; error: FakeError | null }
   private filters: Array<[string, any]> = [];
   private orders: Array<[string, boolean]> = [];
   private limitN: number | undefined;
+  private rangeFrom: number | undefined;
+  private rangeTo: number | undefined;
   private op: 'select' | 'insert' | 'update' | 'delete' = 'select';
   private payload: Row | undefined;
   private isSingle = false;
@@ -84,6 +86,19 @@ class QueryBuilder implements PromiseLike<{ data: any; error: FakeError | null }
 
   limit(n: number) {
     this.limitN = n;
+    return this;
+  }
+
+  /**
+   * PostgREST's `range(from, to)` — inclusive, 0-based.
+   *
+   * `loadEvents` pages with it, so without it the store gate failed on every run with
+   * "build(...).range is not a function", which reads like a broken product feature rather than a fake
+   * that cannot express a call the real client makes.
+   */
+  range(from: number, to: number) {
+    this.rangeFrom = from;
+    this.rangeTo = to;
     return this;
   }
 
@@ -162,6 +177,9 @@ class QueryBuilder implements PromiseLike<{ data: any; error: FakeError | null }
         if (av === bv) return 0;
         return (av < bv ? -1 : 1) * (asc ? 1 : -1);
       });
+    }
+    if (this.rangeFrom !== undefined && this.rangeTo !== undefined) {
+      out = out.slice(this.rangeFrom, this.rangeTo + 1);
     }
     if (this.limitN !== undefined) out = out.slice(0, this.limitN);
     const projected = out.map((r) => this.project(r));
