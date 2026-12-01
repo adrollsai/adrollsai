@@ -154,7 +154,20 @@ export async function POST(req: Request) {
     );
     const fast = await answerWithoutWorkspace({ supabase: adminDb as any, userId: subjectId, prompt });
     if (fast) {
-      await appendEvent(supabase, sessionId, 'assistant.text', { text: fast.text });
+      /**
+       * THE LOG WRITE MUST NOT BE ABLE TO THROW AWAY AN ANSWER.
+       *
+       * This awaited appendEvent inside the same try as the door itself, so a failed write — a transient
+       * Postgres error, a policy, anything — was caught as 'fast lane skipped' and the turn fell through to
+       * the 100-second engine. Measured 1 Dec: the identical question answered from the fast lane for a probe
+       * and ran six tool calls in the owner's browser minutes later. A good answer must never be discarded
+       * because its receipt could not be filed, so the write is best-effort and the answer goes out anyway.
+       */
+      try {
+        await appendEvent(supabase, sessionId, 'assistant.text', { text: fast.text });
+      } catch (logErr: any) {
+        console.warn('[agent-v3 route] fast lane answered but could not log it:', logErr?.message || logErr);
+      }
       console.log(`[agent-v3 route] fast lane "${fast.door}" answered ${prompt.slice(0, 40)} without a sandbox`);
       const fastStream = createUIMessageStream({
         execute: async ({ writer }) => {
