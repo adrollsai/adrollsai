@@ -23,6 +23,34 @@ hard part of most jobs is knowing the door, not the whole building.
 
 ## 1. Make an image, poster or greeting
 
+**FIRST, AND USUALLY ONLY THIS: ask the image model.**
+
+The app generates pictures with real image models (KIE — `google/nano-banana-2` and friends) through
+`/api/agent/image`. You do not hold that key, which is why you could not call it before and why the last
+poster was drawn by hand — every diya, every flame, every sparkle, as vector shapes. The owner's verdict on
+that poster was: *"it needs to use the image model, not the HTML one."* He was right: one generation call
+does what a hand-drawn sweep of shapes only approximates, and it is what he is paying credits for.
+
+```
+POST $NOBOGENT_APP_URL/api/agent/image
+Authorization: Bearer $SUPABASE_USER_JWT
+{ "brief": "...", "aspectRatio": "4:5", "referenceUrls": ["https://…/logo.jpg"] }
+-> { "imageUrl": "https://…png", "model": "…", "credits": 10, "promptUsed": "…" }
+```
+
+- **`brief` is the prompt.** Say what it is for, who it is for, and what must appear. It will not invent a
+  price, a phone number or a project name — put the exact facts you want in the brief, because nothing else
+  appears.
+- **`referenceUrls` for anything of theirs**: their logo, their building, the property photo. A non-empty
+  list routes to the edit model, which is how the picture carries their actual logo instead of a
+  description of one.
+- Then `see` the returned URL before delivering, and **hand the owner that `imageUrl`** — a path inside
+  your workspace does not outlive the sandbox.
+
+**Use the HTML/SVG route below ONLY when** the ask is pure typography (an offer card that is all words),
+the model output was wrong in a way composing can fix, or the brief is too specific for a generated image.
+Say which you chose and why.
+
 **Measured: 23 steps → the current shape.** The searching is gone. What still costs steps, and the
 answers, are below — read them before you start rather than discovering them.
 

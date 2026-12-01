@@ -1,6 +1,6 @@
 # The HTTP surface
 
-305 route handlers. If the question is "can you do X", check here first —
+306 route handlers. If the question is "can you do X", check here first —
 the answer may already be an endpoint, and reading it beats rebuilding it.
 
 ## /api
@@ -12,6 +12,7 @@ the answer may already be an endpoint, and reading it beats rebuilding it.
 - `GET /api/agent/ceo/findings` — Filed where the owner will read it, as an ordinary agent event so it shows in the
 - `POST /api/agent/ceo/fix`
 - `GET /api/agent/ceo/today`
+- `GET/POST /api/agent/image`
 - `POST /api/agent/live/session` — Ephemeral tokens keep the long-lived key on the server.
 - `POST /api/agent/live/settle` — What has already been charged for this conversation, per the ledger we keep on the
 - `POST /api/agent/live/tool` — A question needs a number in about five seconds, not a full agent expedition.

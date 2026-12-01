@@ -58,7 +58,7 @@ everything else is what the agent operates on.
 - `lib/agent/engine/attachments.ts` (103L) — Reading the attachment markers out of a user message.
 - `lib/agent/engine/e2b-executor.ts` (891L) — The E2B adapter for the v3 verbs.
 - `lib/agent/engine/loop.ts` (749L) — The v3 loop.
-- `lib/agent/engine/prompt.ts` (201L)
+- `lib/agent/engine/prompt.ts` (200L)
 - `lib/agent/engine/proof.ts` (140L) — The proof gate — the difference between an agent that is useful and one that lies.
 - `lib/agent/engine/see.ts` (57L) — The `see` verb, actually wired.
 - `lib/agent/engine/session.ts` (664L) — Composes the v3 engine into a turn the app can actually run.

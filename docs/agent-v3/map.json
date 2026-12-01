@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T06:14:35.294Z",
+  "generatedAt": "2026-12-01T06:26:07.761Z",
   "tables": [
     {
       "name": "ads",
@@ -887,6 +887,15 @@
       "path": "/api/agent/ceo/today",
       "summary": "",
       "file": "app/api/agent/ceo/today/route.ts"
+    },
+    {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/agent/image",
+      "summary": "",
+      "file": "app/api/agent/image/route.ts"
     },
     {
       "methods": [
@@ -3652,7 +3661,7 @@
     {
       "path": "lib/agent/engine/prompt.ts",
       "summary": "",
-      "lines": 201
+      "lines": 200
     },
     {
       "path": "lib/agent/engine/proof.ts",
