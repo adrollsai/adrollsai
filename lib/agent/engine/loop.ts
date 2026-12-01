@@ -186,17 +186,55 @@ export function classifyTask(text: string): TaskShape {
 const EMPTY_SEARCH_LIMIT = 3;
 const REPEAT_CALL_LIMIT = 2;
 
+/**
+ * THE SPIRAL BRAKES — two more ways the same failure shows up, both measured.
+ *
+ * The existing brakes count identical calls and empty searches. Neither fires on the failure that has
+ * now cost two real sessions:
+ *
+ *   30 Nov, "make a creative for Gulnar Serene":   5 scripts written, each a slightly different guess
+ *   1 Dec,  "analyse how my Meta campaigns are performing": 16 scripts written, 101 tool calls,
+ *           917 seconds — and the call that finally worked (`createMetaGraphTools`) was number 50.
+ *
+ * Every one of those scripts was a DIFFERENT call, so the repeat brake saw nothing, and none of them
+ * was a `search`, so the empty-search brake saw nothing either. The model was not looping — it was
+ * productively-looking, one plausible probe after another, which is the exact shape the wander brake
+ * was written for and could not see.
+ *
+ * Two counters that do see it:
+ *   - SCRIPT_SPIRAL: more than a handful of scratch files in one turn means the agent is hunting for
+ *     an answer it should already have or should ask about.
+ *   - RE_READ: reading the same file again means the earlier result was lost to the output cap. That
+ *     is a fact about the harness, so the nudge says so instead of letting the model re-read a third time.
+ */
+const SCRIPT_SPIRAL_LIMIT = 6;
+const RE_READ_LIMIT = 2;
+
+/** Pull a tool call's arguments regardless of which shape the provider used. */
+const argsOf = (call: any): any => call?.input ?? call?.args ?? call?.arguments ?? {};
+
 /** A step's tool name, tolerating both the call and the result shape. */
 const nameOf = (entry: { toolName?: string }): string => String(entry?.toolName || '');
 
 export function wanderNudge(steps: StepLike[], alreadySent: Set<string>): string | null {
   let emptySearches = 0;
   const callCounts = new Map<string, number>();
+  const readCounts = new Map<string, number>();
+  let scratchWrites = 0;
 
   for (const step of steps) {
     for (const call of step?.toolCalls ?? []) {
-      const key = `${nameOf(call)}:${JSON.stringify((call as any)?.input ?? (call as any)?.args ?? {})}`;
+      const name = nameOf(call);
+      const args = argsOf(call);
+      const key = `${name}:${JSON.stringify(args)}`;
       callCounts.set(key, (callCounts.get(key) ?? 0) + 1);
+
+      if (name === 'read' && typeof args?.path === 'string') {
+        readCounts.set(args.path, (readCounts.get(args.path) ?? 0) + 1);
+      }
+      if (name === 'write' && typeof args?.path === 'string' && /^scratch\//.test(args.path)) {
+        scratchWrites++;
+      }
     }
     for (const result of step?.toolResults ?? []) {
       const name = nameOf(result as { toolName?: string });
@@ -208,6 +246,7 @@ export function wanderNudge(steps: StepLike[], alreadySent: Set<string>): string
   }
 
   const repeats = [...callCounts.entries()].filter(([, n]) => n >= REPEAT_CALL_LIMIT);
+  const reReads = [...readCounts.entries()].filter(([, n]) => n >= RE_READ_LIMIT);
 
   if (emptySearches >= EMPTY_SEARCH_LIMIT && !alreadySent.has('empty-searches')) {
     return (
@@ -216,6 +255,25 @@ export function wanderNudge(steps: StepLike[], alreadySent: Set<string>): string
       `codebase uses. Stop searching. Do one of these instead: (a) say plainly that the app cannot do ` +
       `it, name what it CAN do that is closest, and stop; or (b) open map/lib.md and pick the exact ` +
       `module by its one-line description, then read that file.`
+    );
+  }
+
+  if (scratchWrites >= SCRIPT_SPIRAL_LIMIT && !alreadySent.has('script-spiral')) {
+    return (
+      `You have written ${scratchWrites} scripts this turn. That is the signature of hunting: each one ` +
+      `a slightly different guess at the same answer. Stop writing new scripts. You either already have ` +
+      `the data you need in a result above, or you need one specific thing — say which — or the honest ` +
+      `answer is that this account does not have what was asked for. A long series of near-identical ` +
+      `attempts is not progress, and the owner is waiting.`
+    );
+  }
+
+  if (reReads.length && !alreadySent.has('re-read')) {
+    const [path, n] = reReads[0];
+    return (
+      `You have read ${path} ${n} times. Its content has not changed, and re-reading it will not ` +
+      `produce anything new — the earlier copy was trimmed to fit your context, not wrong. Work from ` +
+      `what you already have, or read a DIFFERENT file.`
     );
   }
 

@@ -368,3 +368,43 @@ answers 401, that action's door has not been opened - say which route and stop, 
 budget looking for another way in. That is exactly what happened on a live request before this recipe
 existed: templates and test-send were cookie-only, the agent correctly refused to guess, and burned its
 budget probing for a door.
+
+## 12. Analyse how the ad campaigns are performing, and what to change
+
+**"How are my Meta campaigns doing? Which are working, which are wasting money, what would you change?"**
+This is a promoted button on the welcome screen, so it is asked constantly. It has ONE right door.
+
+**Do not start with the Meta API.** The app already reads the whole account's paid performance in two
+Meta calls: `loadAccountPerformance(supabase, userId, { datePreset: 'last_30d' })` from
+`repo/lib/ads/account-performance.ts`. It returns spend, results, cost per result, the previous window
+for comparison, and per-argument verdicts. It never throws — if Meta is down it says so, and you report
+that rather than a made-up number.
+
+```
+import { createClient } from '@supabase/supabase-js'
+import { loadAccountPerformance } from '@/lib/ads/account-performance'
+
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
+  global: { headers: { Authorization: `Bearer ${process.env.SUPABASE_USER_JWT}` } },
+  auth: { persistSession: false },
+})
+const perf = await loadAccountPerformance(db, process.env.NOBOGENT_USER_ID!, { datePreset: 'last_30d' })
+console.log(JSON.stringify(perf, null, 2))
+```
+
+Then, for ONE campaign that needs a closer look, `createMetaGraphTools` from
+`repo/lib/agent/mcp/meta-graph.ts` gives you `meta_graph_insights` (spend/results by day or by age) and
+`meta_graph_list` (campaigns, adsets, ads). Use it for the second question, never for the first.
+
+**The answer must contain, per campaign:** spend, results, cost per result, and a verdict — keep, cut, or
+fix. Then at most six numbered changes, each naming the campaign and the number that justifies it. Say
+what you did NOT change and why it needs approval. Money changes are an approval; the rest you may do.
+
+**Budget yourself: this is a report, not a research project.** Read `map/lib.md` once, run ONE script,
+then answer. Measured: on 1 Dec this question took **101 tool calls and 917 seconds** and found the right
+function at call 50, because the agent hand-rolled Meta queries first and then wrote twelve more scripts
+refining them. The owner was staring at a spinner the whole time. If you are past ~20 calls on this,
+you are doing it wrong — stop and answer with what you have, saying what you could not see.
+
+**Never invent a campaign name, a spend figure or a lead count.** Every number in this answer is read
+from Meta or from the CRM, and a number you cannot point at a row for is worse than no answer.

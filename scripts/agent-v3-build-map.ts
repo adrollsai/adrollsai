@@ -465,7 +465,7 @@ function main() {
     '',
     '| File | Open it when |',
     '| --- | --- |',
-    '| `recipes.md` | **the job you are doing is one of the common eleven** — open it FIRST |',
+    '| `recipes.md` | **the job you are doing is one of the common ones** — open it FIRST |',
     '| `schema.md` | you need a table or a column name, or a count/list question |',
     '| `lib.md` | you need to know how a behaviour is actually implemented |',
     '| `routes.md` | you are about to build something an endpoint may already do |',
