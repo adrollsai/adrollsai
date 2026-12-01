@@ -138,6 +138,13 @@ one call.
 
 **Measured: 19–30 steps.** It used to read three tables to discover the account had no ad account.
 
+**ONE QUERY FIRST, AND IT DECIDES THE WHOLE TASK.** `profiles` holds `ad_account_id`, `selected_page_id` and
+`facebook_token`. If any of them is missing, the account has no Meta connection at all: say that in one
+sentence, name what to connect, and stop. Measured 1 Dec on an account with no Meta: the turn spent
+**284 seconds and 25 tool calls** reading the map, the schema, the launch service and the launch route before
+concluding there was no ad account. To a person waiting, that is four minutes of nothing followed by "I can't".
+An unconnected account is a one-line answer, not an investigation.
+
 1. Read readiness first: `resolveLaunchContext(db, userId)` in `repo/lib/ads/launch-service.ts`. If it
    reports missing ad account / no page / no payment, **stop and say which one** — that is the answer.
 2. Read `repo/app/api/meta-ads/launch-campaign/route.ts` for the exact body it expects.
@@ -428,6 +435,11 @@ existed: templates and test-send were cookie-only, the agent correctly refused t
 budget probing for a door.
 
 ## 12. Analyse how the ad campaigns are performing, and what to change
+
+**No Meta connection means no campaign data — say it in one line and stop.** If `profiles.ad_account_id` or
+`facebook_token` is empty, there is nothing to analyse: do not read the performance loader, the recipes or the
+schema looking for another door. One sentence naming what to connect is the honest answer, and it is the one
+the owner can act on.
 
 **"How are my Meta campaigns doing? Which are working, which are wasting money, what would you change?"**
 This is a promoted button on the welcome screen, so it is asked constantly. It has ONE right door.

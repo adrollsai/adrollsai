@@ -41,8 +41,16 @@ const SUGGESTIONS: Suggestion[] = [
   {
     title: 'Campaign performance',
     hint: 'Which ads are working, which are wasting money',
+    /**
+     * The connection check is IN the prompt, not left to the model's judgement.
+     *
+     * Measured 1 Dec on an account with no Meta: "analyse my campaigns" spent 142 s and 22 tool calls
+     * reading maps and schema before reporting that there was nothing to read. A card on the empty state is
+     * the first thing anybody taps, so it must decide in one query: connected → the real analysis,
+     * not connected → one sentence naming what to connect. Nothing in between.
+     */
     prompt:
-      'Analyse how my Meta campaigns are performing. Tell me which ones are working, which are wasting money, and exactly what you would change.',
+      'First check in ONE query whether my Meta ad account is connected. If it is, analyse how my campaigns are performing: which are working, which are wasting money, and exactly what you would change. If it is not connected, say in one line what I need to connect and stop — do not go looking for another way to measure it.',
     icon: TrendingUp,
     tint: '#0ea5e9',
   },
@@ -80,7 +88,10 @@ const SUGGESTIONS: Suggestion[] = [
   {
     title: 'Meta ad campaign',
     hint: 'Quoted before anything is spent',
-    prompt: 'Create a Meta ad campaign for the business. Ask me anything you need before you quote it.',
+    // Same rule as the card above: one check first, then either the work or one sentence. Measured on an
+    // unconnected account, the unhurried version took 361 s and 35 tool calls to reach "it cannot run yet".
+    prompt:
+      'First check in ONE query whether my Meta ad account is connected. If it is, create a Meta ad campaign for the business and ask me anything you need before you quote it. If it is not connected, say in one line what I need to connect and stop.',
     icon: Rocket,
     tint: '#ec4899',
   },
