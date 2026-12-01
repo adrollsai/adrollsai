@@ -310,3 +310,132 @@ export function finalStatusFor(counts: BroadcastCounts): 'sent' | 'partial' | 'f
   if (counts.failed > 0 || counts.blocked > 0) return 'partial';
   return 'sent';
 }
+
+/**
+ * WHY A FINISHED CAMPAIGN LOST PEOPLE — grouped by Meta's own code, in words the owner can act on.
+ *
+ * THE MEASURED PROBLEM
+ * --------------------
+ * Three broadcasts in four days ended like this: 1,448 recipients, 443 delivered, 1,004 "failed". The
+ * screen printed "1,004 failed" in red and stopped there. Every one of those four days produced the same
+ * question — *"why did a thousand people fail?"* — and the answer was in the data the whole time:
+ *
+ *   30 Nov, 1,004 failed: 523 × 131049 (marketing frequency cap), 155 × 131026 (unreachable number),
+ *                          8 × 130472 (Meta experiment), 1 × 131047 (outside the 24-hour window)
+ *   01 Dec,   685 failed: 276 × 131049, 163 × 131026, 11 × 130472
+ *   28 Nov,   587 failed: 562 × 131049, 182 × 131026, 11 × 130472
+ *
+ * Not one of those is a defect in the campaign, and none of them needs a human to contact anybody. The
+ * dominant cause — 131049 — is Meta choosing not to send *marketing* templates to somebody who has had
+ * a lot of them recently. The only honest answer is to say so, once, in the place the owner is already
+ * looking, instead of leaving a red number that reads like a broken product.
+ *
+ * Counts are exact head-counts (`head: true`), one per code, so a campaign of 16,000 cannot report
+ * itself as the 1,000 rows a plain select would return.
+ */
+const FAILURE_GROUPS: Array<{ code: string; label: string; advice: string }> = [
+  {
+    code: '131049',
+    label: 'marketing frequency cap',
+    advice: 'Meta withheld the template because they have had a lot of marketing from you lately',
+  },
+  { code: '131026', label: 'unreachable', advice: 'the number cannot receive WhatsApp messages' },
+  { code: '130472', label: 'held in a Meta experiment', advice: 'Meta is holding them out of marketing messages' },
+  { code: '131047', label: 'outside the 24-hour window', advice: 'an approved template was refused, so re-engage first' },
+  { code: '131042', label: 'account payment/eligibility', advice: 'the WhatsApp account itself needs fixing at Meta' },
+];
+
+export interface FailureGroup {
+  code: string;
+  label: string;
+  advice: string;
+  count: number;
+}
+
+export interface FailureBreakdown {
+  failed: number;
+  groups: FailureGroup[];
+  /** Failures with no code we recognise. */
+  unexplained: number;
+}
+
+export async function failureBreakdown(supabase: SupabaseClient, broadcastId: string): Promise<FailureBreakdown> {
+  /**
+   * Count by `error_code`, and by the code inside `error_message` as well.
+   *
+   * Measured 1 Dec on this database: 20 campaigns carry failures, and every one of their recipient rows
+   * has `error_code` NULL while the code sits plainly in the text ("Error 131049: Meta Marketing Frequency
+   * Cap Reached"). A breakdown that trusted the column alone answered "1,044 × no reason given" for a
+   * campaign whose reasons were in the rows the whole time — which is the same silence in a new shape.
+   *
+   * One request per code, `or`-ing the column and the text, so a campaign of 16,000 recipients still costs
+   * six head-counts rather than a scan.
+   */
+  const countCode = async (code: string) => {
+    const { count } = await supabase
+      .from(RECIPIENTS)
+      .select('id', { count: 'exact', head: true })
+      .eq('broadcast_id', broadcastId)
+      .eq('status', 'failed')
+      .or(`error_code.eq.${code},error_message.ilike.*${code}*`);
+    return count ?? 0;
+  };
+
+  const [failed, ...counts] = await Promise.all([
+    countByStatus(supabase, broadcastId, 'failed'),
+    ...FAILURE_GROUPS.map((g) => countCode(g.code)),
+  ]);
+
+  const groups = FAILURE_GROUPS.map((g, i) => ({ ...g, count: counts[i] })).filter((g) => g.count > 0);
+  const explained = groups.reduce((sum, g) => sum + g.count, 0);
+  return { failed, groups, unexplained: Math.max(0, failed - explained) };
+}
+
+/**
+ * One sentence, from the breakdown. This is what a person should read instead of "1,004 failed".
+ *
+ * It names the denominator, the biggest cause first, and it says whether anything is left to do — the
+ * difference between "wait a few days" and "your account is blocked" is the difference between no
+ * support ticket and one.
+ */
+export function describeFailures(breakdown: FailureBreakdown, delivered: number, total: number): string | null {
+  if (!breakdown.failed) return null;
+  const ranked = [...breakdown.groups].sort((a, b) => b.count - a.count);
+  const parts = ranked.map((g) => `${g.count.toLocaleString('en-IN')} × ${g.label}`);
+  if (breakdown.unexplained > 0) parts.push(`${breakdown.unexplained.toLocaleString('en-IN')} × no reason given`);
+
+  const head = `${delivered.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')} delivered; ` +
+    `${breakdown.failed.toLocaleString('en-IN')} were refused by Meta`;
+
+  const dominant = ranked[0];
+  let tail = '';
+  if (dominant?.code === '131049') {
+    tail =
+      ' The biggest cause is the marketing frequency cap: Meta declines marketing templates to people ' +
+      'who have had a lot of them recently. Nothing is wrong with these numbers and nobody needs ' +
+      'contacting — send to them again in a few days, or send something they reply to instead.';
+  } else if (dominant?.code === '131042') {
+    tail =
+      ' The biggest cause is the WhatsApp account itself (payment or eligibility), so every further ' +
+      'send will be refused too — fix it in Meta Business Manager → WhatsApp Manager → Account health.';
+  } else if (dominant?.code === '131026') {
+    tail = ' The biggest cause is unreachable numbers — those leads most likely are not on WhatsApp.';
+  } else if (dominant?.code === '130472') {
+    tail = ' The biggest cause is a Meta experiment holding those people out of marketing messages; nothing on our side can change it.';
+  }
+
+  /**
+   * The third number nobody was told: how many were never even attempted.
+   *
+   * A 16,317-recipient campaign that stopped at 2,025 refusals left 14,173 rows untouched — they were
+   * neither delivered nor refused, and a sentence that only says "2,025 were refused" quietly implies the
+   * rest arrived. Say it out loud, so "we reached 119 people" is not misread as "we messaged 16,317".
+   */
+  const unattempted = Math.max(0, total - delivered - breakdown.failed);
+  const stopped =
+    unattempted > 0
+      ? ` ${unattempted.toLocaleString('en-IN')} more ${unattempted === 1 ? 'was' : 'were'} never attempted, because the campaign stopped.`
+      : '';
+
+  return `${head} — ${parts.join(', ')}.${tail}${stopped}`;
+}

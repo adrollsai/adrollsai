@@ -184,6 +184,32 @@ the route for the exact action names.
 **D. Prove it:** read the broadcast row's `status` and its recipient counts. "Launched" without a
 recipient count read back is not proof.
 
+**When a campaign finished with a big red failure count, answer it in ONE step.** Do not ask the
+owner to check Meta, and do not page through recipients — PostgREST cannot group, so the reasons look
+scattered until you read them together:
+
+```
+GET $NOBOGENT_APP_URL/api/agent/broadcasts            (Bearer token; ?id=<uuid> for one campaign)
+-> { "broadcasts": [ { "delivered": 443, "failed": 1004,
+                       "why": "443 of 1,448 delivered; 1,004 were refused by Meta — 523 × marketing
+                               frequency cap, 155 × unreachable, 8 × held in a Meta experiment …",
+                       "failures": [ { "code": "131049", "count": 523 } ] } ] }
+```
+
+Give the owner `why` in their language, and act on the code that dominates:
+
+- **131049 — marketing frequency cap.** Meta declines marketing templates to somebody who has had a lot
+  of them recently. It is per-recipient, nothing is wrong with the campaign, and **nobody needs
+  contacting**; the same audience can be tried again in a few days, or sent something they reply to.
+  Measured 28–30 Nov: this was 523 of 1,004 "failures" on one campaign, and 562 of 587 on another.
+- **131026 — unreachable number.** That lead is most likely not on WhatsApp at all.
+- **130472 — held in a Meta experiment.** Nothing on this side can change it.
+- **131042 — the WhatsApp account** (payment or eligibility). Every further send is refused too; that is
+  the one case where the owner has to fix something at Meta, and you say so plainly.
+
+Never report a failure total without its causes: "1,004 failed" is the sentence that produced the same
+support question three days running.
+
 **Don't:** send per-recipient with a loop. The broadcast worker exists and is idempotent; a hand-rolled
 loop double-sends on retry.
 

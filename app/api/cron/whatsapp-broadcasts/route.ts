@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cronAuthGuard } from '@/lib/agent/harness/cron-auth';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js'
-import { exactCounts, finalStatusFor, refreshBroadcastStats } from '@/lib/whatsapp/broadcast-progress'
+import { describeFailures, exactCounts, failureBreakdown, finalStatusFor, refreshBroadcastStats } from '@/lib/whatsapp/broadcast-progress'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -110,9 +110,12 @@ async function handleReconciliation(req: Request) {
                  * `finalStatusFor` is the rule the worker already uses: delivered / partial / failed.
                  */
                 const counts = await refreshBroadcastStats(supabaseAdmin, broadcast.id)
+                // Same rule as the worker: a finished campaign records WHY it lost people, in words.
+                const breakdown = await failureBreakdown(supabaseAdmin, broadcast.id)
+                const why = describeFailures(breakdown, counts.sent, counts.total)
                 await supabaseAdmin
                     .from('whatsapp_broadcasts')
-                    .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString() })
+                    .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString(), ...(why ? { pause_reason: why } : {}) })
                     .eq('id', broadcast.id)
 
                 results.push({

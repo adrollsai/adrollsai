@@ -24,6 +24,7 @@ import {
   BROADCASTS,
   RECIPIENTS,
   cancelBroadcast,
+  describeFailures,
   exactCounts,
   explainMetaError,
   finalStatusFor,
@@ -70,6 +71,43 @@ check('131049 says it is per-recipient, not the campaign', /per-recipient/i.test
 check('a rate limit says the rest will be retried', /retried/i.test(explainMetaError(130429, 'rate')));
 check('an unknown error keeps Meta\'s own words', explainMetaError(999999, 'Something odd happened').includes('Something odd happened'));
 check('and never returns an empty sentence', explainMetaError(null, null).length > 20);
+
+// ───────────────────────────────────────────────────────────── explaining the losses
+console.log('\nwhy a finished campaign lost people — the sentence, not the red number');
+{
+  /**
+   * The measured case this exists for: 30 Nov, 1,448 recipients, 443 delivered, 1,004 failed —
+   * 523 × 131049, 155 × 131026, 8 × 130472, 1 × 131047. The screen said "1,004 failed" and stopped.
+   */
+  const sentence = describeFailures(
+    {
+      failed: 1004,
+      groups: [
+        { code: '131049', label: 'marketing frequency cap', advice: 'x', count: 523 },
+        { code: '131026', label: 'unreachable', advice: 'x', count: 155 },
+        { code: '130472', label: 'held in a Meta experiment', advice: 'x', count: 8 },
+        { code: '131047', label: 'outside the 24-hour window', advice: 'x', count: 1 },
+      ],
+      unexplained: 317,
+    },
+    443,
+    1448
+  )!;
+  check('it names the denominator, not just the loss', /443 of 1,448 delivered/.test(sentence), sentence.slice(0, 90));
+  check('it ranks the causes by size', sentence.indexOf('523 × marketing frequency cap') < sentence.indexOf('155 × unreachable'));
+  check('it does not hide what it cannot explain', /317 × no reason given/.test(sentence));
+  check('the dominant cause is explained, not just labelled', /marketing frequency cap/.test(sentence) && /few days/.test(sentence));
+  check('and it says nobody needs contacting when that is true', /nobody needs\s+contacting|nobody needs contacting/.test(sentence.replace(/\s+/g, ' ')));
+
+  const blocked = describeFailures(
+    { failed: 122, groups: [{ code: '131042', label: 'account payment/eligibility', advice: 'x', count: 122 }], unexplained: 0 },
+    0,
+    16317
+  )!;
+  check('an account-level refusal points at Meta, not at the campaign', /Account health/.test(blocked));
+
+  check('a campaign with no failures gets no sentence at all', describeFailures({ failed: 0, groups: [], unexplained: 0 }, 10, 10) === null);
+}
 
 // ───────────────────────────────────────────────────────────── final status
 console.log('\nfinal status — a refused campaign is not a sent one');

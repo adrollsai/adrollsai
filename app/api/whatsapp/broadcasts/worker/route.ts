@@ -4,7 +4,9 @@ import { createClient as createSupabaseAdmin } from '@supabase/supabase-js'
 import { canActForUser } from '@/utils/route-auth'
 import {
     MAX_SEND_ATTEMPTS,
+    describeFailures,
     explainMetaError,
+    failureBreakdown,
     finalStatusFor,
     isFatalError,
     isRetryableError,
@@ -140,9 +142,19 @@ export async function POST(req: Request) {
 
             if (!totalRemainingPending || totalRemainingPending === 0) {
                 const counts = await refreshBroadcastStats(supabaseAdmin, broadcastId)
+                /**
+                 * A finished campaign that lost people must say why, in the row the owner reads.
+                 *
+                 * "1,004 failed" in red, with no explanation, is what produced the same question three
+                 * days running. `pause_reason` is the field that screen already renders, so the plain
+                 * answer goes there — including when the answer is "nothing is wrong, they were
+                 * frequency-capped, wait a few days".
+                 */
+                const breakdown = await failureBreakdown(supabaseAdmin, broadcastId)
+                const why = describeFailures(breakdown, counts.sent, counts.total)
                 await supabaseAdmin
                     .from('whatsapp_broadcasts')
-                    .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString() })
+                    .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString(), ...(why ? { pause_reason: why } : {}) })
                     .eq('id', broadcastId)
             }
 
@@ -573,9 +585,11 @@ export async function POST(req: Request) {
         const counts = await refreshBroadcastStats(supabaseAdmin, broadcastId)
 
         if (counts.pending === 0 && counts.processing === 0) {
+            const breakdown = await failureBreakdown(supabaseAdmin, broadcastId)
+            const why = describeFailures(breakdown, counts.sent, counts.total)
             await supabaseAdmin
                 .from('whatsapp_broadcasts')
-                .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString() })
+                .update({ status: finalStatusFor(counts), sent_at: new Date().toISOString(), ...(why ? { pause_reason: why } : {}) })
                 .eq('id', broadcastId)
         }
 

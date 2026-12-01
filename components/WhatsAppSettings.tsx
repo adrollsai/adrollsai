@@ -2112,13 +2112,20 @@ export default function WhatsAppSettings({ userId, onBack }: WhatsAppSettingsPro
                           </div>
                         )}
 
-                        {/* Why it stopped — the reason Meta gave, on the campaign itself */}
-                        {(b as any).pause_reason && (
-                          <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2">
-                            <span className="text-rose-500 mt-0.5">⚠</span>
-                            <p className="text-[11px] font-semibold text-rose-800 leading-relaxed">{(b as any).pause_reason}</p>
-                          </div>
-                        )}
+                        {/* Why it stopped — the reason Meta gave, on the campaign itself.
+                            A campaign that was PAUSED is a red problem. A campaign that finished with
+                            losses is amber at most: most of those refusals are Meta's marketing
+                            frequency cap, which nobody can fix and which needs no action at all. Painting
+                            that red is how a normal outcome reads as a broken product. */}
+                        {(b as any).pause_reason && (() => {
+                          const alarm = b.status === 'paused' || b.status === 'failed'
+                          return (
+                            <div className={`flex items-start gap-2 rounded-2xl border px-3 py-2 ${alarm ? 'border-rose-200 bg-rose-50' : 'border-amber-200 bg-amber-50'}`}>
+                              <span className={`mt-0.5 ${alarm ? 'text-rose-500' : 'text-amber-500'}`}>{alarm ? '⚠' : 'ℹ'}</span>
+                              <p className={`text-[11px] font-semibold leading-relaxed ${alarm ? 'text-rose-800' : 'text-amber-800'}`}>{(b as any).pause_reason}</p>
+                            </div>
+                          )
+                        })()}
 
                         <div className="flex justify-between items-center text-[10px] text-slate-400 font-bold">
                           <span>Created at: {new Date(b.created_at).toLocaleDateString()}</span>
