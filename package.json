@@ -280,7 +280,8 @@
     "verify:payment-activation": "esbuild scripts/verify-payment-activation.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-payment-activation.mjs --log-level=warning && node .tmp-payment-activation.mjs",
     "verify:automation-consent": "esbuild scripts/verify-automation-consent.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-auto-consent.mjs --log-level=warning && node .tmp-verify-auto-consent.mjs",
     "verify:lead-trigger": "esbuild scripts/verify-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-lead-trigger.mjs --log-level=warning && node .tmp-verify-lead-trigger.mjs",
-    "proof:lead-trigger": "esbuild scripts/probe-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-lead-trigger.mjs --log-level=warning && node --env-file=.env.local .tmp-lead-trigger.mjs"
+    "proof:lead-trigger": "esbuild scripts/probe-lead-trigger.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-lead-trigger.mjs --log-level=warning && node --env-file=.env.local .tmp-lead-trigger.mjs",
+    "proof:form-lead": "esbuild scripts/probe-form-lead.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-form-lead.mjs --log-level=warning && node --env-file=.env.local .tmp-form-lead.mjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",
