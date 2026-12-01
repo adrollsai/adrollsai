@@ -86,27 +86,36 @@ async function count(supabase: SupabaseClient, table: string, userId: string, ap
   return value ?? 0;
 }
 
-/** Business, catalogue, pipeline and delivery in one answer — the "where do I stand" question. */
+/**
+ * Business, catalogue, pipeline and delivery in one answer — the "where do I stand" question.
+ *
+ * COUNTS ARE COUNTED, NOT PAGED. The first version read up to 5,000 lead rows and counted them in JS — and
+ * PostgREST stops at 1,000, so an account with 1,682 leads answered "1,000". That is the same capped-page lie
+ * this codebase has fixed twice before; here every figure is an exact `head: true` count.
+ */
+const LEAD_STAGES = ['New', 'New Lead', 'Contacted', 'Site Visit', 'Negotiation', 'Booked', 'Lost'];
+
 async function accountSnapshot(supabase: SupabaseClient, userId: string): Promise<string> {
-  const [{ data: profile }, { data: properties }, { data: stageRows }, { data: broadcasts }, { data: calls }] = await Promise.all([
-    supabase.from('profiles').select('business_name, industry, address, credits, calling_credits').eq('id', userId).maybeSingle(),
-    supabase.from('properties').select('title, price, status').eq('user_id', userId).limit(200),
-    supabase.from('leads').select('pipeline_stage').eq('user_id', userId).limit(5000),
-    supabase
-      .from('whatsapp_broadcasts')
-      .select('title, status, total_recipients, sent_count, failed_count, created_at')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(3),
-    supabase.from('call_logs').select('status').eq('user_id', userId).limit(5000),
-  ]);
+  const [{ data: profile }, { data: properties }, totalLeads, unassigned, callsTotal, callsConnected, ...stageCounts] =
+    await Promise.all([
+      supabase.from('profiles').select('business_name, industry, address, credits, calling_credits').eq('id', userId).maybeSingle(),
+      supabase.from('properties').select('title, price, status').eq('user_id', userId).limit(200),
+      count(supabase, 'leads', userId),
+      count(supabase, 'leads', userId, (q) => q.is('assigned_to', null)),
+      count(supabase, 'call_logs', userId),
+      count(supabase, 'call_logs', userId, (q) => q.eq('status', 'completed')),
+      ...LEAD_STAGES.map((stage) => count(supabase, 'leads', userId, (q) => q.eq('pipeline_stage', stage))),
+    ]);
 
   const stages: Record<string, number> = {};
-  for (const row of (stageRows ?? []) as any[]) {
-    const key = String(row.pipeline_stage || 'New');
-    stages[key] = (stages[key] ?? 0) + 1;
-  }
-  const total = (stageRows ?? []).length;
+  LEAD_STAGES.forEach((stage, i) => {
+    const n = Number((stageCounts as any)[i] ?? 0);
+    if (n > 0) stages[stage] = n;
+  });
+  const accounted = Object.values(stages).reduce((a, b) => a + b, 0);
+  if (Number(totalLeads) > accounted) stages['other stages'] = Number(totalLeads) - accounted;
+
+  const total = Number(totalLeads);
   const catalogue = (properties ?? []) as any[];
   /**
    * Brochure prices are written "₹82 L" and "₹1.24 Cr", so reading the digits alone turned ₹1.05 Cr into "₹1"
@@ -127,9 +136,7 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
     return money(rupees);
   };
   const prices = catalogue.map((p) => toRupees(p.price)).filter((n) => n > 0);
-  const calls7 = (calls ?? []) as any[];
-  const connected = calls7.filter((c) => String(c.status).toLowerCase() === 'completed').length;
-  const unassigned = await count(supabase, 'leads', userId, (q) => q.is('assigned_to', null));
+  const connected = Number(callsConnected);
 
   const lines: string[] = [];
   lines.push(`**${profile?.business_name ?? 'This account'}**${profile?.industry ? ` — ${profile.industry}` : ''}`);
@@ -142,8 +149,14 @@ async function accountSnapshot(supabase: SupabaseClient, userId: string): Promis
     .map(([stage, n]) => `${stage} ${n}`)
     .join(' · ');
   if (stageLine) lines.push(`**Pipeline:** ${stageLine}`);
-  lines.push(`**Calls logged:** ${calls7.length}${connected ? `, ${connected} connected` : ''}`);
-  const latest = (broadcasts ?? [])[0] as any;
+  lines.push(`**Calls logged:** ${Number(callsTotal)}${connected ? `, ${connected} connected` : ''}`);
+  const { data: broadcastRows } = await supabase
+    .from('whatsapp_broadcasts')
+    .select('title, status, total_recipients, sent_count, failed_count, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(3);
+  const latest = ((broadcastRows ?? []) as any[])[0] as any;
   if (latest) {
     lines.push(
       `**Last broadcast:** "${latest.title}" — ${latest.sent_count ?? 0} of ${latest.total_recipients ?? 0} delivered` +
