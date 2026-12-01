@@ -146,6 +146,8 @@ check('the video recipe uses the Creation pipeline, not a hand-built film', /\/a
 check('and names the models it therefore gets', /Grok Imagine/.test(recipes) && /Suno/.test(recipes));
 check('and says the render returns task ids, not a file', /task ids, not a file|taskIds/i.test(recipes));
 check('the video recipe still keeps ffprobe for the graphics route', /ffprobe/.test(recipes));
+check('the video recipe tells it to pass the property and the logo', /propertyId/.test(recipes) && /Put the logo URL first/i.test(recipes));
+check('the video recipe states the image precedence and the missing-logo workaround', /OVERRIDES the rest/.test(recipes) && /NOT composited/i.test(recipes));
 check('the video recipe records that 620 seconds produced nothing', /620 seconds/.test(recipes) && /produced nothing/i.test(recipes));
 check('the whole-business recipe uses gatherDayMetrics', /gatherDayMetrics/.test(recipes));
 check('the hot-leads recipe uses readJsonObject, not a raw object', /readJsonObject/.test(recipes) && !/JSON\.parse\(row\.custom_fields/.test(recipes));

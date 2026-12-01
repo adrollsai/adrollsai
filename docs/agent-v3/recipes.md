@@ -605,8 +605,21 @@ POST $NOBOGENT_APP_URL/api/video/generate        (GATED - needs the approval abo
 - It returns **task ids, not a file** — the render is queued, lands in Assets when it finishes, and the
   owner is notified. Say it is rendering, give the task count, and **do not re-render the same brief while
   it is billing**. Tell them where it will appear rather than pretending you have an mp4.
-- `propertyId` picks a catalogue item to feature; omit it and the pipeline chooses from the business
-  profile.
+- `propertyId` picks a catalogue item to feature. **Always pass it when the video is about one of
+  their projects** — it is what makes the footage their building instead of a generic dusk shot.
+- `images` (up to 4, public https) OVERRIDES the rest, in this precedence: `images` in your request →
+  `script.refImages` → `property.images` because of `propertyId`. **Put the logo URL first**, then the
+  property photos. Measured 1 Dec: a render with neither `propertyId` nor `images` produced a pleasant but
+  anonymous Diwali reel with no building and no brand mark, which is not a creative for a real-estate
+  client — and there was no error to tell you, because nothing was wrong, you had simply passed nothing.
+
+**The logo is NOT composited by this pipeline, and you have to work around it.** The route injects the
+brand's own rules into every prompt, and those rules say *"leave clean, uncluttered space where the brand
+logo belongs; never invent or redraw the logo"* — so the render deliberately reserves a space for a mark
+and then nothing fills it. The only way to get the logo on screen today is to hand it in as a reference
+image (`images[0]`). Do that, then `see` a frame and check the mark actually landed; if the model mangled
+it, say so plainly and offer the still-image route (`/api/agent/image`), which carries the real logo
+properly.
 
 **Then verify what you can verify:** read `video_tasks` over PostgREST and report the real status. A
 "rendering" task you never checked again is how someone waits all evening.
