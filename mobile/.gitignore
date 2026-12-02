@@ -63,6 +63,7 @@ android/app/*.keystore
 
 # Native build artifacts
 android/.gradle/
+android/build/
 android/hs_err_pid*.log
 android/app/.cxx/
 *.apk
