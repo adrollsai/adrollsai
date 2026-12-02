@@ -1,7 +1,7 @@
 name: Build native apps
 
-# Builds the Flutter app in `mobile/` for both platforms on GitHub's runners, so
-# an iPhone build does not need a Mac on the desk.
+# Builds the Flutter app in `mobile/` for iOS on GitHub's runner, so an iPhone
+# build does not need a Mac on the desk.
 #
 # The iOS job produces an **unsigned** .ipa on purpose. It is not a shortcut: an
 # unsigned .ipa is exactly what a sideloading tool (Sideloadly, AltStore,
@@ -14,21 +14,29 @@ name: Build native apps
 # exists, replace the packaging step with a signed export and an
 # `xcrun altool`/TestFlight upload; everything above it stays identical.
 #
-# ## Secrets
+# ## Backend connection
 #
-# The app reads three compile-time values (see mobile/lib/core/config/nobo_env.dart).
-# `mobile/dart_defines.json` is gitignored, so CI supplies them from repository
-# secrets. If they are absent the build still succeeds, and the app starts in its
-# honest demo mode instead — which is why this workflow is safe to run before any
-# secrets are configured.
+# The app reads three compile-time values (see mobile/lib/core/config/nobo_env.dart)
+# and falls into demo mode when they are missing. `mobile/dart_defines.json` is
+# gitignored, so CI resolves them here instead.
 #
-#   NOBO_SUPABASE_URL       e.g. https://<ref>.supabase.co
-#   NOBO_SUPABASE_ANON_KEY  the publishable/anon key (public by design)
-#   NOBO_API_BASE_URL       e.g. https://app.nobogent.com
+# The defaults below are the SAME `NEXT_PUBLIC_*` values this web app already
+# ships inside its browser bundle, so they are publishable by design and putting
+# them in this file leaks nothing: the anon key is row-level-security scoped and
+# is already visible to anyone who opens dev tools on the live site. Baking them
+# in is what makes a CI build able to sign in instead of showing "backend not
+# connected".
 #
-# Android is deliberately NOT built here: the APK is produced locally by
-# lutter build apk and there is no reason to spend CI minutes on it. This
-# workflow exists for the one thing this machine cannot do, which is iOS.
+# A repository secret with the same name overrides the default, so the key can be
+# rotated without editing this file:
+#
+#   NOBO_SUPABASE_URL
+#   NOBO_SUPABASE_ANON_KEY
+#   NOBO_API_BASE_URL
+#
+# Android is deliberately NOT built here: the APK is produced locally with
+# `flutter build apk`, and there is no reason to spend CI minutes on it. This
+# workflow exists for the one thing a Windows machine cannot do, which is iOS.
 
 on:
   workflow_dispatch:
@@ -47,6 +55,9 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.47.9'
+  NOBO_SUPABASE_URL: ${{ secrets.NOBO_SUPABASE_URL || 'https://hpssqssdewmkmafxlfud.supabase.co' }}
+  NOBO_SUPABASE_ANON_KEY: ${{ secrets.NOBO_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhwc3Nxc3NkZXdta21hZnhsZnVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4MTE5MjEsImV4cCI6MjA5ODM4NzkyMX0.1pNFZLkwXYky7SEdzcgeLsla-e1TkhWn2jZvbqgjABI' }}
+  NOBO_API_BASE_URL: ${{ secrets.NOBO_API_BASE_URL || 'https://app.nobogent.com' }}
 
 jobs:
   # Cheap gate first: if the code does not analyze or test clean, do not spend
@@ -92,11 +103,33 @@ jobs:
       - run: flutter pub get
 
       - name: Build (no codesign)
+        env:
+          SUPABASE_URL: ${{ env.NOBO_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ env.NOBO_SUPABASE_ANON_KEY }}
+          API_BASE_URL: ${{ env.NOBO_API_BASE_URL }}
         run: |
+          echo "Supabase host: $(echo "$SUPABASE_URL" | sed -E 's#https://([^.]*)\..*#\1.#')…"
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::warning::No Supabase credentials resolved — the app will build in demo mode."
+          fi
           flutter build ios --release --no-codesign \
-            --dart-define=NOBO_SUPABASE_URL='${{ secrets.NOBO_SUPABASE_URL }}' \
-            --dart-define=NOBO_SUPABASE_ANON_KEY='${{ secrets.NOBO_SUPABASE_ANON_KEY }}' \
-            --dart-define=NOBO_API_BASE_URL='${{ secrets.NOBO_API_BASE_URL }}'
+            --dart-define=NOBO_SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=NOBO_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+            --dart-define=NOBO_API_BASE_URL="$API_BASE_URL"
+
+      - name: Verify the credentials actually reached the binary
+        run: |
+          set -euo pipefail
+          # A release build with --dart-define bakes the values into App.framework's
+          # kernel blob. Grepping for the project ref is the cheapest honest proof
+          # that the build connected, rather than shipping demo mode again and
+          # discovering it on the phone.
+          if grep -ra "hpssqssdewmkmafxlfud" build/ios/iphoneos/Runner.app >/dev/null 2>&1; then
+            echo "Supabase project ref found in the build. Backend is wired."
+          else
+            echo "::error::The Supabase URL is not in the build — this ipa would open in demo mode."
+            exit 1
+          fi
 
       - name: Package unsigned .ipa
         run: |
