@@ -65,7 +65,39 @@ export async function resolveActionCaller(
   request: Request,
   supabaseAdmin: SupabaseClient
 ): Promise<ActionAuth | null> {
-  // 1. A browser session, if the request carries one. Same client the routes already use.
+  /**
+   * THE CREDENTIAL IS THE SIGNAL, NOT THE CLIENT'S ANSWER.
+   *
+   * This used to ask the cookie client first. That was correct while `utils/supabase/server.ts`
+   * ignored an Authorization header — a cookieless caller simply got no user and fell through.
+   * That file now answers `auth.getUser()` from an incoming Bearer token (the fix that stops the
+   * native app 401ing on 97 routes), which is right for READS and silently fatal for SPEND:
+   * every token caller started arriving here as `via: 'cookie'`, and `requireApprovalFor` waves
+   * cookie callers through because "the human clicked Launch".
+   *
+   * Measured 2 Dec on a local server: `POST /api/meta-ads/launch-campaign` with a Bearer token
+   * and no approval row got past the gate and failed later on creative validation. The spend
+   * gate had become a no-op while still looking present in the code.
+   *
+   * So the presence of a token decides first. A token is not a human at a browser, whatever
+   * client happens to accept it. Only a request carrying no token at all can be a session, and
+   * the token is verified with the admin client so a forged or expired one yields null (401)
+   * exactly as before.
+   */
+  const header = request.headers.get('authorization') || '';
+  const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+
+  if (bearer) {
+    try {
+      const { data, error } = await supabaseAdmin.auth.getUser(bearer);
+      if (error || !data?.user?.id) return null;
+      return { userId: data.user.id, via: 'bearer', email: data.user.email ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  // No token: a browser session. Same client the routes already use.
   try {
     const { createClient } = await import('@/utils/supabase/server');
     const cookieSupabase = await createClient();
@@ -74,22 +106,10 @@ export async function resolveActionCaller(
     } = await cookieSupabase.auth.getUser();
     if (user) return { userId: user.id, via: 'cookie', email: user.email ?? null };
   } catch {
-    /* no cookie context (e.g. a plain fetch) — fall through to the Bearer check */
+    /* no cookie context — anonymous */
   }
 
-  // 2. An agent Bearer token. Verified with the ADMIN client, so the token must be a genuine,
-  //    unexpired user token; it is not decoded by hand and no claim is trusted without verification.
-  const header = request.headers.get('authorization') || '';
-  const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-  if (!bearer) return null;
-
-  try {
-    const { data, error } = await supabaseAdmin.auth.getUser(bearer);
-    if (error || !data?.user?.id) return null;
-    return { userId: data.user.id, via: 'bearer', email: data.user.email ?? null };
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export interface ApprovalCheck {

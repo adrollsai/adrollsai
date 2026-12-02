@@ -164,6 +164,24 @@ check('launch-remarketing resolves cookie or Bearer',
 check('both spend routes refuse an unapproved reach with 403',
   [launchRoute, remarketingRoute].every((src) => src.includes('approvalRequired: true')), true);
 
+// ─── 6. The gate must not be defeated by which client answers ──────────────
+//
+// `utils/supabase/server.ts` now answers `auth.getUser()` from a Bearer token, so a token
+// caller used to be classified as a cookie session — and a cookie session needs no approval.
+// The credential has to decide, not the client.
+console.log('\napproval gate');
+const guard = readRaw('lib/agent/engine/approval-guard.ts');
+
+check('the guard reads the Authorization header before touching the cookie client',
+  guard.indexOf("request.headers.get('authorization')") >= 0 &&
+    guard.indexOf("request.headers.get('authorization')") <
+      guard.indexOf("await import('@/utils/supabase/server')"),
+  true);
+check('a cookie session is still consent',
+  guard.includes("if (caller.via === 'cookie') return { ok: true }"), true);
+check('a token caller is reported as bearer, never as cookie',
+  guard.includes("via: 'bearer'"), true);
+
 console.log(`\n${checked - failed}/${checked} checks passed`);
 if (failed > 0) {
   console.error(`\n${failed} FAILED — a launch that says "paused" may still go live.\n`);
