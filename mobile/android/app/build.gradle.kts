@@ -1,7 +1,43 @@
+// `java.util.Properties` cannot be written inline here: Kotlin DSL resolves
+// a bare `java` to Gradle's `java` extension on Project, not the JDK package.
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// ---------------------------------------------------------------------------
+// Release signing
+//
+// A Play Store upload must be signed with an *upload key*. This project has none
+// on disk (only ~/.android/debug.keystore exists), so the block below reads one
+// from `android/key.properties` when it is present and the build is otherwise
+// debug-signed.
+//
+// Create the keystore once, then never lose it:
+//
+//   keytool -genkey -v -keystore nobogent-upload.jks \
+//     -keyalg RSA -keysize 4096 -validity 10000 -alias upload
+//
+// and `android/key.properties` (gitignored):
+//
+//   storeFile=../nobogent-upload.jks
+//   storePassword=…
+//   keyAlias=upload
+//   keyPassword=…
+//
+// Beware: `flutter build appbundle --release` SUCCEEDS with a debug key and
+// produces an .aab the Play Console will reject — it fails at upload, not here.
+// So `signingReady` is checked and printed loudly below.
+// ---------------------------------------------------------------------------
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties()
+val signingReady: Boolean = keystorePropertiesFile.exists().also { exists ->
+    if (exists) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
 }
 
 android {
@@ -34,14 +70,31 @@ android {
         manifestPlaceholders["appAuthRedirectScheme"] = "nobogent"
     }
 
+    // Real upload key when `android/key.properties` exists; debug keys otherwise,
+    // so local `--release` builds still run. See the note at the top of this file.
+    signingConfigs {
+        if (signingReady) {
+            create("upload") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Release signing is intentionally NOT configured here. Supply a
-            // keystore via android/key.properties (gitignored) — see
-            // docs/BUILD_ANDROID.md. Falling back to debug keys keeps
-            // `flutter build apk --release` working for local verification, but
-            // a debug-signed build will not be accepted by the Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (signingReady) {
+                signingConfigs.getByName("upload")
+            } else {
+                println(
+                    "\n\u001B[33m[signing] android/key.properties is missing — this release build is " +
+                    "DEBUG-signed and the Play Console will REJECT it. Create an upload keystore " +
+                    "before publishing (see the header of android/app/build.gradle.kts).\u001B[0m\n"
+                )
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

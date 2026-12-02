@@ -1021,9 +1021,25 @@ final FutureProvider<List<AdCampaign>> adsCampaignsProvider =
               since: query.since,
               until: query.until,
             );
+      } on NoboFailure catch (e) {
+        // An AUTH failure must NOT be softened into a fallback list. The Meta
+        // routes authenticate a dashboard cookie only, so a Bearer-authenticated
+        // native client gets a 401 and the screen then showed "no campaigns" —
+        // which reads as "your campaigns are gone" rather than "this build cannot
+        // read them". That was a real, reported bug. Rethrow so the screen renders
+        // WebSectionError and says what actually happened.
+        if (e.kind == NoboFailureKind.unauthorized ||
+            e.kind == NoboFailureKind.forbidden) {
+          rethrow;
+        }
+        debugPrint('adsCampaigns: ${e.message}');
+        final List<NoboCampaign> rows = await ref
+            .watch(campaignsProvider.future)
+            .catchError((Object _) => const <NoboCampaign>[]);
+        if (rows.isEmpty) rethrow;
+        return workspaceRowsToCampaigns(rows);
       } catch (e) {
-        // An account with no Meta wiring answers an empty list; a route that is
-        // genuinely down is the only case that lands here, and the workspace rows
+        // Not a typed failure (parsing, a malformed payload): the workspace rows
         // are still worth showing rather than an error page.
         debugPrint('adsCampaigns: $e');
         final List<NoboCampaign> rows = await ref

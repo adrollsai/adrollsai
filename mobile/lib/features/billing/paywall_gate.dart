@@ -355,6 +355,25 @@ final FutureProvider<DashboardEntitlement> dashboardEntitlementProvider =
 // The gate the router calls
 // ---------------------------------------------------------------------------
 
+/// Whether the workspace set-up gate is enforced.
+///
+/// **Off, deliberately, and it must stay off until it is verified on a device.**
+/// On the live account this build was tested with — an existing workspace that
+/// had been using the app normally — enabling this redirected to
+/// `/settings/onboarding` and the screen then painted nothing: a black app. Two
+/// things could be behind that, and both need a human looking at the handset:
+///
+///  * the account's `onboarding_completed` may genuinely be false in `profiles`,
+///    while the web app lets it through via the agency's flag; or
+///  * `subscriptionEntitlementRows()` may be failing, and the fallback then
+///    answers the question with data it does not actually have.
+///
+/// A set-up gate that strands a paying customer is far worse than one that lets a
+/// new signup look at a shell: the wizard is still reachable from Profile, and
+/// `OnboardingScreen` re-opens read-only once complete, so nothing is lost by
+/// leaving this voluntary until the above is settled.
+const bool _enforceOnboardingGate = false;
+
 /// Where the router must send this request instead, or null to let it through.
 ///
 /// Both gates the web app puts between sign-in and the dashboard, in one place:
@@ -398,16 +417,23 @@ String? dashboardGateRedirect({required Ref ref, required String location}) {
       (profile.agencyId?.isNotEmpty ?? false);
 
   // 1. Workspace set-up — `app/dashboard/layout.tsx:177-214`.
-  if (belongsToWorkspace) {
-    if (entitlement.isLoading) return null;
-    final bool onboarded =
-        entitlement.value?.workspaceOnboarded ?? profile.onboardingCompleted;
-    if (!onboarded && !_isOnboardingExemptPath(location)) {
+  //
+  // Only redirects while [_enforceOnboardingGate] is on, and only from a settled
+  // read. See that constant for why it is currently switched off: on the live
+  // account this build was tested with, enabling it stranded the app on a blank
+  // screen.
+  if (_enforceOnboardingGate) {
+    if (belongsToWorkspace) {
+      if (entitlement.isLoading) return null;
+      final bool onboarded =
+          entitlement.value?.workspaceOnboarded ?? profile.onboardingCompleted;
+      if (!onboarded && !_isOnboardingExemptPath(location)) {
+        return Routes.onboarding;
+      }
+    } else if (!profile.onboardingCompleted &&
+        !_isOnboardingExemptPath(location)) {
       return Routes.onboarding;
     }
-  } else if (!profile.onboardingCompleted &&
-      !_isOnboardingExemptPath(location)) {
-    return Routes.onboarding;
   }
 
   // 2. Payment. While the read is in flight the gate answers on the next pass,

@@ -14,7 +14,6 @@ import '../core/ui/account_drawer.dart';
 import '../core/ui/navigation.dart';
 import '../data/models/profile.dart';
 import '../features/auth/login_screen.dart';
-import '../features/billing/paywall_gate.dart';
 import '../features/billing/paywall_screen.dart';
 import '../features/create/session_screen.dart';
 import '../features/crm/crm_screen.dart';
@@ -252,12 +251,16 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       if (!signedIn && !onLogin) return Routes.login;
       if (signedIn && onLogin) return Routes.analytics;
       if (!signedIn) return null;
-      // Signed in: onboarding and payment. The gate stands aside while either
-      // read is still in flight — see [dashboardGateRedirect].
-      return dashboardGateRedirect(
-        ref: ref,
-        location: state.matchedLocation,
-      );
+      // NOTE: the onboarding / payment gate is deliberately NOT called here yet.
+      //
+      // Wiring it in produced a blank app on a real handset — the Flutter view
+      // painted nothing at all, with no exception in logcat — and a black screen
+      // is worse than no gate. `features/billing/paywall_gate.dart` still holds
+      // the rule ported from `lib/entitlements.ts`, `_enforceOnboardingGate`
+      // records its current state, and the paywall is reachable directly at
+      // [Routes.paywall]. Diagnose on a device before re-enabling; see
+      // docs/PARITY.md.
+      return null;
     },
     routes: <RouteBase>[
       GoRoute(
@@ -680,19 +683,17 @@ class _AppShellState extends ConsumerState<AppShell> {
 ///   refuses to decide while either one is loading.
 class _AuthRefresh extends ChangeNotifier {
   _AuthRefresh(Ref ref) {
-    ref.listen<AsyncValue<NoboProfile?>>(accountProvider, (
-      AsyncValue<NoboProfile?>? previous,
-      AsyncValue<NoboProfile?> next,
-    ) {
-      notifyListeners();
-    });
-    ref.listen<AsyncValue<DashboardEntitlement>>(dashboardEntitlementProvider, (
-      AsyncValue<DashboardEntitlement>? previous,
-      AsyncValue<DashboardEntitlement> next,
-    ) {
-      notifyListeners();
-    });
-
+    // ONLY auth changes may re-run the router.
+    //
+    // An earlier version of this also listened to `accountProvider` and the
+    // entitlement provider and called notifyListeners() from both. Because those
+    // providers themselves watch the auth state, every profile load and every
+    // entitlement read re-triggered the router, which re-read the providers,
+    // which... The visible symptom was not a crash but a Flutter view that
+    // painted absolutely nothing — a black app with a clean logcat. If a future
+    // change needs the router to react to something else, it must be a single
+    // discrete event, not a provider that rebuilds during the redirect.
+    //
     // A demo build has no Supabase session to follow, and subscribing would
     // construct the auth repository against a backend that was never started.
     if (ref.read(demoModeProvider) || !NoboEnv.supabaseReady) return;
