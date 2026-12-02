@@ -13,16 +13,22 @@ import 'pwa_widgets.dart';
 
 /// Create/edit form for a catalog product.
 ///
-/// Writes to the `properties` table through the same repository the rest of the
-/// app uses. Returns `true` when something was saved so the caller can refresh.
+/// The field set is the web page's add/edit modal (`app/dashboard/page.tsx`),
+/// minus the two controls that need a column this app cannot write: the internal
+/// tags (a `configurations` JSON key) and the photo/video/PDF uploaders (which
+/// upload to R2 in the browser — the native library does that from the Assets
+/// tab, against the same products). Everything the modal can save is here:
+/// title, details, YouTube URL, location, price, type, cover image and the
+/// "Show on Custom Landing Page" switch.
+///
+/// Returns `true` when something was saved so the caller can refresh.
 Future<bool?> showProductFormSheet({
   required BuildContext context,
   ProjectSeed? existing,
 }) {
   return showNoboSheet<bool>(
     context: context,
-    builder: (BuildContext ctx) =>
-        _ProductFormSheet(existing: existing),
+    builder: (BuildContext ctx) => _ProductFormSheet(existing: existing),
   );
 }
 
@@ -55,6 +61,14 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
     text: widget.existing?.cover ?? '',
   );
 
+  /// The product's YouTube link. `ProjectSeed` is deliberately narrow, so this
+  /// one column is read on demand when the sheet opens for an existing product
+  /// — the same field the web modal prefills from `editProp.youtube_url`.
+  final TextEditingController _youtube = TextEditingController();
+  bool _youtubeTouched = false;
+
+  late bool _onLandingPage = widget.existing?.onLandingPage ?? true;
+
   bool _saving = false;
   String? _error;
 
@@ -66,6 +80,23 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    final ProjectSeed? existing = widget.existing;
+    if (existing != null) {
+      _loadYoutube(existing.id);
+    }
+  }
+
+  Future<void> _loadYoutube(String id) async {
+    final String? url = await ref
+        .read(workspaceRepositoryProvider)
+        .projectYoutubeUrl(id);
+    if (!mounted || url == null || _youtubeTouched) return;
+    setState(() => _youtube.text = url);
+  }
+
+  @override
   void dispose() {
     _title.dispose();
     _address.dispose();
@@ -73,6 +104,7 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
     _type.dispose();
     _description.dispose();
     _image.dispose();
+    _youtube.dispose();
     super.dispose();
   }
 
@@ -103,6 +135,8 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
           description: _description.text,
           propertyType: _type.text,
           imageUrl: image,
+          youtubeUrl: _youtube.text,
+          showOnLandingPage: _onLandingPage,
         );
       } else {
         await repo.updateProject(
@@ -112,7 +146,9 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
           price: price,
           description: _description.text,
           propertyType: _type.text,
-          imageUrl: image,
+          imageUrl: image ?? '',
+          youtubeUrl: _youtube.text,
+          showOnLandingPage: _onLandingPage,
         );
       }
       if (!mounted) return;
@@ -131,118 +167,157 @@ class _ProductFormSheetState extends ConsumerState<_ProductFormSheet> {
     final NoboColors c = context.nobo;
     final bool editing = widget.existing != null;
 
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         NoboSpace.gutter,
         NoboSpace.xs,
         NoboSpace.gutter,
         NoboSpace.lg + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    editing ? 'Edit product' : 'Add product',
-                    style: NoboType.subtitle.copyWith(
-                      color: c.ink,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  icon: Icon(Icons.close_rounded, color: c.inkSecondary),
-                  tooltip: 'Close',
-                ),
-              ],
-            ),
-            const SizedBox(height: NoboSpace.sm),
-            _Field(
-              label: 'Product name',
-              controller: _title,
-              hint: 'Bluesquare Infra — Sector 82',
-              required: true,
-              textCapitalization: TextCapitalization.words,
-            ),
-            _Field(
-              label: 'Location',
-              controller: _address,
-              hint: 'Sector 82, Mohali',
-              textCapitalization: TextCapitalization.words,
-            ),
-            _Field(
-              label: 'Price',
-              controller: _price,
-              hint: '8650000',
-              keyboardType: TextInputType.number,
-              inputFormatters: <TextInputFormatter>[
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-              ],
-              helper: 'Numbers only — displayed as ₹86.50 L.',
-            ),
-            _Field(
-              label: 'Type',
-              controller: _type,
-              hint: 'Premium residential floors',
-              textCapitalization: TextCapitalization.words,
-            ),
-            _Field(
-              label: 'Description',
-              controller: _description,
-              hint: 'What makes this product worth marketing?',
-              maxLines: 3,
-              textCapitalization: TextCapitalization.sentences,
-            ),
-            _Field(
-              label: 'Cover image URL',
-              controller: _image,
-              hint: 'https://…',
-              keyboardType: TextInputType.url,
-              helper: 'Leave blank to use your brand logo.',
-            ),
-            if (_error != null) ...<Widget>[
-              const SizedBox(height: NoboSpace.sm),
-              Container(
-                padding: const EdgeInsets.all(NoboSpace.md),
-                decoration: BoxDecoration(
-                  color: c.dangerWash,
-                  borderRadius: NoboRadius.rSm,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 15,
-                      color: c.danger,
-                    ),
-                    const SizedBox(width: NoboSpace.sm),
-                    Expanded(
-                      child: Text(
-                        _error!,
-                        style: NoboType.caption.copyWith(color: c.danger),
-                      ),
-                    ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          NoboSheetHeader(
+            title: editing ? 'Edit Product' : 'Add Product',
+            subtitle: editing
+                ? 'Update details, photos, or documents for this product'
+                : 'Add a new property or product to your active inventory',
+            onClose: () => Navigator.of(context).pop(false),
+          ),
+          const SizedBox(height: NoboSpace.sm),
+          _Field(
+            label: 'Title',
+            controller: _title,
+            hint: 'e.g. Luxury Villa Setup',
+            required: true,
+            textCapitalization: TextCapitalization.words,
+          ),
+          _Field(
+            label: 'Details',
+            controller: _description,
+            hint: 'Features, pricing, or specifications…',
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+          ),
+          _Field(
+            label: 'YouTube video URL',
+            controller: _youtube,
+            hint: 'e.g. https://www.youtube.com/watch?v=…',
+            keyboardType: TextInputType.url,
+            helper: 'Used for video creatives and the product page.',
+            onChanged: (_) => _youtubeTouched = true,
+          ),
+          _Field(
+            label: 'Location',
+            controller: _address,
+            hint: 'Sector 82, Mohali',
+            textCapitalization: TextCapitalization.words,
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: _Field(
+                  label: 'Price',
+                  controller: _price,
+                  hint: '8650000',
+                  keyboardType: TextInputType.number,
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                   ],
+                  helper: 'Numbers only — shown as ₹86.50 L.',
+                ),
+              ),
+              const SizedBox(width: NoboSpace.sm),
+              Expanded(
+                child: _Field(
+                  label: 'Type',
+                  controller: _type,
+                  hint: 'Premium floors',
+                  textCapitalization: TextCapitalization.words,
                 ),
               ),
             ],
-            const SizedBox(height: NoboSpace.base),
-            PwaPrimaryButton(
-              label: editing ? 'Save changes' : 'Add product',
-              icon: editing ? Icons.check_rounded : Icons.add_rounded,
-              loading: _saving,
-              onPressed: _saving ? null : _save,
+          ),
+          _Field(
+            label: 'Cover image URL',
+            controller: _image,
+            hint: 'https://…',
+            keyboardType: TextInputType.url,
+            helper: 'Leave blank to use your brand logo.',
+          ),
+          PwaCard(
+            padding: const EdgeInsets.symmetric(
+              horizontal: NoboSpace.md,
+              vertical: NoboSpace.xxs,
             ),
-            const SizedBox(height: NoboSpace.md),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.grid_view_outlined,
+                  size: 16,
+                  color: c.inkTertiary,
+                ),
+                const SizedBox(width: NoboSpace.sm),
+                Expanded(
+                  child: Text(
+                    'Show on Custom Landing Page',
+                    style: NoboType.label.copyWith(color: c.ink),
+                  ),
+                ),
+                SizedBox(
+                  width: 46,
+                  child: Switch(
+                    value: _onLandingPage,
+                    onChanged: (bool v) =>
+                        setState(() => _onLandingPage = v),
+                    activeThumbColor: Colors.white,
+                    activeTrackColor: c.primary,
+                    inactiveThumbColor: Colors.white,
+                    inactiveTrackColor: c.surfaceSunken,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_error != null) ...<Widget>[
+            const SizedBox(height: NoboSpace.sm),
+            Container(
+              padding: const EdgeInsets.all(NoboSpace.md),
+              decoration: BoxDecoration(
+                color: c.dangerWash,
+                borderRadius: NoboRadius.rSm,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 15,
+                    color: c.danger,
+                  ),
+                  const SizedBox(width: NoboSpace.sm),
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: NoboType.caption.copyWith(color: c.danger),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
-        ),
+          const SizedBox(height: NoboSpace.base),
+          PwaPrimaryButton(
+            label: editing ? 'Save Changes' : 'Save Product',
+            icon: editing ? Icons.check_rounded : Icons.add_rounded,
+            loading: _saving,
+            onPressed: _saving ? null : _save,
+          ),
+          const SizedBox(height: NoboSpace.md),
+        ],
       ),
     );
   }
@@ -259,6 +334,7 @@ class _Field extends StatelessWidget {
     this.inputFormatters,
     this.textCapitalization = TextCapitalization.none,
     this.required = false,
+    this.onChanged,
   });
 
   final String label;
@@ -270,60 +346,52 @@ class _Field extends StatelessWidget {
   final List<TextInputFormatter>? inputFormatters;
   final TextCapitalization textCapitalization;
   final bool required;
+  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
     final NoboColors c = context.nobo;
     return Padding(
-      padding: const EdgeInsets.only(bottom: NoboSpace.md),
+      padding: const EdgeInsets.only(bottom: NoboSpace.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text(
-                label.toUpperCase(),
-                style: NoboType.micro.copyWith(
-                  color: c.inkTertiary,
-                  fontSize: 10,
+              Flexible(
+                child: Text(
+                  label.toUpperCase(),
+                  style: NoboType.micro.copyWith(color: c.inkTertiary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (required)
-                Text(
-                  ' *',
-                  style: NoboType.micro.copyWith(
-                    color: c.danger,
-                    fontSize: 10,
-                  ),
-                ),
+                Text(' *', style: NoboType.micro.copyWith(color: c.danger)),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           TextField(
             controller: controller,
             maxLines: maxLines,
             keyboardType: keyboardType,
             inputFormatters: inputFormatters,
             textCapitalization: textCapitalization,
-            style: NoboType.body.copyWith(color: c.ink, fontSize: 14.5),
+            onChanged: onChanged,
+            style: NoboType.body.copyWith(color: c.ink),
             cursorColor: c.primary,
             decoration: InputDecoration(
+              isDense: true,
               hintText: hint,
-              hintStyle: NoboType.body.copyWith(
-                color: c.inkTertiary,
-                fontSize: 14.5,
-              ),
+              hintStyle: NoboType.body.copyWith(color: c.inkTertiary),
             ),
           ),
           if (helper != null)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.only(top: 3),
               child: Text(
                 helper!,
-                style: NoboType.caption.copyWith(
-                  color: c.inkTertiary,
-                  fontSize: 11,
-                ),
+                style: NoboType.caption.copyWith(color: c.inkTertiary),
               ),
             ),
         ],

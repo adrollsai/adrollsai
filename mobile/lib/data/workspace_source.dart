@@ -38,6 +38,8 @@ typedef ProjectSeed = ({
   int taskCount,
   bool autoGenerate,
   bool onLandingPage,
+  /// Free-form labels from `properties.tags` — filterable and searchable.
+  List<String> tags,
 });
 
 typedef AssetSeed = ({

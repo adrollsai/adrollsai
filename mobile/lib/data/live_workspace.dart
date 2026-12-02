@@ -20,7 +20,7 @@ class LiveWorkspace implements WorkspaceSource {
   @override
   Future<List<ProjectSeed>> projects() async {
     final List<NoboProject> rows = await _repo.projects();
-    final List<NoboAsset> assets = await _repo.assets(limit: 200);
+    final List<NoboAsset> assets = await _repo.assets();
     final Map<String, int> perProject = <String, int>{};
     for (final NoboAsset a in assets) {
       final String? pid = a.projectId;
@@ -41,6 +41,7 @@ class LiveWorkspace implements WorkspaceSource {
             taskCount: 0,
             autoGenerate: p.autoGenerate,
             onLandingPage: p.showOnLandingPage,
+            tags: p.tags,
           ),
         )
         .toList(growable: false);

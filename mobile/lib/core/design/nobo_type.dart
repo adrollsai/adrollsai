@@ -47,77 +47,100 @@ abstract final class NoboType {
   }
 
   // ---- Ramp -------------------------------------------------------------
+  //
+  // CALIBRATED TO THE WEB APP AT PHONE WIDTH, NOT TO ITS DESKTOP.
+  //
+  // `app/globals.css` sets `html { font-size: 14.5px }` below 640px, so every
+  // Tailwind `rem` shrinks 9.4% on a phone: `text-xs` is 10.875px, `text-sm` is
+  // 12.6875px, `text-base` is 14.5px, `text-2xl` is 21.75px. The first pass of
+  // this port used a desktop-ish ramp (17px card titles, 26px screen titles) and
+  // the result read as oversized and cluttered beside the product it copies.
+  //
+  // Each step below is the web step it replaces, at the phone's own size:
+  //
+  //   display   26/32   ~ phone h1
+  //   title     22/28   <- text-2xl (21.75px)
+  //   headline  17/23   <- text-lg  (16.3px)
+  //   subtitle  14.5/20 <- text-base bold (card titles)
+  //   body      13.5/19 <- text-sm (12.7px) to text-base (14.5px)
+  //   label     12.5/17 <- text-xs/sm semibold
+  //   caption   11/15   <- text-xs (10.875px)
+  //   micro     10/13   <- text-[10px]
+  //
+  // If the web app's root size changes, these move with it.
 
-  /// 34/40 — used once per screen at most, for the single most important line.
+  /// 24/30 — once per screen at most, for the single most important line.
   static final TextStyle display = _inter(
-    size: 34,
-    lineHeight: 40,
+    size: 24,
+    lineHeight: 30,
     weight: 700,
-    tracking: -0.75,
+    tracking: -0.55,
   );
 
-  /// 26/32 — screen titles.
+  /// 21/26 — screen titles (web `text-2xl` = 21.75px). Held at 21 rather than
+  /// shaved again: it is the first thing read on every screen, and below this the
+  /// screens stop having a legible title at all.
   static final TextStyle title = _inter(
-    size: 26,
-    lineHeight: 32,
-    weight: 700,
-    tracking: -0.57,
-  );
-
-  /// 21/27 — section heads, sheet titles.
-  static final TextStyle headline = _inter(
     size: 21,
-    lineHeight: 27,
-    weight: 600,
+    lineHeight: 26,
+    weight: 700,
     tracking: -0.42,
   );
 
-  /// 17/24 — card titles, list primary text.
-  static final TextStyle subtitle = _inter(
-    size: 17,
-    lineHeight: 24,
+  /// 16/21 — section heads, sheet titles.
+  static final TextStyle headline = _inter(
+    size: 16,
+    lineHeight: 21,
     weight: 600,
     tracking: -0.3,
   );
 
-  /// 15/22 — reading text.
-  static final TextStyle body = _inter(
-    size: 15,
-    lineHeight: 22,
-    weight: 400,
-    tracking: -0.165,
-  );
-
-  /// 15/22 emphasised.
-  static final TextStyle bodyStrong = _inter(
-    size: 15,
-    lineHeight: 22,
+  /// 14/19 — card titles, list primary text.
+  static final TextStyle subtitle = _inter(
+    size: 14,
+    lineHeight: 19,
     weight: 600,
-    tracking: -0.165,
+    tracking: -0.24,
   );
 
-  /// 13/18 — buttons, dense rows.
-  static final TextStyle label = _inter(
+  /// 13/18 — reading text.
+  static final TextStyle body = _inter(
+    size: 13,
+    lineHeight: 18,
+    weight: 400,
+    tracking: -0.13,
+  );
+
+  /// 13/18 emphasised.
+  static final TextStyle bodyStrong = _inter(
     size: 13,
     lineHeight: 18,
     weight: 600,
     tracking: -0.13,
   );
 
-  /// 12/16 — metadata, timestamps.
-  static final TextStyle caption = _inter(
+  /// 12/16 — buttons, dense rows.
+  static final TextStyle label = _inter(
     size: 12,
     lineHeight: 16,
-    weight: 400,
-    tracking: -0.08,
+    weight: 600,
+    tracking: -0.1,
   );
 
-  /// 11/14 — uppercase section eyebrows. Tracked *out*, not in.
-  static final TextStyle micro = _inter(
-    size: 11,
+  /// 10.5/14 — metadata, timestamps (web `text-xs` = 10.875px).
+  static final TextStyle caption = _inter(
+    size: 10.5,
     lineHeight: 14,
+    weight: 400,
+    tracking: -0.06,
+  );
+
+  /// 9.5/12.5 — uppercase section eyebrows (web `text-[10px]`).
+  static final TextStyle micro = _inter(
+    size: 9.5,
+    lineHeight: 12.5,
     weight: 600,
-    tracking: 0.9,
+    tracking: 0.65,
   );
 
   /// Tabular figures for credits, counts and metrics, so digits do not jitter.

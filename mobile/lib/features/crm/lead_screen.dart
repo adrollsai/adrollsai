@@ -20,6 +20,7 @@ import '../../core/ui/surfaces.dart';
 import '../../core/utils/format.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../data/workspace_source.dart';
+import 'crm_modals.dart';
 
 /// One lead, with the actions a business owner actually performs on a phone:
 /// call, WhatsApp, move stage, log a follow-up.
@@ -83,6 +84,44 @@ class _LeadScreenState extends ConsumerState<LeadScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// The web lead page's "Update Followup" action: the full follow-up form,
+  /// which writes the counters, the next action and the history in one save.
+  Future<void> _updateFollowup(LeadSeed lead) async {
+    final bool saved = await showUpdateFollowupSheet(
+      context: context,
+      ref: ref,
+      leadId: lead.id,
+      leadName: lead.name,
+      current: lead.nextFollowup,
+    );
+    if (!saved || !mounted) return;
+    ref.invalidate(leadsProvider);
+    _snack('Follow-up saved.');
+  }
+
+  /// The web lead page's call-logging action, as the phone's own sheet.
+  Future<void> _logCallFeedback(LeadSeed lead) async {
+    final bool saved = await showCallFeedbackSheet(
+      context: context,
+      ref: ref,
+      leadId: lead.id,
+      leadName: lead.name,
+      phone: lead.phone,
+    );
+    if (!saved || !mounted) return;
+    ref.invalidate(leadsProvider);
+    _snack('Call log saved.');
+  }
+
+  /// The lead's full activity timeline.
+  Future<void> _showHistory(LeadSeed lead) async {
+    await showLeadHistorySheet(
+      context: context,
+      leadId: lead.id,
+      leadName: lead.name,
+    );
   }
 
   Future<void> _changeStage(LeadSeed lead) async {
@@ -173,6 +212,17 @@ class _LeadScreenState extends ConsumerState<LeadScreen> {
         backgroundColor: c.canvas,
         appBar: AppBar(),
         body: const NoboLoading(),
+      );
+    }
+
+    if (leadsAsync.hasError) {
+      return Scaffold(
+        backgroundColor: c.canvas,
+        appBar: AppBar(),
+        body: NoboErrorState(
+          error: leadsAsync.error!,
+          onRetry: () => ref.invalidate(leadsProvider),
+        ),
       );
     }
 
@@ -317,16 +367,38 @@ class _LeadScreenState extends ConsumerState<LeadScreen> {
               const SizedBox(width: NoboSpace.sm),
               Expanded(
                 child: NoboButton(
-                  label: 'Log follow-up',
+                  label: 'Update follow-up',
                   icon: Icons.event_available_rounded,
                   variant: NoboButtonVariant.outline,
                   size: NoboButtonSize.small,
                   expand: true,
-                  onPressed: () => _logActivity(
-                    leadId: lead.id,
-                    type: 'FOLLOWUP',
-                    description: 'Follow-up logged from mobile',
-                  ),
+                  onPressed: () => _updateFollowup(lead),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: NoboSpace.sm),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: NoboButton(
+                  label: 'Call feedback',
+                  icon: Icons.call_received_rounded,
+                  variant: NoboButtonVariant.outline,
+                  size: NoboButtonSize.small,
+                  expand: true,
+                  onPressed: () => _logCallFeedback(lead),
+                ),
+              ),
+              const SizedBox(width: NoboSpace.sm),
+              Expanded(
+                child: NoboButton(
+                  label: 'History',
+                  icon: Icons.history_rounded,
+                  variant: NoboButtonVariant.outline,
+                  size: NoboButtonSize.small,
+                  expand: true,
+                  onPressed: () => _showHistory(lead),
                 ),
               ),
             ],

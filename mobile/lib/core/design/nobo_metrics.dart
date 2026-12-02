@@ -20,25 +20,37 @@ abstract final class NoboSpace {
   static const double huge = 48;
   static const double giant = 64;
 
-  /// The web app uses a 16px page gutter on phones.
-  static const double gutter = 16;
+  /// The web app's page gutter on a phone.
+  ///
+  /// `px-4` at the phone root of 14.5px is 14.5px, and `globals.css` forces
+  /// `p-6`/`p-8`/`px-6`/`px-8` down to `1rem` (14.5px) below 640px. A 16px
+  /// gutter plus 16px card padding on both sides spends 64px of a 360px screen
+  /// on margin, which is a large part of why the first pass felt cramped.
+  static const double gutter = 12;
 
-  static const double sectionGap = 24;
+  static const double sectionGap = 18;
 
-  static const double minTapTarget = 48;
+  static const double minTapTarget = 44;
 }
 
-/// Corner radii. The PWA's Tailwind overrides: xl = 16, 2xl = 24, 3xl = 32.
+/// Corner radii. The PWA's Tailwind overrides: xl = 16, 2xl = 24, 3xl = 32 —
+/// but on a phone `globals.css` clamps the largest three down, because
+/// `rounded-[2rem]` at desktop scale looks cartoonish on a 360px screen:
+///
+///   rounded-[2.5rem] / [2rem] / [1.75rem] -> 1.25rem (18.1px)
+///   rounded-3xl                            -> 1rem    (14.5px)
+///
+/// So the native radii stop at 18 rather than 24, matching what a phone renders.
 abstract final class NoboRadius {
   const NoboRadius._();
 
   static const double xs = 6;
   static const double sm = 10;
   static const double md = 12;
-  static const double lg = 16;
-  static const double xl = 20;
-  static const double xxl = 24;
-  static const double sheet = 24;
+  static const double lg = 14;
+  static const double xl = 16;
+  static const double xxl = 18;
+  static const double sheet = 20;
   static const double pill = 999;
 
   static const BorderRadius rXs = BorderRadius.all(Radius.circular(xs));

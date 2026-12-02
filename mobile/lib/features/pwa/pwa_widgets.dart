@@ -408,7 +408,9 @@ class PwaStatTile extends StatelessWidget {
                   style: NoboType.numeric(
                     NoboType.headline.copyWith(
                       color: tint,
-                      fontSize: 28,
+                      // The web stat value is about `text-2xl` at the phone
+                      // root (21.75px); 28 read as oversized beside it.
+                      fontSize: 24,
                       fontWeight: FontWeight.w700,
                       height: 1.05,
                     ),

@@ -12,6 +12,8 @@ import 'package:nobogent_mobile/features/pwa/catalog_screen.dart';
 import 'package:nobogent_mobile/features/pwa/creation_screen.dart';
 import 'package:nobogent_mobile/features/pwa/notifications_screen.dart';
 import 'package:nobogent_mobile/features/pwa/whatsapp_screen.dart';
+import 'package:nobogent_mobile/features/settings/profile_hub_screen.dart';
+import 'package:nobogent_mobile/features/settings/onboarding_qualifying_screens.dart';
 
 import '../helpers/pump_app.dart';
 
@@ -32,6 +34,24 @@ void main() {
         (name: 'WhatsApp', build: WhatsAppScreen.new),
         (name: 'GBP Suite', build: GbpScreen.new),
         (name: 'GBP Audit', build: GbpAuditScreen.new),
+        // The profile hub is the densest screen in the app — collapsible
+        // categories of rows above an account card and a long details form — and
+        // it has already shipped one Row overflow at 1.3x Dynamic Type. Covering
+        // it here means that regression cannot come back.
+        //
+        // `CallRecordingSyncScreen` is deliberately NOT in this list. It reaches
+        // `WorkspaceRepository` (for the lead list it matches recordings against),
+        // which in a test with no Supabase configured builds the detached fallback
+        // client — and that client starts auth timers the harness reports as
+        // "Pending timers". The screen is exercised on a real device instead; see
+        // docs/CALL_RECORDING_SYNC.md.
+        (name: 'Profile hub', build: ProfileHubScreen.new),
+        // The three long setup surfaces. They are formula-heavy forms, which is
+        // exactly the shape that overflows at 1.3x type — Onboarding already
+        // shipped one 44px right-edge overflow that these tests caught.
+        (name: 'Onboarding', build: OnboardingScreen.new),
+        (name: 'Qualifying', build: QualifyingScreen.new),
+        (name: 'Delivery plan', build: DeliveryPlanScreen.new),
       ];
 
   for (final ({String name, Widget Function() build}) screen in screens) {
@@ -90,34 +110,47 @@ void main() {
   }
 
   group('navigation', () {
-    noboTestWidgets('exposes the web app eleven destinations in order', (
+    noboTestWidgets('the bar is five destinations and the rest live in Account', (
       WidgetTester tester,
     ) async {
-      expect(noboDestinations.length, 11);
+      // The phone bar is five fixed destinations. The web app's eleven-tab
+      // scrolling bar is deliberately NOT reproduced: on a 360dp screen most of
+      // it is off the edge, so the section you are in is usually invisible.
+      expect(noboDestinations.length, 5);
       expect(
         noboDestinations.map((NoboDestination d) => d.label).toList(),
-        <String>[
-          'Analytics',
-          'Nobo AI',
-          'CEO',
-          'Catalog',
-          'Creation',
-          'Ads',
-          'CRM',
-          'WhatsApp',
-          'Distribute',
-          'Assets',
-          'Profile',
-        ],
+        <String>['Home', 'Catalogue', 'NOBO AI', 'CRM', 'Account'],
       );
-      // Branch indices must stay aligned with the order, or the bar opens the
-      // wrong screen for every tab after the one that moved.
-      for (int i = 0; i < noboDestinations.length; i++) {
-        expect(noboDestinations[i].branchIndex, i);
+
+      // Account is an action, not a route.
+      final NoboDestination account = noboDestinations.last;
+      expect(account.opensAccountDrawer, isTrue);
+      expect(account.branchIndex, -1);
+
+      // NOBO AI is the emphasised centre action.
+      final NoboDestination ai = noboDestinations[2];
+      expect(ai.emphasised, isTrue);
+      expect(ai.badge, 'Alpha');
+
+      // Everything else must be reachable from the drawer, and every drawer entry
+      // must point at a real branch (never -1, which is the Account action).
+      expect(accountDrawerDestinations, isNotEmpty);
+      for (final NoboDestination d in accountDrawerDestinations) {
+        expect(d.branchIndex, isNot(-1), reason: '${d.label} has no branch');
+        expect(d.opensAccountDrawer, isFalse);
       }
+
+      // Every branch the router keeps must be exposed exactly once, in one place
+      // or the other — otherwise a screen exists that nothing can reach.
+      final Set<int> exposed = <int>{
+        for (final NoboDestination d in noboDestinations)
+          if (d.branchIndex >= 0) d.branchIndex,
+        for (final NoboDestination d in accountDrawerDestinations) d.branchIndex,
+      };
+      expect(exposed, <int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
     });
 
-    noboTestWidgets('renders the scrollable bottom bar', (
+    noboTestWidgets('renders the five-destination bottom bar', (
       WidgetTester tester,
     ) async {
       await pumpNobo(
@@ -127,13 +160,21 @@ void main() {
           bottomNavigationBar: NoboBottomNav(
             destinations: noboDestinations,
             selectedBranchIndex: 3,
+            accountOpen: false,
             onBranchSelected: (_) {},
+            onAccountTap: () {},
           ),
         ),
         platform: NoboPlatformKind.android,
       );
       expectNoLayoutError(tester);
-      expect(find.text('Catalog'), findsOneWidget);
+      // The whole point of the redesign: all five are always on screen, so none
+      // of them can be off the edge of a 360dp bar.
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Catalogue'), findsOneWidget);
+      expect(find.text('NOBO AI'), findsOneWidget);
+      expect(find.text('CRM'), findsOneWidget);
+      expect(find.text('Account'), findsOneWidget);
     });
   });
 }

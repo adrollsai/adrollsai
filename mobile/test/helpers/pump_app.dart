@@ -7,6 +7,7 @@ import 'package:nobogent_mobile/core/design/nobo_theme.dart';
 import 'package:nobogent_mobile/core/platform/nobo_platform.dart';
 import 'package:nobogent_mobile/core/providers.dart';
 import 'package:nobogent_mobile/data/local/session_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Device sizes used for layout verification.
 ///
@@ -129,6 +130,12 @@ void noboTestWidgets(
   Future<void> Function(WidgetTester tester) body,
 ) {
   testWidgets(description, (WidgetTester tester) async {
+    // Every settings screen reads its persisted state through SharedPreferences
+    // while building. Without a mock the platform channel never answers, the
+    // provider stays pending, and the test fails on `!timersPending` rather than
+    // on anything the screen actually did. An empty store is the right baseline —
+    // it is what a fresh install looks like.
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     try {
       await body(tester);
     } finally {

@@ -44,16 +44,28 @@ type Authed =
   | { ok: true; userId: string; ownerId: string; industry: string | null; admin: any }
   | { ok: false; response: NextResponse };
 
-async function authenticate(): Promise<Authed> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
+async function authenticate(request: Request): Promise<Authed> {
+  /**
+   * THE AGENT'S TOKEN IS A CALLER TOO.
+   *
+   * This route was cookie-only, so the one door that saves and publishes a landing page refused the only
+   * credential the sandbox has. Measured 2 Dec: a full funnel task — VSL page written, creatives planned,
+   * campaigns staged — died at "the upload was rejected as unauthorised", and the work never went public.
+   * The page generator already accepted a bearer token; the editor it hands off to did not.
+   *
+   * A signed-in owner still passes on their own cookie. A Bearer caller is resolved the same way every other
+   * agent-facing route resolves it, and the writes run on the service client after that, so row-level security
+   * cannot quietly refuse a write the caller has already been authorised for.
+   */
+  const { resolveActionCaller } = await import('@/lib/agent/engine/approval-guard');
+  const adminForAuth = supabaseAdmin ?? (await createClient());
+  const caller = await resolveActionCaller(request, adminForAuth as any);
+  if (!caller) {
     return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
+  const user = { id: caller.userId };
 
-  const admin = supabaseAdmin ?? supabase;
+  const admin = supabaseAdmin ?? (await createClient());
   const ownerId = await resolveBillingOwner(admin, user.id);
   const { data: profile } = await admin
     .from('profiles')
@@ -84,7 +96,7 @@ async function loadPage(admin: any, ownerId: string, pageId: string | null, slug
 /** GET — the editable sections of one page, so an editor can offer them. */
 export async function GET(request: Request) {
   try {
-    const auth = await authenticate();
+    const auth = await authenticate(request);
     if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(request.url);
@@ -128,7 +140,7 @@ export async function GET(request: Request) {
 /** POST — apply one surgical edit, prove it, and write it back. */
 export async function POST(request: Request) {
   try {
-    const auth = await authenticate();
+    const auth = await authenticate(request);
     if (!auth.ok) return auth.response;
 
     let body: unknown;

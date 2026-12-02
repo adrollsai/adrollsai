@@ -1,0 +1,156 @@
+name: Build native apps
+
+# Builds the Flutter app in `mobile/` for both platforms on GitHub's runners, so
+# an iPhone build does not need a Mac on the desk.
+#
+# The iOS job produces an **unsigned** .ipa on purpose. It is not a shortcut: an
+# unsigned .ipa is exactly what a sideloading tool (Sideloadly, AltStore,
+# SideStore) expects — it re-signs with the user's own Apple ID on install. That
+# keeps this workflow free of an Apple Developer certificate, while still putting
+# a working app on a real iPhone.
+#
+# Signing it here instead would need an Apple Developer Program membership and the
+# certificate, provisioning profile and team id stored as secrets. If that ever
+# exists, replace the packaging step with a signed export and an
+# `xcrun altool`/TestFlight upload; everything above it stays identical.
+#
+# ## Secrets
+#
+# The app reads three compile-time values (see mobile/lib/core/config/nobo_env.dart).
+# `mobile/dart_defines.json` is gitignored, so CI supplies them from repository
+# secrets. If they are absent the build still succeeds, and the app starts in its
+# honest demo mode instead — which is why this workflow is safe to run before any
+# secrets are configured.
+#
+#   NOBO_SUPABASE_URL       e.g. https://<ref>.supabase.co
+#   NOBO_SUPABASE_ANON_KEY  the publishable/anon key (public by design)
+#   NOBO_API_BASE_URL       e.g. https://app.nobogent.com
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - flutter-native-app
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/build-native.yml'
+
+concurrency:
+  # One build per ref. macOS minutes bill at 10x, so a queue of stale runs is
+  # expensive for no benefit.
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.9'
+
+jobs:
+  # Cheap gate first: if the code does not analyze or test clean, do not spend
+  # macOS minutes on it.
+  checks:
+    name: Analyze & test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Test
+        run: flutter test
+
+  ios:
+    name: iOS (unsigned .ipa)
+    needs: checks
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Show toolchain
+        run: flutter --version
+
+      - run: flutter pub get
+
+      - name: Build (no codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=NOBO_SUPABASE_URL='${{ secrets.NOBO_SUPABASE_URL }}' \
+            --dart-define=NOBO_SUPABASE_ANON_KEY='${{ secrets.NOBO_SUPABASE_ANON_KEY }}' \
+            --dart-define=NOBO_API_BASE_URL='${{ secrets.NOBO_API_BASE_URL }}'
+
+      - name: Package unsigned .ipa
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::Expected $APP but it was not produced."
+            ls -R build/ios | head -50
+            exit 1
+          fi
+          rm -rf Payload Runner-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          # `ditto` preserves the bundle's metadata and symlinks; plain `zip` can
+          # silently corrupt a .app on macOS.
+          ditto -c -k --sequesterRsrc --keepParent Payload Runner-unsigned.ipa
+          ls -lh Runner-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: mobile/Runner-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android (release apk)
+    needs: checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build release APK
+        run: |
+          flutter build apk --release \
+            --dart-define=NOBO_SUPABASE_URL='${{ secrets.NOBO_SUPABASE_URL }}' \
+            --dart-define=NOBO_SUPABASE_ANON_KEY='${{ secrets.NOBO_SUPABASE_ANON_KEY }}' \
+            --dart-define=NOBO_API_BASE_URL='${{ secrets.NOBO_API_BASE_URL }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

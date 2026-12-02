@@ -1,276 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config/nobo_env.dart';
 import '../../core/design/nobo_colors.dart';
 import '../../core/design/nobo_metrics.dart';
 import '../../core/design/nobo_type.dart';
 import '../../core/providers.dart';
 import '../../core/ui/media.dart';
-import '../../core/config/nobo_env.dart';
 import '../../core/ui/navigation.dart';
-import '../../data/models/asset.dart';
-import '../../data/repositories/auth_repository.dart';
 import '../../data/models/profile.dart';
-import '../../data/workspace_source.dart';
+import '../assets/asset_library_view.dart';
 import 'pwa_widgets.dart';
 
-/// Asset Library Ã¢â‚¬” the web app's "Asset Library" screen.
-class AssetsScreen extends ConsumerStatefulWidget {
+/// Asset Library — the web app's `/dashboard/assets` page.
+///
+/// The screen itself lives in `lib/features/assets/`, next to the widgets it is
+/// built from ([AssetLibraryView] and its product media panel, upload sheet and
+/// share sheet). This file keeps the route name the router imports and the two
+/// helpers below that other legacy call sites still expect.
+class AssetsScreen extends StatelessWidget {
   const AssetsScreen({super.key});
 
   @override
-  ConsumerState<AssetsScreen> createState() => _AssetsScreenState();
-}
-
-class _AssetsScreenState extends ConsumerState<AssetsScreen> {
-  int _filter = 0;
-  bool _uploading = false;
-  static const List<String> _filters = <String>[
-    'All',
-    'Images',
-    'Videos',
-    'Campaign Ready',
-  ];
-
-
-  /// Picks an image from the device, uploads it to storage via a presigned URL
-  /// and records the asset row — the same two-step flow the web app uses.
-  Future<void> _upload() async {
-    final NoboColors c = context.nobo;
-    try {
-      final XFile? picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 88,
-      );
-      if (picked == null) return;
-      setState(() => _uploading = true);
-
-      final List<int> bytes = await picked.readAsBytes();
-      final String? mime = picked.mimeType;
-      final String contentType = (mime != null && mime.startsWith('image/'))
-          ? mime
-          : 'image/jpeg';
-
-      final repo = ref.read(workspaceRepositoryProvider);
-      final String url = await repo.uploadAsset(
-        bytes: bytes,
-        fileName: picked.name,
-        contentType: contentType,
-      );
-      await repo.createAssetRow(
-        url: url,
-        kind: AssetKind.image,
-        caption: null,
-      );
-      ref.invalidate(assetsProvider);
-      if (!mounted) return;
-      setState(() => _uploading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Asset uploaded.'),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: c.navy,
-        ),
-      );
-    } on NoboFailure catch (e) {
-      if (!mounted) return;
-      setState(() => _uploading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } catch (_) {
-      if (mounted) setState(() => _uploading = false);
-    }
-  }
-  @override
-  Widget build(BuildContext context) {
-    final NoboColors c = context.nobo;
-    final AsyncValue<List<AssetSeed>> async = ref.watch(assetsProvider);
-    final List<AssetSeed> all = async.value ?? const <AssetSeed>[];
-    final List<AssetSeed> items = switch (_filter) {
-      1 => all.where((AssetSeed a) => !a.isVideo).toList(growable: false),
-      2 => all.where((AssetSeed a) => a.isVideo).toList(growable: false),
-      _ => all,
-    };
-
-    return RefreshIndicator(
-      onRefresh: () async {
-        ref.invalidate(assetsProvider);
-        await ref
-            .read(assetsProvider.future)
-            .catchError((Object _) => const <AssetSeed>[]);
-      },
-      color: c.primary,
-      backgroundColor: c.surface,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        children: <Widget>[
-          NoboPageHeader(
-            title: 'Asset Library',
-            subtitle: 'Manage and distribute your marketing creatives',
-            actions: <Widget>[
-              NoboCircleAction(
-                icon: Icons.refresh_rounded,
-                onTap: () => ref.invalidate(assetsProvider),
-                tooltip: 'Refresh',
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: NoboSpace.gutter),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                PwaPrimaryButton(
-                  label: _uploading ? 'Uploading…' : 'Upload Assets',
-                  icon: Icons.upload_rounded,
-                  dark: true,
-                  loading: _uploading,
-                  onPressed: _uploading ? null : _upload,
-                ),
-                const SizedBox(height: NoboSpace.sm),
-                PwaCard(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  onTap: () => ref.invalidate(assetsProvider),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Icon(Icons.sync_rounded, size: 17, color: c.inkSecondary),
-                      const SizedBox(width: NoboSpace.sm),
-                      Text(
-                        'Refresh',
-                        style: NoboType.label.copyWith(
-                          color: c.ink,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: NoboSpace.base),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: NoboSpace.md,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: NoboRadius.rPill,
-                    border: Border.all(color: c.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        Icons.photo_library_outlined,
-                        size: 15,
-                        color: c.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${all.length} Total Assets',
-                        style: NoboType.label.copyWith(
-                          color: c.ink,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: NoboSpace.base),
-                PwaCard(
-                  child: Column(
-                    children: <Widget>[
-                      PwaSelect(
-                        label: 'All Products',
-                        icon: Icons.inventory_2_outlined,
-                        onTap: () {},
-                      ),
-                      const SizedBox(height: NoboSpace.md),
-                      SizedBox(
-                        height: 40,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          padding: EdgeInsets.zero,
-                          itemCount: _filters.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(width: 6),
-                          itemBuilder: (BuildContext context, int i) =>
-                              PwaFilterPill(
-                                label: _filters[i],
-                                selected: i == _filter,
-                                onTap: () => setState(() => _filter = i),
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (async.isLoading)
-            const Padding(
-              padding: EdgeInsets.only(top: NoboSpace.huge),
-              child: SizedBox(height: 180, child: PwaLoading(label: 'Loading gallery…')),
-            )
-          else if (items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(NoboSpace.xxl),
-              child: Column(
-                children: <Widget>[
-                  Icon(Icons.photo_outlined, size: 30, color: c.inkTertiary),
-                  const SizedBox(height: NoboSpace.md),
-                  Text(
-                    'No assets in this filter',
-                    style: NoboType.subtitle.copyWith(color: c.ink),
-                  ),
-                ],
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                NoboSpace.gutter,
-                NoboSpace.base,
-                NoboSpace.gutter,
-                0,
-              ),
-              child: GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: items.length > 24 ? 24 : items.length,
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 6,
-                      childAspectRatio: 0.86,
-                    ),
-                itemBuilder: (BuildContext context, int i) {
-                  final AssetSeed a = items[i];
-                  return NoboMediaTile(
-                    source: a.preview,
-                    isVideo: a.isVideo,
-                    durationSeconds: a.durationSeconds,
-                    aspectRatio: 0.86,
-                    radius: NoboRadius.md,
-                  );
-                },
-              ),
-            ),
-          const SizedBox(height: NoboSpace.xxl),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const AssetLibraryView();
 }
 
 /// Opens the matching page in the web app, for settings that only exist there.
@@ -297,7 +51,10 @@ class ProfileScreen extends ConsumerWidget {
     return ListView(
       padding: EdgeInsets.zero,
       children: <Widget>[
-        const NoboPageHeader(title: 'Profile', subtitle: 'Your workspace and account'),
+        const NoboPageHeader(
+          title: 'Profile',
+          subtitle: 'Your workspace and account',
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: NoboSpace.gutter),
           child: Column(
@@ -336,7 +93,7 @@ class ProfileScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: NoboSpace.sm),
                           Text(
-                            '${profile?.credits.toStringAsFixed(1) ?? '0'} credits ‚· ${profile?.role ?? ''}',
+                            '${profile?.credits.toStringAsFixed(1) ?? '0'} credits · ${profile?.role ?? ''}',
                             style: NoboType.caption.copyWith(
                               color: c.inkTertiary,
                               fontSize: 11.5,

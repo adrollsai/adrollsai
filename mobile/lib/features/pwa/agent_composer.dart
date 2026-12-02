@@ -10,6 +10,10 @@ import '../../core/design/nobo_type.dart';
 import '../../core/providers.dart';
 import '../../data/models/agent.dart';
 import 'agent_attachments.dart';
+import 'create_panel.dart';
+import 'dictate_button.dart';
+import 'file_manager_sheet.dart';
+import 'skills_drawer.dart';
 
 /// The agent composer, with the web app's full toolbar.
 ///
@@ -83,7 +87,9 @@ class _AgentComposerState extends ConsumerState<AgentComposer> {
   }
 
   Future<void> _attachAsset() async {
-    final AgentAttachment? a = await showAssetPickerSheet(context: context);
+    // The web app's folder button opens the full FileManagerDrawer, not a plain
+    // picker: search, folder filters, preview, rename, delete, then pick.
+    final AgentAttachment? a = await showFileManagerSheet(context: context);
     if (a != null && mounted) setState(() => _attachments.add(a));
   }
 
@@ -287,6 +293,18 @@ class _AgentComposerState extends ConsumerState<AgentComposer> {
                         badge: catalogueCount == 0 ? null : '$catalogueCount',
                         onTap: () => unawaited(_attachCatalogue()),
                       ),
+                      // Dictation sits where the web app puts it: between the
+                      // catalogue button and Create.
+                      DictateButton(
+                        disabled: widget.busy,
+                        onText: (String text) {
+                          final String existing = widget.controller.text;
+                          widget.controller.text = existing.isEmpty
+                              ? text
+                              : '$existing $text';
+                          setState(() {});
+                        },
+                      ),
                       // Create + background, folded on a phone. Both are
                       // secondary to sending a message.
                       _ToolButton(
@@ -380,9 +398,30 @@ class _AgentComposerState extends ConsumerState<AgentComposer> {
                   'Seed a Creation job as a conversation you can keep editing',
                   style: NoboType.caption.copyWith(color: c.inkSecondary),
                 ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  // The web app's CreatePanel: dimensions, reference, then a
+                  // brief that becomes the first message of a session.
+                  final String? brief = await showCreatePanel(context: context);
+                  if (brief != null && brief.trim().isNotEmpty) {
+                    widget.controller.text = brief;
+                    if (mounted) setState(() {});
+                  }
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.school_outlined, color: c.inkSecondary),
+                title: Text(
+                  'Skills',
+                  style: NoboType.body.copyWith(color: c.ink),
+                ),
+                subtitle: Text(
+                  'What the agent can do, and how to ask for it',
+                  style: NoboType.caption.copyWith(color: c.inkSecondary),
+                ),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  context.go('/creation');
+                  unawaited(showSkillsDrawer(context: context));
                 },
               ),
               ListTile(

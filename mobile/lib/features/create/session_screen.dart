@@ -20,6 +20,11 @@ import '../../core/ui/surfaces.dart';
 import '../../data/models/agent.dart';
 import '../../data/repositories/agent_repository.dart';
 import '../pwa/agent_composer.dart';
+import '../pwa/agent_feed_rows.dart';
+import '../pwa/approval_dock.dart';
+import '../pwa/harness_details.dart';
+import '../pwa/progress_tracker_card.dart';
+import '../pwa/question_panel.dart';
 
 /// A single independent task session.
 ///
@@ -338,6 +343,106 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     return '${space > 18 ? cut.substring(0, space) : cut}…';
   }
 
+  /// The newest approval that is still waiting for a decision, or null.
+  ///
+  /// The web app docks the *last* pending approval rather than the first: if the
+  /// agent staged three things, the one it is actually blocked on is the newest.
+  /// Anything already decided is skipped, so the dock empties as it is worked
+  /// through.
+  AgentArtifact? _pendingApproval() {
+    final AgentSession? session = _session;
+    if (session == null) return null;
+    for (final AgentMessage m in session.messages.reversed) {
+      for (final AgentArtifact a in m.artifacts.reversed) {
+        if (a.isPendingApproval && _nonEmpty(a.actionId) != null) return a;
+      }
+    }
+    return null;
+  }
+
+  /// The blocking decision, docked above the composer where the eye already is.
+  Widget _approvalDock(AgentArtifact artifact) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        NoboSpace.gutter,
+        0,
+        NoboSpace.gutter,
+        NoboSpace.sm,
+      ),
+      child: ApprovalDock(
+        approval: PendingApproval.fromArtifact(artifact)!,
+        disabled: _pendingActionId != null,
+        onApprove: () => _decide(artifact, true),
+        onReject: () => _decide(artifact, false),
+      ),
+    );
+  }
+
+  /// The run-details sheet — the phone equivalent of the web app's third column.
+  ///
+  /// Nothing is fetched: the trajectory is projected from the messages this
+  /// screen already holds, so the sheet can never disagree with the transcript
+  /// behind it.
+  List<HarnessDetailItem> _trajectory(AgentSession session) {
+    final List<HarnessDetailItem> items = <HarnessDetailItem>[];
+    for (final AgentMessage m in session.messages) {
+      if (m.isUser) {
+        final String prompt = _userDisplayText(m.text);
+        items.add(HarnessDetailItem.prompt(prompt.isEmpty ? m.text.trim() : prompt));
+        continue;
+      }
+      final String reasoning = m.reasoning.trim();
+      if (reasoning.isNotEmpty) {
+        items.add(HarnessDetailItem.reasoning(reasoning));
+      }
+      for (final AgentToolCall t in m.tools) {
+        final String? detail = _nonEmpty(t.detail);
+        items.add(
+          HarnessDetailItem.tool(
+            name: t.name,
+            status: switch (t.state) {
+              ToolRunState.running => HarnessToolStatus.running,
+              ToolRunState.done => HarnessToolStatus.done,
+              ToolRunState.failed => HarnessToolStatus.failed,
+            },
+            label: detail == null ? null : '${t.label} — $detail',
+          ),
+        );
+      }
+      if (m.hasBody) items.add(HarnessDetailItem.reply(m.text.trim()));
+      final String? error = _nonEmpty(m.error);
+      if (error != null) items.add(HarnessDetailItem.error(error));
+    }
+    return items;
+  }
+
+  /// Session state in the vocabulary the details sheet colours its dot with.
+  String _statusWord(SessionState state) => switch (state) {
+    SessionState.working => 'running',
+    SessionState.failed => 'failed',
+    SessionState.needsYou => 'waiting',
+    SessionState.done => 'done',
+    SessionState.idle => 'idle',
+  };
+
+  Future<void> _showRunDetails() async {
+    final AgentSession? session = _session;
+    if (session == null) return;
+    await showHarnessDetails(
+      context: context,
+      title: session.title,
+      status: _statusWord(session.state),
+      // The model carries no workspace id. The project the task belongs to is
+      // the closest durable identifier the session actually has, so it stands in
+      // and falls back to the session id for a task filed nowhere.
+      workspaceId: _nonEmpty(session.projectId) ?? session.id,
+      items: _trajectory(session),
+      // Sessions are persisted on this device, so there is a log to read — but
+      // it is a local transcript, not the harness's durable event log.
+      logBacked: session.messages.isNotEmpty,
+    );
+  }
+
   Future<void> _decide(AgentArtifact artifact, bool approve) async {
     final String? actionId = artifact.actionId;
     if (actionId == null || _session == null) return;
@@ -485,6 +590,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
     final NoboColors c = context.nobo;
     final List<AgentArtifact> shelf = session.allArtifacts;
+    final AgentArtifact? pendingApproval = _pendingApproval();
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -493,6 +599,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         subtitle: session.projectTitle,
         onRename: _rename,
         onDelete: _delete,
+        onDetails: () => unawaited(_showRunDetails()),
       ),
       body: Column(
         children: <Widget>[
@@ -528,23 +635,38 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                         const SizedBox(height: NoboSpace.lg),
                     itemBuilder: (BuildContext context, int i) {
                       final AgentMessage m = session.messages[i];
-                      return m.isUser
-                          ? _UserTurn(message: m)
-                          : _AgentTurn(
-                              message: m,
-                              onApprove: (AgentArtifact a) =>
-                                  _decide(a, true),
-                              onReject: (AgentArtifact a) =>
-                                  _decide(a, false),
-                              onAnswer: (AgentArtifact a, String choice) =>
-                                  _send(choice),
-                              onOpenMedia: (AgentArtifact a) => context.push(
-                                '${Routes.media}?src='
-                                '${Uri.encodeComponent(a.url ?? '')}'
-                                '&video=${a.kind == ArtifactKind.videoPlayer ? 1 : 0}',
-                              ),
-                              busyActionId: _pendingActionId,
+                      if (m.isUser) {
+                        return _UserTurn(
+                          message: m,
+                          onOpenAttachment: (_TurnAttachment a) {
+                            final String? url = a.url;
+                            if (url == null) return;
+                            context.push(
+                              '${Routes.media}?src='
+                              '${Uri.encodeComponent(url)}'
+                              '&video=${a.isVideo ? 1 : 0}',
                             );
+                          },
+                        );
+                      }
+                      // A question only stops being answerable once a later user
+                      // turn exists — that turn is the answer.
+                      final bool answered = session.messages
+                          .skip(i + 1)
+                          .any((AgentMessage later) => later.isUser);
+                      return _AgentTurn(
+                        message: m,
+                        dockedApprovalId: pendingApproval?.actionId,
+                        questionsDisabled: answered || _busy,
+                        onApprove: (AgentArtifact a) => _decide(a, true),
+                        onReject: (AgentArtifact a) => _decide(a, false),
+                        onAnswer: _send,
+                        onOpenMedia: (AgentArtifact a) => context.push(
+                          '${Routes.media}?src='
+                          '${Uri.encodeComponent(a.url ?? '')}'
+                          '&video=${a.kind == ArtifactKind.videoPlayer ? 1 : 0}',
+                        ),
+                      );
                     },
                   ),
           ),
@@ -556,6 +678,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                 '&video=${a.kind == ArtifactKind.videoPlayer ? 1 : 0}',
               ),
             ),
+          if (pendingApproval != null) _approvalDock(pendingApproval),
           AgentComposer(
             controller: _input,
             focusNode: _focus,
@@ -576,12 +699,16 @@ class _SessionAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.subtitle,
     required this.onRename,
     required this.onDelete,
+    required this.onDetails,
   });
 
   final String title;
   final String? subtitle;
   final VoidCallback onRename;
   final VoidCallback onDelete;
+
+  /// Opens the run details — the web app's Trajectory column, as a sheet here.
+  final VoidCallback onDetails;
 
   @override
   Size get preferredSize => const Size.fromHeight(58);
@@ -626,6 +753,11 @@ class _SessionAppBar extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: <Widget>[
+        IconButton(
+          icon: Icon(Icons.timeline_rounded, size: 20, color: c.inkSecondary),
+          onPressed: onDetails,
+          tooltip: 'Trajectory',
+        ),
         PopupMenuButton<String>(
           icon: Icon(Icons.more_horiz_rounded, color: c.inkSecondary),
           color: c.surfaceRaised,
@@ -654,13 +786,21 @@ class _SessionAppBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 class _UserTurn extends StatelessWidget {
-  const _UserTurn({required this.message});
+  const _UserTurn({required this.message, required this.onOpenAttachment});
 
   final AgentMessage message;
+
+  /// Opens an attachment that the media viewer can play or show.
+  final ValueChanged<_TurnAttachment> onOpenAttachment;
 
   @override
   Widget build(BuildContext context) {
     final NoboColors c = context.nobo;
+    final List<_TurnAttachment> attachments = _parseAttachments(message.text);
+    // The composer folds its attachments into the prompt as `[Attached File: …]`
+    // boilerplate; the bubble shows the chips plus the words the owner typed.
+    final String body = _userDisplayText(message.text);
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: <Widget>[
@@ -680,12 +820,35 @@ class _UserTurn extends StatelessWidget {
                 bottomRight: Radius.circular(5),
               ),
             ),
-            child: Text(
-              message.text,
-              style: NoboType.body.copyWith(
-                color: c.onPrimary,
-                height: 1.45,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (attachments.isNotEmpty)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      for (final _TurnAttachment a in attachments)
+                        _UserAttachmentChip(
+                          attachment: a,
+                          onTap: a.canOpen
+                              ? () => onOpenAttachment(a)
+                              : null,
+                        ),
+                    ],
+                  ),
+                if (attachments.isNotEmpty && body.isNotEmpty)
+                  const SizedBox(height: NoboSpace.sm),
+                if (body.isNotEmpty)
+                  Text(
+                    body,
+                    style: NoboType.body.copyWith(
+                      color: c.onPrimary,
+                      height: 1.45,
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -697,19 +860,31 @@ class _UserTurn extends StatelessWidget {
 class _AgentTurn extends StatelessWidget {
   const _AgentTurn({
     required this.message,
+    required this.dockedApprovalId,
+    required this.questionsDisabled,
     required this.onApprove,
     required this.onReject,
     required this.onAnswer,
     required this.onOpenMedia,
-    required this.busyActionId,
   });
 
   final AgentMessage message;
-  final ValueChanged<AgentArtifact> onApprove;
-  final ValueChanged<AgentArtifact> onReject;
-  final void Function(AgentArtifact artifact, String choice) onAnswer;
+
+  /// The approval the dock above the composer is showing. Its card in the
+  /// transcript then renders as the record instead of a second pair of buttons.
+  final String? dockedApprovalId;
+
+  /// True once this turn's question has been answered (or while a turn runs).
+  final bool questionsDisabled;
+
+  final Future<void> Function(AgentArtifact artifact) onApprove;
+  final Future<void> Function(AgentArtifact artifact) onReject;
+
+  /// The one send path every answer goes through — the same one the composer
+  /// uses, so an answer is just another turn.
+  final ValueChanged<String> onAnswer;
+
   final ValueChanged<AgentArtifact> onOpenMedia;
-  final String? busyActionId;
 
   @override
   Widget build(BuildContext context) {
@@ -734,53 +909,27 @@ class _AgentTurn extends StatelessWidget {
         ),
         const SizedBox(height: NoboSpace.sm),
 
-        if (message.reasoning.trim().isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: NoboSpace.md),
-            child: _ReasoningBlock(text: message.reasoning),
-          ),
-
-        if (message.tools.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: NoboSpace.md),
-            child: AgentToolTimeline(tools: message.tools),
-          ),
-
-        if (message.hasBody)
-          Text(
-            message.text,
-            style: NoboType.body.copyWith(
-              color: c.ink,
-              height: 1.55,
-              fontSize: 15.5,
-            ),
-          ),
+        // The working — reasoning and tool rows — as one group, exactly as the
+        // web transcript reads: collapsed to a line once the turn is over, open
+        // while it is still happening.
+        _WorkingFeed(message: message),
 
         if (message.isThinking)
-          Row(
-            children: <Widget>[
-              const OrbitMark(size: 16, active: true),
-              const SizedBox(width: 8),
-              Text(
-                'Thinking…',
-                style: NoboType.caption.copyWith(color: c.inkTertiary),
-              ),
-            ],
-          ),
+          ThinkFeedRow(text: message.reasoning, streaming: true),
+
+        if (message.hasBody) ...<Widget>[
+          const SizedBox(height: NoboSpace.sm),
+          // Replies are markdown — headings, lists, code, links — rendered the
+          // way the web transcript renders them.
+          agentMarkdown(context, message.text),
+        ],
 
         if (message.artifacts.isNotEmpty) ...<Widget>[
           const SizedBox(height: NoboSpace.md),
           for (final AgentArtifact a in message.artifacts)
             Padding(
               padding: const EdgeInsets.only(bottom: NoboSpace.sm),
-              child: AgentArtifactView(
-                artifact: a,
-                busy: busyActionId != null && busyActionId == a.actionId,
-                onApprove: () => onApprove(a),
-                onReject: () => onReject(a),
-                onAnswer: (String v) => onAnswer(a, v),
-                onOpenMedia: onOpenMedia,
-              ),
+              child: _artifact(a),
             ),
         ],
 
@@ -792,47 +941,157 @@ class _AgentTurn extends StatelessWidget {
       ],
     );
   }
+
+  /// One artifact, rendered by the widget that matches it.
+  ///
+  /// Video, image, WhatsApp and unknown payloads keep the existing
+  /// [AgentArtifactView]; the three kinds the web app renders as first-class
+  /// cards — an approval, a question and a progress tracker — are the ported
+  /// components.
+  Widget _artifact(AgentArtifact a) {
+    switch (a.kind) {
+      case ArtifactKind.actionConfirmation:
+        return ActionConfirmationCard(
+          artifact: a,
+          hideDecisionButtons:
+              a.actionId != null && a.actionId == dockedApprovalId,
+          onApprove: () => onApprove(a),
+          onReject: () => onReject(a),
+        );
+      case ArtifactKind.userInputPrompt:
+        final QuestionPayload? payload = _questionPayload(a);
+        if (payload == null) {
+          return AgentArtifactView(artifact: a, onOpenMedia: onOpenMedia);
+        }
+        return QuestionPanel(
+          questions: payload.questions,
+          payloadId: payload.id,
+          disabled: questionsDisabled,
+          onAnswer: (Map<String, dynamic> answer) {
+            final String text = (answer['text'] as String? ?? '').trim();
+            onAnswer(text.isEmpty ? _skippedQuestion : text);
+          },
+          onSkip: questionsDisabled
+              ? null
+              : () => onAnswer(_skippedQuestion),
+        );
+      case ArtifactKind.progressTracker:
+        return ProgressTrackerCard(steps: _progressSteps(a));
+      case ArtifactKind.videoPlayer:
+      case ArtifactKind.imagePreview:
+      case ArtifactKind.whatsappPreview:
+      case ArtifactKind.htmlSandbox:
+      case ArtifactKind.unknown:
+        return AgentArtifactView(artifact: a, onOpenMedia: onOpenMedia);
+    }
+  }
 }
 
-class _ReasoningBlock extends StatefulWidget {
-  const _ReasoningBlock({required this.text});
+/// The working behind one reply: the reasoning rows and the tool rows.
+///
+/// Ported from the web transcript, which puts consecutive reasoning and tool
+/// items into ONE group so a turn with thirty calls and thirty thoughts is a
+/// single line — “12 steps of working (9 tool calls · 3 thoughts)” — instead of a
+/// wall of grey lines with the answer buried somewhere in it. A turn still in
+/// flight stays open, because watching it happen is the point.
+class _WorkingFeed extends StatefulWidget {
+  const _WorkingFeed({required this.message});
 
-  final String text;
+  final AgentMessage message;
 
   @override
-  State<_ReasoningBlock> createState() => _ReasoningBlockState();
+  State<_WorkingFeed> createState() => _WorkingFeedState();
 }
 
-class _ReasoningBlockState extends State<_ReasoningBlock> {
+class _WorkingFeedState extends State<_WorkingFeed> {
   bool _open = false;
 
   @override
   Widget build(BuildContext context) {
+    final AgentMessage m = widget.message;
+    final bool hasThought = m.reasoning.trim().isNotEmpty;
+    final int toolCount = m.tools.length;
+    if (!hasThought && toolCount == 0) return const SizedBox.shrink();
+
+    final bool expanded = _open || m.isStreaming;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: NoboSpace.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (!m.isStreaming)
+            _WorkingToggle(
+              label: expanded
+                  ? 'Hide working'
+                  : _describeWorking(toolCount, hasThought),
+              expanded: expanded,
+              onTap: () => setState(() => _open = !_open),
+            ),
+          if (expanded) ...<Widget>[
+            if (hasThought)
+              ThinkFeedRow(text: m.reasoning, streaming: m.isStreaming),
+            for (final AgentToolCall t in m.tools)
+              ToolFeedRow(name: t.name, detail: t.detail, state: t.state),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// What a collapsed group says: how much happened, and what kind.
+  String _describeWorking(int toolCount, bool hasThought) {
+    final int steps = toolCount + (hasThought ? 1 : 0);
+    final String detail = <String>[
+      if (toolCount > 0) '$toolCount tool call${toolCount == 1 ? '' : 's'}',
+      if (hasThought) '1 thought',
+    ].join(' · ');
+    return '$steps step${steps == 1 ? '' : 's'} of working'
+        '${detail.isEmpty ? '' : ' ($detail)'}';
+  }
+}
+
+/// The disclosure line above a collapsed group of working.
+class _WorkingToggle extends StatelessWidget {
+  const _WorkingToggle({
+    required this.label,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
     final NoboColors c = context.nobo;
-    return GestureDetector(
-      onTap: () => setState(() => _open = !_open),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.all(NoboSpace.md),
-        decoration: BoxDecoration(
-          color: c.surfaceSunken,
-          borderRadius: NoboRadius.rSm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
+    return Material(
+      color: Colors.transparent,
+      borderRadius: NoboRadius.rSm,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: NoboRadius.rSm,
+        child: Semantics(
+          expanded: expanded,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: NoboSpace.xs,
+              vertical: NoboSpace.sm,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 Icon(
-                  _open
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
-                  size: 15,
+                  expanded
+                      ? Icons.expand_more_rounded
+                      : Icons.chevron_right_rounded,
+                  size: 14,
                   color: c.inkTertiary,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  _open ? 'Hide reasoning' : 'Show reasoning',
+                  label,
                   style: NoboType.caption.copyWith(
                     color: c.inkTertiary,
                     fontSize: 11.5,
@@ -840,17 +1099,7 @@ class _ReasoningBlockState extends State<_ReasoningBlock> {
                 ),
               ],
             ),
-            if (_open) ...<Widget>[
-              const SizedBox(height: NoboSpace.sm),
-              Text(
-                widget.text,
-                style: NoboType.caption.copyWith(
-                  color: c.inkSecondary,
-                  height: 1.5,
-                ),
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -935,7 +1184,7 @@ class _SessionEmpty extends StatelessWidget {
           Center(
             child: Text(
               'What should I do?',
-              style: NoboType.title.copyWith(color: c.ink, fontSize: 23),
+              style: NoboType.title.copyWith(color: c.ink, fontSize: 19),
             ),
           ),
           const SizedBox(height: NoboSpace.sm),
@@ -1046,6 +1295,265 @@ class _OutputShelf extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Attachment markers inside a user turn
+// ---------------------------------------------------------------------------
+
+/// The message sent when the owner skips a question — worded exactly as the web
+/// app words it, so the agent reads the same instruction from either client.
+const String _skippedQuestion =
+    'Skip that question — use your best judgement and carry on.';
+
+/// `[Attached File: name (type)]`, the header `buildAttachmentPrompt` writes and
+/// the engine's `parseAttachmentMarkers` reads.
+final RegExp _attachmentMarker = RegExp(
+  r'\[Attached File:\s*([^()\]]+?)\s*\(([^)]+)\)\]',
+  caseSensitive: false,
+);
+
+/// The `URL: …` line the composer puts under a marker.
+final RegExp _attachmentUrl = RegExp(r'^\s*URL:\s*(\S+)\s*$');
+
+/// The trailing catalogue block `withCatalogueContext` appends.
+final RegExp _catalogueBlock = RegExp(r'\n*\[Catalogue context[\s\S]*$');
+
+/// One attachment lifted back out of a turn's text.
+@immutable
+class _TurnAttachment {
+  const _TurnAttachment({required this.name, required this.kind, this.url});
+
+  final String name;
+
+  /// The declared type — a MIME type for a picked file, a kind name for a
+  /// library asset or a catalogue row.
+  final String kind;
+
+  final String? url;
+
+  bool get isVideo => kind.toLowerCase().contains('video');
+
+  /// What the chip prints after the name: a MIME type is too wide for a chip.
+  String get kindLabel {
+    final String k = kind.toLowerCase();
+    if (k.contains('video')) return 'video';
+    if (k.contains('image')) return 'image';
+    if (k.contains('catalogue')) return 'catalogue';
+    if (k.contains('asset')) return 'asset';
+    return 'file';
+  }
+
+  IconData get icon {
+    final String k = kind.toLowerCase();
+    if (k.contains('video')) return Icons.movie_outlined;
+    if (k.contains('image')) return Icons.image_outlined;
+    if (k.contains('catalogue')) return Icons.inventory_2_outlined;
+    if (k.contains('asset')) return Icons.perm_media_outlined;
+    return Icons.attach_file_rounded;
+  }
+
+  /// Only media the viewer understands gets a tap target.
+  bool get canOpen => url != null && (isVideo || kindLabel == 'image');
+}
+
+/// Pairs every `[Attached File: …]` marker with the `URL:` line beneath it.
+///
+/// A turn can carry several files, so the markers are scanned in order rather
+/// than matched positionally: the first `URL:` line after a marker belongs to
+/// that marker, and a marker with no URL is still an attachment (a catalogue row
+/// has none).
+List<_TurnAttachment> _parseAttachments(String raw) {
+  final List<_TurnAttachment> out = <_TurnAttachment>[];
+  String? name;
+  String? kind;
+
+  for (final String line in raw.split('\n')) {
+    final RegExpMatch? marker = _attachmentMarker.firstMatch(line);
+    if (marker != null) {
+      final String? previous = name;
+      if (previous != null) {
+        out.add(_TurnAttachment(name: previous, kind: kind ?? 'file'));
+      }
+      name = marker.group(1)!.trim();
+      kind = marker.group(2)!.trim();
+      continue;
+    }
+    final String? pending = name;
+    if (pending == null) continue;
+    final RegExpMatch? url = _attachmentUrl.firstMatch(line);
+    if (url == null) continue;
+    out.add(
+      _TurnAttachment(
+        name: pending,
+        kind: kind ?? 'file',
+        url: url.group(1)!.trim(),
+      ),
+    );
+    name = null;
+    kind = null;
+  }
+
+  final String? last = name;
+  if (last != null) {
+    out.add(_TurnAttachment(name: last, kind: kind ?? 'file'));
+  }
+  return out;
+}
+
+/// The words the owner typed, without the composer's attachment boilerplate.
+String _userDisplayText(String raw) {
+  final List<String> kept = <String>[];
+  for (final String line in raw.replaceFirst(_catalogueBlock, '').split('\n')) {
+    if (_attachmentMarker.hasMatch(line)) continue;
+    if (_attachmentUrl.hasMatch(line)) continue;
+    kept.add(line);
+  }
+  return kept
+      .join('\n')
+      .replaceAll(RegExp(r'Instruction:\s*', caseSensitive: false), '')
+      .trim();
+}
+
+/// Trims a string and treats whitespace-only as absent.
+String? _nonEmpty(String? value) {
+  final String? trimmed = value?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  return trimmed;
+}
+
+// ---------------------------------------------------------------------------
+// Artifact projections
+// ---------------------------------------------------------------------------
+
+/// A `user_input_prompt` artifact as the payload [QuestionPanel] takes.
+///
+/// A `QuestionPayload` is normalised from the same loose shapes a tool actually
+/// emits — `questions[]`, a single `question`, a `prompt` with
+/// `suggestedOptions` — so the artifact is handed to that normaliser rather than
+/// read field by field here.
+QuestionPayload? _questionPayload(AgentArtifact artifact) {
+  final String? question =
+      _nonEmpty(artifact.question) ??
+      _nonEmpty(artifact.bodyText) ??
+      _nonEmpty(artifact.title);
+  if (question == null) return null;
+  return normalizeQuestions(<String, dynamic>{
+    if (_nonEmpty(artifact.actionId) != null) 'inputRequestId': artifact.actionId,
+    'question': question,
+    if (_nonEmpty(artifact.description) != null) 'context': artifact.description,
+    if (artifact.options.isNotEmpty) 'suggestedOptions': artifact.options,
+  });
+}
+
+/// The steps a `progress_tracker` artifact carries.
+///
+/// [AgentArtifact] has no `current` / `total` pair and no step objects, so the
+/// labels come from `options` when the tool filled them in and otherwise from the
+/// body text, one line per step. The artifact's `status` describes the whole job
+/// rather than any single step, which is the only lifecycle signal there is.
+List<ProgressStep> _progressSteps(AgentArtifact artifact) {
+  final List<String> labels = artifact.options.isNotEmpty
+      ? artifact.options
+            .map((String s) => s.trim())
+            .where((String s) => s.isNotEmpty)
+            .toList(growable: false)
+      : (_nonEmpty(artifact.bodyText) ?? '')
+            .split('\n')
+            .map(
+              (String line) => line
+                  .replaceFirst(RegExp(r'^\s*(?:[-*·]|\d+[.)])\s*'), '')
+                  .trim(),
+            )
+            .where((String line) => line.isNotEmpty)
+            .toList(growable: false);
+  final String status = (artifact.status ?? '').trim().toLowerCase();
+  return <ProgressStep>[
+    for (int i = 0; i < labels.length; i++)
+      ProgressStep(
+        label: labels[i],
+        state: _stepState(status, i, labels.length),
+      ),
+  ];
+}
+
+ProgressStepState _stepState(String status, int index, int total) {
+  switch (status) {
+    case 'completed':
+    case 'complete':
+    case 'done':
+      return ProgressStepState.completed;
+    case 'failed':
+    case 'error':
+      return index == total - 1
+          ? ProgressStepState.failed
+          : ProgressStepState.completed;
+    default:
+      return index == 0 ? ProgressStepState.running : ProgressStepState.pending;
+  }
+}
+
+/// A user turn's attachment, as a chip inside the bubble: the kind's glyph, the
+/// file's name and what kind of thing it is.
+class _UserAttachmentChip extends StatelessWidget {
+  const _UserAttachmentChip({required this.attachment, this.onTap});
+
+  final _TurnAttachment attachment;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final NoboColors c = context.nobo;
+    final Widget chip = Container(
+      constraints: const BoxConstraints(maxWidth: 240),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: c.onPrimary.withValues(alpha: 0.14),
+        borderRadius: NoboRadius.rSm,
+        border: Border.all(color: c.onPrimary.withValues(alpha: 0.26)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(attachment.icon, size: 13, color: c.onPrimary),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              attachment.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: NoboType.caption.copyWith(
+                color: c.onPrimary,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            attachment.kindLabel,
+            style: NoboType.micro.copyWith(
+              color: c.onPrimary.withValues(alpha: 0.82),
+              fontSize: 9,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return chip;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: NoboRadius.rSm,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: NoboRadius.rSm,
+        child: chip,
       ),
     );
   }

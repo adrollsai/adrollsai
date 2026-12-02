@@ -36,6 +36,7 @@ class DemoWorkspace implements WorkspaceSource {
         taskCount: 3,
         autoGenerate: true,
         onLandingPage: true,
+        tags: const <String>['residential', 'ready'],
       ),
       (
         id: projectBluesquare,
@@ -52,6 +53,7 @@ class DemoWorkspace implements WorkspaceSource {
         taskCount: 4,
         autoGenerate: false,
         onLandingPage: true,
+        tags: const <String>['commercial'],
       ),
       (
         id: projectSarthak,
@@ -68,6 +70,7 @@ class DemoWorkspace implements WorkspaceSource {
         taskCount: 2,
         autoGenerate: false,
         onLandingPage: false,
+        tags: const <String>['plots', 'new launch'],
       ),
     ];
   }

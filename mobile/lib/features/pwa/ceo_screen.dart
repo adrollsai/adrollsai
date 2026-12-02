@@ -13,6 +13,7 @@ import '../../core/ui/navigation.dart';
 import '../../core/ui/surfaces.dart';
 import '../../data/models/ceo.dart';
 import '../../data/models/profile.dart';
+import 'ceo_findings_card.dart';
 
 /// The CEO tab.
 ///
@@ -165,6 +166,17 @@ class CeoScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: NoboSpace.base),
                 ],
+
+                // ---- Yesterday, in findings ----------------------------
+                //
+                // The web CEO page puts the daily report directly above the
+                // engine card, and so does this: first what the numbers said
+                // yesterday, then what is scheduled to run today. Where the work
+                // is already resolved it is one tap away; where it is a judgement
+                // call it stays advice.
+                const CeoFindingsCard(),
+
+                const SizedBox(height: NoboSpace.base),
 
                 // ---- Daily marketing ----------------------------------
                 NoboCard(

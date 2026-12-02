@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,13 +11,18 @@ import '../../core/design/nobo_metrics.dart';
 import '../../core/design/nobo_type.dart';
 import '../../core/providers.dart';
 import '../../core/ui/adaptive.dart';
+import '../../core/ui/controls.dart';
+import 'crm_import_export.dart';
+import 'crm_distribution_dialer.dart';
+import 'voip_sheet.dart';
 import '../../core/ui/navigation.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../core/utils/format.dart';
 import '../../data/models/profile.dart';
 import '../../data/workspace_source.dart';
 import '../pwa/pwa_widgets.dart';
-import 'voip_sheet.dart';
+import '../shared/selects.dart';
+import 'crm_modals.dart';
 
 /// CRM Pipeline — reproduction of the web app's `/dashboard/crm`.
 ///
@@ -36,11 +43,51 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
   int _page = 0;
   static const int _perPage = 50;
   bool _controlsOpen = false;
+  bool _filtersOpen = false;
+
+  // The lead filters the web CRM keeps behind "View & Filter Controls". Every
+  // one is one of the web panel's own controls; `null` means "no filter", which
+  // is what the web's `'ALL'` sentinel means.
+  String? _stageFilter;
+  String? _sourceFilter;
+  String? _nextActionFilter;
+  String? _dnpFilter;
 
   static const List<String> _tabs = <String>[
     'All Leads',
     'Fresh Leads',
     'Ongoing',
+  ];
+
+  /// Options of the web panel's "Next Action Schedule" filter.
+  static const List<SelectOption<String>> _nextActionOptions =
+      <SelectOption<String>>[
+        SelectOption<String>(value: 'TODAY', label: '📅 Due Today'),
+        SelectOption<String>(value: 'OVERDUE', label: '⚠️ Overdue Actions'),
+        SelectOption<String>(
+          value: 'UPCOMING',
+          label: '⚡ Upcoming / Future',
+        ),
+        SelectOption<String>(
+          value: 'HAS_ACTION',
+          label: '🔔 Any Scheduled Action',
+        ),
+        SelectOption<String>(
+          value: 'NO_ACTION',
+          label: '❌ No Action Scheduled',
+        ),
+      ];
+
+  /// Options of the web panel's "DNP Status" filter.
+  static const List<SelectOption<String>> _dnpOptions = <SelectOption<String>>[
+    SelectOption<String>(value: 'DNP_ONLY', label: '🔥 DNP Only'),
+    SelectOption<String>(value: 'DNP_1', label: 'DNP 1'),
+    SelectOption<String>(value: 'DNP_2', label: 'DNP 2'),
+    SelectOption<String>(
+      value: 'DNP_3PLUS',
+      label: 'DNP 3+ (Retry Queue)',
+    ),
+    SelectOption<String>(value: 'NO_DNP', label: 'No DNP'),
   ];
 
   @override
@@ -70,15 +117,33 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
           .toList(growable: false),
       _ => all,
     };
+    final List<LeadSeed> filtered = byTab
+        .where(_matchesFilters)
+        .toList(growable: false);
     final List<LeadSeed> searched = _query.isEmpty
-        ? byTab
-        : byTab
+        ? filtered
+        : filtered
               .where(
                 (LeadSeed l) =>
                     l.name.toLowerCase().contains(_query.toLowerCase()) ||
                     (l.phone ?? '').contains(_query),
               )
               .toList(growable: false);
+
+    // The filter lists are the values this workspace actually holds, as the web
+    // panel builds them from the loaded leads.
+    final List<String> stageOptions = <String>{
+      for (final LeadSeed l in all)
+        if (l.stage.trim().isNotEmpty) l.stage,
+    }.toList(growable: false);
+    final List<String> sourceOptions = <String>{
+      for (final LeadSeed l in all) _sourceOf(l),
+    }.toList(growable: false);
+    final bool filtersActive =
+        _stageFilter != null ||
+        _sourceFilter != null ||
+        _nextActionFilter != null ||
+        _dnpFilter != null;
 
     final int pages = searched.isEmpty
         ? 1
@@ -193,12 +258,108 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
                         Divider(height: 1, color: c.hairline),
                         Padding(
                           padding: const EdgeInsets.all(NoboSpace.base),
-                          child: Text(
-                            'Bulk transfer, round-robin distribution and stage '
-                            'automation run from the web app.',
-                            style: NoboType.caption.copyWith(
-                              color: c.inkSecondary,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: NoboButton(
+                                      label: 'Import CSV',
+                                      icon: Icons.file_upload_outlined,
+                                      variant: NoboButtonVariant.outline,
+                                      size: NoboButtonSize.small,
+                                      onPressed: () async {
+                                        await showCsvImportSheet(
+                                          context: context,
+                                          ref: ref,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: NoboSpace.sm),
+                                  Expanded(
+                                    child: NoboButton(
+                                      label: 'Download',
+                                      icon: Icons.download_outlined,
+                                      variant: NoboButtonVariant.outline,
+                                      size: NoboButtonSize.small,
+                                      onPressed: () async {
+                                        await showDownloadLeadsSheet(
+                                          context: context,
+                                          ref: ref,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: NoboSpace.sm),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: NoboButton(
+                                      label: 'Distribute',
+                                      icon: Icons.share_outlined,
+                                      variant: NoboButtonVariant.outline,
+                                      size: NoboButtonSize.small,
+                                      onPressed: () async {
+                                        await showGroupLeadDistributionSheet(
+                                          context: context,
+                                          ref: ref,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: NoboSpace.sm),
+                                  Expanded(
+                                    child: NoboButton(
+                                      label: 'Flow approvals',
+                                      icon: Icons.approval_outlined,
+                                      variant: NoboButtonVariant.outline,
+                                      size: NoboButtonSize.small,
+                                      onPressed: () =>
+                                          context.push(Routes.flowApprovals),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: NoboSpace.sm),
+                              NoboButton(
+                                label: 'Open the dialer',
+                                icon: Icons.dialpad_rounded,
+                                variant: NoboButtonVariant.tonal,
+                                size: NoboButtonSize.small,
+                                expand: true,
+                                onPressed: () => unawaited(
+                                  showNoboSheet<void>(
+                                    context: context,
+                                    builder: (BuildContext ctx) => Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        NoboSpace.md,
+                                        NoboSpace.md,
+                                        NoboSpace.md,
+                                        NoboSpace.xl +
+                                            MediaQuery.viewInsetsOf(ctx).bottom,
+                                      ),
+                                      child: CrmDialerTab(
+                                        onCallRequested: (String phone) {
+                                          Navigator.of(ctx).pop();
+                                          unawaited(
+                                            showVoipSheet(
+                                              context: context,
+                                              ref: ref,
+                                              name: phone,
+                                              phone: phone,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -219,47 +380,134 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
                         }),
                       ),
                       const SizedBox(height: NoboSpace.md),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: NoboSpace.base,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surfaceSunken,
-                          borderRadius: NoboRadius.rMd,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              Icons.tune_rounded,
-                              size: 15,
-                              color: c.inkSecondary,
-                            ),
-                            const SizedBox(width: NoboSpace.sm),
-                            Expanded(
-                              child: Text(
-                                'View & Filter Controls',
-                                style: NoboType.label.copyWith(
-                                  color: c.ink,
-                                  fontSize: 12.5,
+                      GestureDetector(
+                        onTap: () =>
+                            setState(() => _filtersOpen = !_filtersOpen),
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: NoboSpace.base,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceSunken,
+                            borderRadius: NoboRadius.rMd,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.tune_rounded,
+                                size: 15,
+                                color: c.primary,
+                              ),
+                              const SizedBox(width: NoboSpace.sm),
+                              Expanded(
+                                child: Text(
+                                  'View & Filter Controls',
+                                  style: NoboType.label.copyWith(
+                                    color: c.ink,
+                                    fontSize: 12.5,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Text(
-                              'SHOW',
-                              style: NoboType.micro.copyWith(
-                                color: c.inkTertiary,
-                                fontSize: 10,
+                              if (filtersActive) ...<Widget>[
+                                const SizedBox(width: NoboSpace.xs),
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: c.primary,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: NoboSpace.sm),
+                              Text(
+                                _filtersOpen ? 'HIDE' : 'SHOW',
+                                style: NoboType.micro.copyWith(
+                                  color: c.inkTertiary,
+                                  fontSize: 10,
+                                ),
                               ),
-                            ),
-                            Icon(
-                              Icons.expand_more_rounded,
-                              size: 16,
-                              color: c.inkTertiary,
-                            ),
-                          ],
+                              Icon(
+                                _filtersOpen
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 16,
+                                color: c.inkTertiary,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                      if (_filtersOpen) ...<Widget>[
+                        const SizedBox(height: NoboSpace.md),
+                        SearchableSelect<String>(
+                          label: 'Specific Stage Filter',
+                          hint: 'All Stages',
+                          value: _stageFilter,
+                          options: <SelectOption<String>>[
+                            for (final String stage in stageOptions)
+                              SelectOption<String>(
+                                value: stage,
+                                label: stage,
+                              ),
+                          ],
+                          onChanged: (String? value) => setState(() {
+                            _stageFilter = value;
+                            _page = 0;
+                          }),
+                        ),
+                        const SizedBox(height: NoboSpace.md),
+                        SearchableSelect<String>(
+                          label: 'Lead Source',
+                          hint: 'All Sources',
+                          value: _sourceFilter,
+                          options: <SelectOption<String>>[
+                            for (final String source in sourceOptions)
+                              SelectOption<String>(
+                                value: source,
+                                label: source,
+                              ),
+                          ],
+                          onChanged: (String? value) => setState(() {
+                            _sourceFilter = value;
+                            _page = 0;
+                          }),
+                        ),
+                        const SizedBox(height: NoboSpace.md),
+                        SearchableSelect<String>(
+                          label: 'Next Action Schedule',
+                          hint: 'All Next Actions',
+                          value: _nextActionFilter,
+                          options: _nextActionOptions,
+                          onChanged: (String? value) => setState(() {
+                            _nextActionFilter = value;
+                            _page = 0;
+                          }),
+                        ),
+                        const SizedBox(height: NoboSpace.md),
+                        SearchableSelect<String>(
+                          label: 'DNP Status',
+                          hint: 'All Leads (No DNP Filter)',
+                          value: _dnpFilter,
+                          options: _dnpOptions,
+                          onChanged: (String? value) => setState(() {
+                            _dnpFilter = value;
+                            _page = 0;
+                          }),
+                        ),
+                        if (filtersActive) ...<Widget>[
+                          const SizedBox(height: NoboSpace.md),
+                          NoboButton(
+                            label: 'Reset All Filters',
+                            icon: Icons.filter_alt_off_rounded,
+                            variant: NoboButtonVariant.ghost,
+                            size: NoboButtonSize.small,
+                            onPressed: _resetFilters,
+                          ),
+                        ],
+                      ],
                       const SizedBox(height: NoboSpace.md),
                       SizedBox(
                         height: 38,
@@ -342,6 +590,12 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
                   const Padding(
                     padding: EdgeInsets.only(top: NoboSpace.xl),
                     child: SizedBox(height: 180, child: PwaLoading()),
+                  )
+                else if (async.hasError)
+                  WebSectionError(
+                    error: async.error!,
+                    title: 'Your leads could not be loaded',
+                    onRetry: () => ref.invalidate(leadsProvider),
                   )
                 else ...<Widget>[
                   PwaCard(
@@ -450,7 +704,16 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
                         lead: lead,
                         canVoip: canVoip,
                         onDelete: () => _deleteLead(lead),
-                        onFollowup: () => _logFollowup(lead),
+                        onFollowup: () => unawaited(_updateFollowup(lead)),
+                        onHistory: () => unawaited(_showHistory(lead)),
+                        onCallFeedback: () =>
+                            unawaited(_logCallFeedback(lead)),
+                        onAdPreview: () => unawaited(
+                          showLeadAdPreviewSheet(
+                            context: context,
+                            lead: _leadRow(lead),
+                          ),
+                        ),
                         onVoip: () => showVoipSheet(
                           context: context,
                           ref: ref,
@@ -516,30 +779,125 @@ class _CrmScreenState extends ConsumerState<CrmScreen> {
     }
   }
 
-  Future<void> _logFollowup(LeadSeed lead) async {
-    try {
-      await ref
-          .read(workspaceRepositoryProvider)
-          .logLeadActivity(
-            leadId: lead.id,
-            actionType: 'FOLLOWUP',
-            description: 'Follow-up logged from the mobile CRM',
-          );
-      ref.invalidate(leadsProvider);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Follow-up logged.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } on NoboFailure catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
-      );
-    }
+  /// The web card's "Followup" action: the update-follow-up form, not a bare
+  /// activity row — it writes the counters, the next action and the history.
+  Future<void> _updateFollowup(LeadSeed lead) async {
+    final bool saved = await showUpdateFollowupSheet(
+      context: context,
+      ref: ref,
+      leadId: lead.id,
+      leadName: lead.name,
+      current: lead.nextFollowup,
+    );
+    if (!saved) return;
+    ref.invalidate(leadsProvider);
+    if (!mounted) return;
+    _snack('Follow-up saved.');
   }
+
+  /// The web card's "History" action: the lead activity timeline.
+  Future<void> _showHistory(LeadSeed lead) async {
+    await showLeadHistorySheet(
+      context: context,
+      leadId: lead.id,
+      leadName: lead.name,
+    );
+  }
+
+  /// The web card's "Call & Log Outcome" action: the call feedback form, which
+  /// posts the outcome and can move the stage.
+  Future<void> _logCallFeedback(LeadSeed lead) async {
+    final bool saved = await showCallFeedbackSheet(
+      context: context,
+      ref: ref,
+      leadId: lead.id,
+      leadName: lead.name,
+      phone: lead.phone,
+    );
+    if (!saved) return;
+    ref.invalidate(leadsProvider);
+    if (!mounted) return;
+    _snack('Call log saved.');
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  void _resetFilters() {
+    setState(() {
+      _stageFilter = null;
+      _sourceFilter = null;
+      _nextActionFilter = null;
+      _dnpFilter = null;
+      _page = 0;
+    });
+  }
+
+  /// Applies the "View & Filter Controls" panel — the same four filters the web
+  /// panel offers, on the fields a [LeadSeed] actually carries.
+  bool _matchesFilters(LeadSeed lead) {
+    final String? stage = _stageFilter;
+    if (stage != null && lead.stage != stage) return false;
+
+    final String? source = _sourceFilter;
+    if (source != null && _sourceOf(lead) != source) return false;
+
+    final String? next = _nextActionFilter;
+    if (next != null && !_matchesNextAction(lead, next)) return false;
+
+    final String? dnp = _dnpFilter;
+    if (dnp != null) {
+      final int count = lead.dnp;
+      final bool match = switch (dnp) {
+        'DNP_ONLY' => count > 0,
+        'DNP_1' => count == 1,
+        'DNP_2' => count == 2,
+        'DNP_3PLUS' => count >= 3,
+        'NO_DNP' => count == 0,
+        _ => true,
+      };
+      if (!match) return false;
+    }
+    return true;
+  }
+
+  static bool _matchesNextAction(LeadSeed lead, String filter) {
+    final DateTime? at = lead.nextFollowup;
+    if (filter == 'NO_ACTION') return at == null;
+    if (at == null) return false;
+
+    final DateTime now = DateTime.now();
+    final DateTime due = DateTime(at.year, at.month, at.day);
+    final DateTime today = DateTime(now.year, now.month, now.day);
+    return switch (filter) {
+      'TODAY' => due == today,
+      'OVERDUE' => due.isBefore(today),
+      'UPCOMING' => at.isAfter(now),
+      'HAS_ACTION' => true,
+      _ => true,
+    };
+  }
+
+  /// The web card prints the row's source, falling back to "Direct".
+  static String _sourceOf(LeadSeed lead) {
+    final String? source = lead.source;
+    if (source == null || source.trim().isEmpty) return 'Direct';
+    return source.trim();
+  }
+
+  /// The lead row as the ad-preview sheet takes it — the same facts the CRM card
+  /// is already showing for this lead.
+  static Map<String, dynamic> _leadRow(LeadSeed lead) => <String, dynamic>{
+    'id': lead.id,
+    'name': lead.name,
+    'phone': lead.phone,
+    'pipeline_stage': lead.stage,
+    'source': lead.source,
+    if (lead.createdAt != null) 'created_at': lead.createdAt!.toIso8601String(),
+  };
 
   static bool _isClosed(String stage) {
     final String s = stage.toLowerCase();
@@ -597,6 +955,9 @@ class _LeadCard extends StatelessWidget {
     required this.onVoip,
     required this.onDelete,
     required this.onFollowup,
+    required this.onHistory,
+    required this.onCallFeedback,
+    required this.onAdPreview,
   });
 
   final LeadSeed lead;
@@ -604,6 +965,9 @@ class _LeadCard extends StatelessWidget {
   final VoidCallback onVoip;
   final VoidCallback onDelete;
   final VoidCallback onFollowup;
+  final VoidCallback onHistory;
+  final VoidCallback onCallFeedback;
+  final VoidCallback onAdPreview;
 
   static String _digits(String? phone) =>
       (phone ?? '').replaceAll(RegExp(r'[^0-9+]'), '');
@@ -656,8 +1020,6 @@ class _LeadCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        const SizedBox(width: NoboSpace.sm),
-                        _WarmPill(score: _warmth(lead)),
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -684,7 +1046,7 @@ class _LeadCard extends StatelessWidget {
                 label: 'History',
                 icon: Icons.history_rounded,
                 tint: c.accent,
-                onTap: () => context.push(Routes.lead(lead.id)),
+                onTap: onHistory,
               ),
               _SoftPill(
                 label: 'Followup',
@@ -707,8 +1069,13 @@ class _LeadCard extends StatelessWidget {
               PwaIconCircle(
                 icon: Icons.call_rounded,
                 tint: c.primary,
-                onTap: dial.isEmpty ? null : () => _launch('tel:$dial'),
-                tooltip: 'Call',
+                onTap: dial.isEmpty
+                    ? null
+                    : () {
+                        unawaited(_launch('tel:$dial'));
+                        onCallFeedback();
+                      },
+                tooltip: 'Call lead & log outcome',
               ),
               const SizedBox(width: NoboSpace.sm),
               if (canVoip) ...<Widget>[
@@ -764,27 +1131,35 @@ class _LeadCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: NoboSpace.md),
-          Row(
-            children: <Widget>[
-              Icon(Icons.sell_rounded, size: 12, color: c.danger),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(
-                  <String>[
-                    'Leads',
-                    if (lead.source != null) lead.source!,
-                    if (lead.createdAt != null) fullDate(lead.createdAt!),
-                  ].join(' | '),
-                  style: NoboType.caption.copyWith(
-                    color: c.inkSecondary,
-                    fontSize: 11.5,
+          GestureDetector(
+            onTap: onAdPreview,
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              children: <Widget>[
+                Icon(Icons.sell_rounded, size: 12, color: c.danger),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    <String>[
+                      'Leads',
+                      if (lead.source != null) lead.source!,
+                      if (lead.createdAt != null) fullDate(lead.createdAt!),
+                    ].join(' | '),
+                    style: NoboType.caption.copyWith(
+                      color: c.inkSecondary,
+                      fontSize: 11.5,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              Icon(Icons.visibility_outlined, size: 13, color: c.inkTertiary),
-            ],
+                Icon(
+                  Icons.visibility_outlined,
+                  size: 13,
+                  color: c.inkTertiary,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: NoboSpace.md),
           Row(
@@ -834,52 +1209,6 @@ class _LeadCard extends StatelessWidget {
                   ),
                 ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// The web app shows a numeric warmth score. Derived here from the signals the
-  /// client actually holds (stage progress, call outcomes, attempts).
-  static int _warmth(LeadSeed l) {
-    int score = 25;
-    final String s = l.stage.toLowerCase();
-    if (s.contains('meeting') || s.contains('negotiat')) score += 30;
-    if (s.contains('proposal') || s.contains('qualified')) score += 20;
-    if (s.contains('contact')) score += 10;
-    if (l.lastCallStatus == 'CONNECTED') score += 10;
-    score += l.dnp.clamp(0, 3) * 2;
-    return score.clamp(0, 100);
-  }
-}
-
-class _WarmPill extends StatelessWidget {
-  const _WarmPill({required this.score});
-
-  final int score;
-
-  @override
-  Widget build(BuildContext context) {
-    final NoboColors c = context.nobo;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: c.cautionWash,
-        borderRadius: NoboRadius.rPill,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(Icons.bolt_rounded, size: 11, color: c.caution),
-          const SizedBox(width: 3),
-          Text(
-            '$score Warm',
-            style: NoboType.caption.copyWith(
-              color: c.caution,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-            ),
           ),
         ],
       ),

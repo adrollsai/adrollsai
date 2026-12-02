@@ -21,6 +21,7 @@ class NoboProject {
     required this.metaCampaignStatus,
     required this.autoGenerate,
     required this.showOnLandingPage,
+    this.tags = const <String>[],
   });
 
   final String id;
@@ -36,6 +37,10 @@ class NoboProject {
   final String? metaCampaignStatus;
   final bool autoGenerate;
   final bool showOnLandingPage;
+
+  /// Assets page groups by them, so they are part of the model rather than an
+  /// afterthought.
+  final List<String> tags;
 
   /// Cover image: explicit cover first, then the first gallery image.
   String? get coverUrl {
@@ -73,6 +78,9 @@ class NoboProject {
       metaCampaignStatus: jStr(json['meta_campaign_status']),
       autoGenerate: jBool(json['auto_generate']),
       showOnLandingPage: jBool(json['show_on_landing_page'], fallback: true),
+      // 	ags is a text[] on properties; read defensively because older rows
+      // predate it and PostgREST returns null rather than an empty array.
+      tags: jListStrs(json['tags']),
     );
   }
 }
