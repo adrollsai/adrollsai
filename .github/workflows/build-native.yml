@@ -25,6 +25,10 @@ name: Build native apps
 #   NOBO_SUPABASE_URL       e.g. https://<ref>.supabase.co
 #   NOBO_SUPABASE_ANON_KEY  the publishable/anon key (public by design)
 #   NOBO_API_BASE_URL       e.g. https://app.nobogent.com
+#
+# Android is deliberately NOT built here: the APK is produced locally by
+# lutter build apk and there is no reason to spend CI minutes on it. This
+# workflow exists for the one thing this machine cannot do, which is iOS.
 
 on:
   workflow_dispatch:
@@ -69,7 +73,7 @@ jobs:
   ios:
     name: iOS (unsigned .ipa)
     needs: checks
-    runs-on: macos-14
+    runs-on: macos-latest
     defaults:
       run:
         working-directory: mobile
@@ -115,42 +119,5 @@ jobs:
         with:
           name: ios-unsigned-ipa
           path: mobile/Runner-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 14
-
-  android:
-    name: Android (release apk)
-    needs: checks
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - run: flutter pub get
-
-      - name: Build release APK
-        run: |
-          flutter build apk --release \
-            --dart-define=NOBO_SUPABASE_URL='${{ secrets.NOBO_SUPABASE_URL }}' \
-            --dart-define=NOBO_SUPABASE_ANON_KEY='${{ secrets.NOBO_SUPABASE_ANON_KEY }}' \
-            --dart-define=NOBO_API_BASE_URL='${{ secrets.NOBO_API_BASE_URL }}'
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-release-apk
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
