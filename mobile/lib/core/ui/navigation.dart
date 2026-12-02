@@ -163,15 +163,11 @@ const List<NoboDestination> noboDestinations = <NoboDestination>[
 /// Everything that moved into the Account drawer, in a working order rather than
 /// the web app's bar order: the surfaces an owner uses weekly first, the
 /// administration after.
+///
+/// The CEO row is gone from here at the owner's request (2 Dec), matching the web
+/// app: the business-level view did not earn a permanent slot. The /ceo route still
+/// exists and still works — it is simply not advertised in the drawer.
 const List<NoboDestination> accountDrawerDestinations = <NoboDestination>[
-  NoboDestination(
-    label: 'CEO',
-    route: '/ceo',
-    icon: Icons.workspace_premium_outlined,
-    iconSelected: Icons.workspace_premium_rounded,
-    branchIndex: 2,
-    description: 'The business view: spend, results, what needs you',
-  ),
   NoboDestination(
     label: 'Creation',
     route: '/creation',

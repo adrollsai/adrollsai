@@ -1,6 +1,6 @@
 'use client'
 
-import { LayoutGrid, Grid3X3, User, Zap, Users, Share2, Rss, Shield, Globe, MessageCircle, BarChart2, Layers, Bot, Sparkles, Crown } from 'lucide-react'
+import { LayoutGrid, Grid3X3, User, Zap, Users, Share2, Rss, Shield, Globe, MessageCircle, BarChart2, Layers, Bot, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -113,10 +113,11 @@ export default function BottomNav() {
   const allNavItems = [
     { name: 'Analytics', icon: BarChart2, path: '/dashboard/analytics' },
     { name: 'Nobo AI', icon: Bot, path: '/dashboard/agent' },
-    // The CEO tab had no navigation entry at all: it could only be reached from a push
-    // notification or a link inside the agent. It is the business-level view of the same
-    // work, so it sits next to the agent rather than buried.
-    { name: 'CEO', icon: Crown, path: '/dashboard/ceo' },
+    // The CEO tab is gone from the navigation at the owner's request (2 Dec): the business-level
+    // view of the same work did not earn a permanent slot next to the agent, and on a phone-width
+    // bar it pushed Ads and Creation further out of reach. The route (/dashboard/ceo) and its
+    // loaders still exist and still work — they are simply not advertised in the bar, the same
+    // treatment the GBP Suite and GBP Audit tabs already get.
     { name: 'Catalog', icon: LayoutGrid, path: '/dashboard' },
     // { name: 'Feed', icon: Rss, path: '/dashboard/feed' },
     // Creation is its own tab again, at the owner's request: the pipeline view is where they work,
