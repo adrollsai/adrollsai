@@ -29,8 +29,18 @@ Future<T?> showNoboSheet<T>({
     useSafeArea: true,
     builder: (BuildContext ctx) {
       final double topInset = MediaQuery.paddingOf(ctx).top;
+      // The keyboard is part of the space this sheet has to fit into. It was not
+      // subtracted here, so a sheet containing a text field kept its full height
+      // underneath the keyboard and overflowed its own content box — reported as
+      // "BOTTOM OVERFLOWED BY 137 PIXELS" on the Sales-rep picker, and 122px on
+      // the same sheet once the list itself was shrunk. Every sheet in the app
+      // goes through this function, so this is the one place to get it right.
+      final double keyboard = MediaQuery.viewInsetsOf(ctx).bottom;
       final double maxHeight =
-          MediaQuery.sizeOf(ctx).height - topInset - (expand ? 8 : 48);
+          MediaQuery.sizeOf(ctx).height -
+          topInset -
+          keyboard -
+          (expand ? 8 : 48);
 
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),

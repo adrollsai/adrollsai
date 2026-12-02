@@ -410,10 +410,16 @@ class _SelectSheetState<T> extends State<_SelectSheet<T>> {
   Widget build(BuildContext context) {
     final NoboColors c = context.nobo;
     final List<SelectOption<T>> shown = _filtered;
-    final double listHeight = (MediaQuery.sizeOf(context).height * 0.45).clamp(
-      200.0,
-      460.0,
-    );
+    // The list is a fraction of the space actually left, not of the whole screen.
+    // It used to be 45% of the screen height, which was fine until the keyboard
+    // opened: the inset took ~40% of the screen and the sheet then overflowed its
+    // content box by the difference (reported at 137px on a Galaxy S22). Sizing
+    // against `height - keyboard` makes the list shrink as the keyboard rises,
+    // which is what the search field needs in order to stay visible.
+    final double keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final double available =
+        MediaQuery.sizeOf(context).height - keyboard - NoboSpace.xxl;
+    final double listHeight = (available * 0.45).clamp(120.0, 460.0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,

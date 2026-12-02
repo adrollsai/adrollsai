@@ -168,25 +168,67 @@ class WorkspaceRepository {
   /// CRM while the totals on screen claimed to be complete. That is the worst
   /// kind of bug in a CRM: the owner cannot tell which leads are missing.
   ///
-  /// So this pages with `.range()` until a short page comes back. [maxLeads] is a
-  /// runaway guard, not a product limit: no workspace should ever reach it, and
-  /// if one does the app would rather load 20,000 rows than hang.
+  /// So this pages with `.range()`. [maxLeads] is a runaway guard, not a product
+  /// limit.
+  ///
+  /// ## Why the pages are fetched concurrently
+  ///
+  /// The first version awaited each page in turn, which for a real workspace is
+  /// the difference between a tab opening and a tab appearing broken: Blue Square
+  /// Infra has 16,501 leads, i.e. 17 sequential round-trips before Analytics or
+  /// CRM had a single number to draw. Sequential pages made that 17 × latency.
+  ///
+  /// Pages are now requested in small concurrent batches, so the cost is roughly
+  /// `ceil(pages / batch) × latency` instead of `pages × latency`. The batch is
+  /// deliberately small (4): the point is to overlap latency, not to open 17
+  /// sockets against PostgREST and get rate-limited.
+  ///
+  /// The projection matters as much as the batching. This used to `.select()`
+  /// every column on the table — around 48 of them — and only ~20 are read by
+  /// [NoboLead.fromJson]. Columns are named explicitly below; adding a field to
+  /// the model means adding it here too, which is the failure mode to watch for.
   Future<List<NoboLead>> leads({int maxLeads = 20000}) async {
     try {
+      const String columns =
+          'id, name, phone, email, pipeline_stage, status, source, ad_name, '
+          'notes, created_at, next_followup, property_id, value, budget, '
+          'priority_status, voice_call_status, voice_call_summary, assigned_to, '
+          'last_call_at, last_call_status, dnp_count';
       const int pageSize = 1000;
+      const int concurrentPages = 4;
       final String uid = _uid;
       final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
-      int from = 0;
-      while (rows.length < maxLeads) {
-        final List<Map<String, dynamic>> page = await _db
+
+      Future<List<Map<String, dynamic>>> page(int index) {
+        final int from = index * pageSize;
+        return _db
             .from('leads')
-            .select()
+            .select(columns)
             .eq('user_id', uid)
+            // A stable secondary key: `created_at` alone has ties (bulk imports
+            // insert whole batches in one statement), and ties across `.range()`
+            // boundaries silently duplicate or drop rows.
             .order('created_at', ascending: false)
+            .order('id', ascending: true)
             .range(from, from + pageSize - 1);
-        rows.addAll(page);
-        if (page.length < pageSize) break;
-        from += pageSize;
+      }
+
+      int batchStart = 0;
+      bool done = false;
+      while (!done && rows.length < maxLeads) {
+        final List<List<Map<String, dynamic>>> pages = await Future.wait(
+          <Future<List<Map<String, dynamic>>>>[
+            for (int i = 0; i < concurrentPages; i++) page(batchStart + i),
+          ],
+        );
+        for (final List<Map<String, dynamic>> p in pages) {
+          rows.addAll(p);
+          if (p.length < pageSize) {
+            done = true;
+            break;
+          }
+        }
+        batchStart += concurrentPages;
       }
       return rows.map(NoboLead.fromJson).toList(growable: false);
     } catch (e) {
