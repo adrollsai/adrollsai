@@ -1,20 +1,33 @@
 import { META_GRAPH_URL } from '@/lib/ads/graph-version'
 import { NextResponse } from 'next/server'
-import { createClient } from '@/utils/supabase/server'
+import { requireUser, serviceAdmin } from '@/utils/route-auth'
 import { logToFile } from '@/utils/logger'
 
 const FB_GRAPH_URL = META_GRAPH_URL
 
 export async function GET(request: Request) {
-  const supabase = await createClient()
-  
-  // 1. Auth Check
-  const { data: { user } } = await supabase.auth.getUser()
+  /**
+   * WHO IS READING, AND CAN THEY READ AT ALL?
+   *
+   * This route authenticated from the cookie only, so the native app and the agent — both of
+   * which can present nothing but a Bearer token — got a flat 401 on the one call the Ads
+   * screen is built on. Measured 2 Dec: the app's ads page rendered empty while all 41
+   * campaigns sat on the account, and the agent could not read back a single campaign id.
+   *
+   * `requireUser` resolves the session cookie first and a verified Bearer token second, so
+   * both callers now reach the same code. The profile reads below are scoped by an id that
+   * comes from that resolved caller, never from the request, which is why the service client
+   * is safe here: it is more privileged, not less scoped.
+   */
+  const caller = await requireUser(request)
 
-  if (!user) {
-    logToFile("[Campaigns API] Unauthorized - No user session");
+  if (!caller) {
+    logToFile("[Campaigns API] Unauthorized - no session cookie and no valid Bearer token");
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
+
+  const user = { id: caller.id, email: caller.email }
+  const supabase = serviceAdmin()
 
   // 2. Get Credentials & Query Parameters
   const url = new URL(request.url)

@@ -436,6 +436,25 @@ Output ONLY a raw JSON object matching this structure (no markdown wrappers like
 
     logToFile("=== CREATING CAMPAIGN JOB ===", { userId: user.id, targetUserId });
 
+    /**
+     * MAY THIS LAUNCH BE ARMED?
+     *
+     * The processor has honoured `status: 'PAUSED'` at all three levels for a while, but this
+     * route's payload is an allow-list and never carried it — so "create it paused" was
+     * unreachable from here, and an agent asked to stage a funnel had to stop rather than
+     * spend. Measured in the 2 Dec run log.
+     *
+     * An unrecognised value is refused instead of defaulting to ACTIVE: a typo must not
+     * become a live campaign.
+     */
+    const { resolveLaunchStatusFromBody } = await import('@/lib/ads/launch-status');
+    const launch = resolveLaunchStatusFromBody(data, 'ACTIVE');
+    if (launch.rejection) {
+        logToFile('[LaunchCampaign] Refusing launch status:', launch.rejection);
+        return NextResponse.json({ error: launch.rejection }, { status: 400 });
+    }
+    logToFile(`[LaunchCampaign] Launch status resolved to ${launch.status} (stated: ${launch.stated})`);
+
     // --- CREATE JOB ---
     const jobPayload = {
         facebookToken,
@@ -466,6 +485,8 @@ Output ONLY a raw JSON object matching this structure (no markdown wrappers like
         contactNumber: (effectiveCampaignType === 'whatsapp_chat' ? (data.whatsappNumber || targetProfile?.whatsapp_phone_number) : null) || data.contact_number || targetProfile?.contact_number || "",
         businessInfo: targetProfile?.business_info || targetProfile?.bio || "",
         missionStatement: targetProfile?.mission_statement || "",
+        /** The launch state, honoured by utils/campaign-processor at campaign, ad set and ad. */
+        status: launch.status,
         // The vertical decides the legally required special ad category (HOUSING for
         // property ads, EMPLOYMENT for job ads, ...). It has to travel with the job
         // because the Advantage+ plan is resolved there, and a category that is not
@@ -607,8 +628,12 @@ Output ONLY a raw JSON object matching this structure (no markdown wrappers like
          */
         untracked: untracked || undefined,
         warning: fallbackWarning || undefined,
+        /** Echoed so the caller can state the launch state it asked for, rather than assume it. */
+        startStatus: launch.status,
         message: untracked
             ? 'Launch started. Live progress tracking is unavailable right now — check Meta Ads Manager in a couple of minutes to see the result.'
-            : 'Campaign is being launched in the background. You will be notified when it\'s ready.'
+            : launch.status === 'PAUSED'
+              ? 'Campaign is being created PAUSED in the background. Nothing will spend until you turn it on.'
+              : 'Campaign is being launched in the background. You will be notified when it\'s ready.'
     });
 }

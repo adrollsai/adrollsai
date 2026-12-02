@@ -25,6 +25,7 @@ import {
   normaliseImageRatio,
   type OfferedImageRatio,
 } from '../../../media-ratios';
+import { findUnverifiedClaims as scanForUnverifiedClaims } from './claims';
 
 /**
  * The aspect ratios this app offers for an image.
@@ -191,59 +192,32 @@ export function factsBlock(facts: ImageFacts): string {
 }
 
 /** The facts as plain searchable text, for the claim scan. */
-function factsText(facts: ImageFacts): string {
-  if (!facts) return '';
-  return Object.entries(facts)
-    .map(([key, value]) => `${key.replace(/_/g, ' ')} ${String(value ?? '')}`)
-    .join(' ')
-    .toLowerCase();
-}
 
-/**
- * Number-shaped claims: money, percentages and telephone numbers.
- *
- * These are the three an image model fabricates most often on a poster, and the
- * three a customer would be held to. A house number or "2BHK" is deliberately
- * NOT a claim — it is part of the description and gating on it would refuse
- * almost every real brief.
- */
-const CLAIM_PATTERNS: readonly RegExp[] = [
-  /(?:₹|rs\.?|inr|\$|usd|aed|€|£)\s?[\d,.]+(?:\s?(?:cr|crore|lakh|lac|lacs|k|m|mn|million|thousand))?/gi,
-  /\b\d[\d,.]*\s?%\s?(?:off|discount|down|apy|interest|returns?)?/gi,
-  /\b\d{10,}\b/g,
-];
-
-/** Normalise one claim so "₹1.2 Cr" and "₹1.2CR" compare equal. */
-function normaliseClaim(claim: string): string {
-  return claim.toLowerCase().replace(/[\s,]/g, '').replace(/\.$/, '');
-}
+// ────────────────────────────────────────────────────────────────────────────
+// Claim scanning
+// ────────────────────────────────────────────────────────────────────────────
+//
+// The scan itself lives in ./claims.ts, which tokenises the text and decides what each
+// token IS. The three regular expressions that used to live here matched the "rs" inside
+// "builders," and "developers." and refused honest briefs — measured on a live funnel
+// brief, 4 refusals and 1 of 8 creatives delivered. See that file's header.
+export {
+  scanClaims,
+  factNumbers,
+  auditPromptNumbers,
+  type Claim,
+  type ClaimKind,
+} from './claims';
 
 /**
  * Claims stated in `brief` that `facts` does not support.
  *
- * Empty means the brief is safe to render. A non-empty list is a refusal: the
- * caller must move those numbers into `facts` (having verified them) or drop
- * them from the brief.
+ * Empty means the brief is safe to render. A non-empty list is a refusal: the caller
+ * must move those numbers into `facts` (having verified them) or take them out of the
+ * brief.
  */
 export function findUnverifiedClaims(brief: string, facts: ImageFacts): string[] {
-  const briefText = String(brief ?? '');
-  const supported = normaliseClaim(factsText(facts));
-  const found: string[] = [];
-
-  for (const pattern of CLAIM_PATTERNS) {
-    const re = new RegExp(pattern.source, pattern.flags);
-    for (const match of briefText.matchAll(re)) {
-      const raw = match[0].trim();
-      if (!raw) continue;
-      const needle = normaliseClaim(raw);
-      // The digits alone must appear in the facts; a currency symbol is presentation.
-      const digits = needle.replace(/[^\d.]/g, '');
-      const ok = supported.includes(needle) || (digits.length > 0 && supported.includes(digits));
-      if (!ok && !found.includes(raw)) found.push(raw);
-    }
-  }
-
-  return found;
+  return scanForUnverifiedClaims(brief, facts ?? null);
 }
 
 /** Throws `InventedFactError` when the brief asserts something the facts do not support. */

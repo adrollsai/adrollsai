@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { META_GRAPH_URL } from '@/lib/ads/graph-version'
-import { createClient } from '@/utils/supabase/server';
 import { callGemini } from '@/utils/external-apis';
 import { checkLimitAndIncrement, refundLimit } from '@/utils/subscription-server';
 import { ensureWabaSubscribed } from '@/utils/meta-subscription';
@@ -30,22 +29,42 @@ export async function POST(request: Request) {
             process.env.SUPABASE_SERVICE_ROLE_KEY!
         );
 
-        let user: any = null;
-        const mockUserHeader = request.headers.get('X-Mock-User');
-        if (mockUserHeader && !process.env.VERCEL) {
-            user = { id: mockUserHeader };
+        /**
+         * WHO IS CALLING, AND MAY THEY SPEND?
+         *
+         * This was a cookie-only check, so the agent's sandbox — which can present nothing but
+         * a Bearer token — got a 401 on the retargeting half of a funnel it was asked to build
+         * (measured 2 Dec). It is a SPEND route, so opening it to a token is not just an auth
+         * change: a Bearer caller must carry an approval a human granted, exactly like
+         * `/api/meta-ads/launch-campaign` already required. A browser session is a person
+         * clicking Launch, and that click is the consent.
+         */
+        const { resolveActionCaller, requireApprovalFor } = await import('@/lib/agent/engine/approval-guard');
+
+        let actionAuth: { userId: string; via: 'cookie' | 'bearer' } | null = null;
+        const mockHeader = request.headers.get('X-Mock-User');
+        if (mockHeader && !process.env.VERCEL) {
+            actionAuth = { userId: mockHeader, via: 'cookie' };
         } else {
-            const clientSupabase = await createClient();
-            const { data: { user: authUser } } = await clientSupabase.auth.getUser();
-            user = authUser;
+            actionAuth = await resolveActionCaller(request, supabaseAdmin);
         }
 
-        if (!user) {
+        if (!actionAuth) {
             return NextResponse.json(
-                { error: 'Unauthorized' }, 
+                { error: 'Unauthorized' },
                 { status: 401 }
             );
         }
+
+        const approval = await requireApprovalFor(supabaseAdmin, actionAuth, 'ad_spend');
+        if (!approval.ok) {
+            return NextResponse.json(
+                { error: approval.reason, approvalRequired: true, actionType: 'ad_spend' },
+                { status: 403 },
+            );
+        }
+
+        const user: any = { id: actionAuth.userId };
 
         // --- 0. Resolve Target User ID ---
         const url = new URL(request.url);
@@ -119,6 +138,24 @@ export async function POST(request: Request) {
         .select('facebook_token, ad_account_id, selected_page_id, custom_domain, business_name, contact_number, currency, pixel_id, logo_url, business_info, mission_statement, industry, whatsapp_waba_id, whatsapp_access_token')
         .eq('id', targetUserId)
         .single();
+
+    /**
+     * MAY THIS RETARGETING LAUNCH BE ARMED?
+     *
+     * This route hardcoded ACTIVE for the campaign, the ad set and the ad, so a
+     * retargeting funnel could never be staged — it went live the moment it succeeded. Every
+     * other launch surface can be paused; this one had no way to say so, which made
+     * "create it paused and let me look first" impossible for exactly the campaign that
+     * targets people who already visited the page.
+     *
+     * An unrecognised value is refused rather than defaulting to ACTIVE.
+     */
+    const { resolveLaunchStatusFromBody } = await import('@/lib/ads/launch-status');
+    const launch = resolveLaunchStatusFromBody(data, 'ACTIVE');
+    if (launch.rejection) {
+        return NextResponse.json({ error: launch.rejection }, { status: 400 });
+    }
+    const launchStatus = launch.status;
 
     if (targetProfile) {
         data.facebookToken = data.facebookToken || targetProfile.facebook_token;
@@ -1246,7 +1283,7 @@ export async function POST(request: Request) {
             name: campaignName,
             plan: advantage,
             dailyBudget,
-            status: 'ACTIVE',
+            status: launchStatus,
             accessToken: facebookToken,
         });
 
@@ -1347,7 +1384,7 @@ export async function POST(request: Request) {
                 custom_audiences: targetCustomAudienceIds.map(id => ({ id }))
             },
             start_time: startTime, 
-            status: 'ACTIVE',
+            status: launchStatus,
             access_token: facebookToken,
         };
 
@@ -1473,7 +1510,7 @@ export async function POST(request: Request) {
                 name: `Retargeting AI Ad Variation ${i + 1}`,
                 adset_id: adSetId,
                 creative: { creative_id: creativeData.id },
-                status: 'ACTIVE', 
+                status: launchStatus, 
                 access_token: facebookToken,
             };
 
