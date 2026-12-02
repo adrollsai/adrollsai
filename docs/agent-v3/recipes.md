@@ -755,10 +755,90 @@ to three brakes that are not negotiable:
 - **quiet hours** apply to every timed step;
 - **the account kill switch** (`flow_settings.auto_send = false`) stops them all, even approved ones.
 
-**D. A template that does not exist is the first thing to check, and never a reason to invent one.** Search
-the account's templates first. If the one they named is missing, say so, offer to draft it from their own
-catalogue and submit it to Meta — approval is Meta's clock, not ours — and save the automation **paused**
-rather than pointing at a name that cannot be sent.
+**D. A missing template is a step, not a full stop — you can submit one yourself.**
+
+Search the account's templates first. If the one they want does not exist, **do not stop and do not invent a
+name**: write the copy, submit it, and carry on building the rest of the job.
+
+```
+POST $NOBOGENT_APP_URL/api/whatsapp/templates          (your token works here)
+Authorization: Bearer $SUPABASE_USER_JWT
+{ "name": "daily_report_skyline", "category": "UTILITY",
+  "bodyText": "Daily report: {{1}} leads today, {{2}} spent, {{3}} per lead.",
+  "headerType": "NONE" }
+```
+
+- **Category matters.** A report to the *owner* is `UTILITY`; calling it `MARKETING` gets it rate-limited and
+  charged as promotion. Anything with numbers that change daily MUST use `{{1}}`-style variables — a template
+  body with yesterday's numbers baked in is wrong by tomorrow.
+- **Meta reviews it, not us.** Say plainly: submitted, usually minutes to a few hours, and the automation's
+  first steps will hold at the template until it is approved.
+- **Then keep going.** Save the automation, schedule what can be scheduled, and put the *one* approval in front
+  of the owner covering the whole thing. Stopping at "I cannot find the template" when a submission door exists
+  is the failure this paragraph exists to prevent.
 
 **E. Prove it, do not assume it.** Read back what was saved: the trigger, the node types, the wait lengths.
 Then say which steps will run themselves and which are waiting on a template, a quiet hour, or the owner.
+
+---
+
+## 18. Send the owner a daily report, on a schedule, to their own WhatsApp
+
+**The ask, in the words it actually arrives in:** *"schedule a per-day report on my registered WhatsApp number
+with leads per employee, Meta ad fund deducted, remaining fund, total leads that day, and the per-lead cost —
+and count only Facebook Ads, WhatsApp ads, Magicbricks, manual or fresh leads."*
+
+It is four parts: **the numbers, the filter, the schedule, the delivery.** Do all four in one turn.
+
+**A. The numbers — one query each, never a capped page.**
+
+- Per-employee counts: `leads` with `assigned_to`, grouped by person. PostgREST cannot GROUP BY, so count per
+  person with `Prefer: count=exact` head-counts — one request per person, and `assigned_to IS NULL` counted
+  separately as "unowned".
+- The day's total: head-count of `leads` where `created_at` is inside the day. **Count by when the lead
+  ARRIVED, not `last_activity_at`** — counting by last touch makes a quiet team look busy.
+- Money: the account's own performance loader (`loadAccountPerformance` in
+  `repo/lib/ads/account-performance.ts`) gives spend for the period in two Meta calls. Remaining fund comes from
+  the ad account's own state (spend cap, amount owed); if there is no cap, **say "no cap set"** rather than
+  inventing a balance.
+- Per-lead cost: **spend ÷ leads for the same window, same filter.** Two different windows is the classic way to
+  produce a number nobody can trust.
+
+**B. The source filter, exactly as asked.**
+
+`Facebook Ads`, `WhatsApp Ad`/`whatsapp_whatsapp_ad`, `Magicbricks`, `Manual`, and fresh leads (no source yet,
+or created inside the window). `source` holds these strings but not uniformly, so read the distinct values once
+and match case-insensitively. Exclude `CSV Import` **only if the owner said so** — say which you excluded and why,
+because a report that silently drops 774 imported leads is worse than no report.
+
+**C. The schedule — one approval, then it runs itself.**
+
+```
+POST $NOBOGENT_APP_URL/api/agent/routines         (your token)
+{ "title": "Daily report to the owner", "cadence": "daily", "atLocal": "20:30",
+  "timezone": "Asia/Kolkata", "prompt": "<the exact report prompt you just ran>" }
+```
+
+Then `ask` for approval with actionType `create_routine` and actionId `flow:<routine id>` — a standing
+schedule is a standing spend, so it needs one "yes", and after that its steps run themselves (approved
+templates only, quiet hours respected, account kill switch respected).
+
+**D. The delivery — this is where most attempts die, so handle it instead of reporting it.**
+
+A scheduled message to the owner's own number is **outside the 24-hour window**, so free text is refused. It
+needs a template, which means:
+
+1. **Search first** — an account often already has a utility template that will do.
+2. **If none fits, write one and submit it** with `POST /api/whatsapp/templates` (see recipe 17, step D). A
+   report is `UTILITY`, and its numbers are `{{1}}`, `{{2}}`, `{{3}}` variables — never baked in.
+3. **Tell the owner the truth about timing**: submitted, pending Meta's review, and the first few days may fall
+   back to email or a chat message until it clears.
+4. Meanwhile deliver the same report by the route that works today — email through the app's own sender — so
+   nobody waits on Meta to be told how their day went.
+
+**E. What makes this succeed or fail.** The numbers are arithmetic; the failure mode is the *last mile*. A report
+that says "I could not do this because there is no approved template" when a submission door exists is the exact
+behaviour this recipe replaces.
+
+**Don't:** count by last touch; mix windows in the per-lead cost; invent a remaining fund; bake daily numbers into
+a template body; or stop because a template needs submitting.
