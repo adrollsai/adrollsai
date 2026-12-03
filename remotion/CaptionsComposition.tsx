@@ -114,13 +114,32 @@ export const CaptionsComposition: React.FC<CaptionsCompositionProps> = ({
         videoUrl.includes('quickdraw')
     ));
 
-    // Scene timing partition (within originalDurationInFrames = 780 frames / 26s)
-    // When video is present:
-    // Scene 1: AI Motion Video (0 - 240 frames = 0 - 8s)
-    // Scene 2: Property Architectural Hero (240 - 510 frames = 8 - 17s)
-    // Scene 3: AI Generated Ad Creative (510 - 780 frames = 17 - 26s)
-    const videoSceneEnd = 240;
-    const propertySceneEnd = 510;
+    /*
+     * SCENE TIMING.
+     *
+     * These three boundaries were hardcoded for one composition — 780 frames / 26 s — where the
+     * source is an IMAGE slideshow:
+     *
+     *   Scene 1: 0-240 (0-8s)    AI motion video
+     *   Scene 2: 240-510 (8-17s) property hero
+     *   Scene 3: 510-780 (17-26s) creative showcase
+     *
+     * Measured 3 Dec 2026 on a real 61-second render: the video appeared for exactly 8 seconds and
+     * then the picture went black and the sound stopped, while the captions kept playing. Nothing
+     * was corrupt — frame 240 is 8 s at 30 fps, so the composition did precisely what these numbers
+     * say: it faded the source video out and handed the rest of the timeline to Scenes 2 and 3,
+     * which draw on `backgroundColor: '#020617'` and only escape that colour if a property or
+     * creative IMAGE was supplied. On a captioned video there is no such image, so the remainder of
+     * the clip rendered as black with captions floating on it. The `<Video>` element had also
+     * unmounted, which is why it went quiet at the same instant.
+     *
+     * So when the source IS a real video, the video owns the timeline: it runs to the end of the
+     * composition and the two image scenes collapse. The three-way split still applies to the
+     * image-led case it was written for.
+     */
+    const videoLed = hasVideo;
+    const videoSceneEnd = videoLed ? originalDurationInFrames : 240;
+    const propertySceneEnd = videoLed ? originalDurationInFrames : 510;
     const midFrame = Math.floor(originalDurationInFrames / 2);
 
     // Current scene determinations
@@ -133,27 +152,49 @@ export const CaptionsComposition: React.FC<CaptionsCompositionProps> = ({
         : (frame >= midFrame);
     const activeImage = isCreativeScene ? creativeShowcaseImage : propertyHeroImage;
 
-    // Crossfade opacity calculations
-    const videoOpacity = hasVideo
-        ? interpolate(frame, [videoSceneEnd - 15, videoSceneEnd], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-        : 0;
+    // Crossfade opacity calculations.
+    //
+    // When the video owns the timeline there is nothing to crossfade TO: the video holds at full
+    // opacity to the final frame and the outro takes over, instead of fading to a scene that has no
+    // image to show.
+    const videoOpacity = !hasVideo
+        ? 0
+        : videoLed
+          ? 1
+          : interpolate(frame, [videoSceneEnd - 15, videoSceneEnd], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
 
-    const propertySceneOpacity = hasVideo
-        ? interpolate(frame, [videoSceneEnd - 15, videoSceneEnd, propertySceneEnd - 15, propertySceneEnd], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-        : interpolate(frame, [midFrame - 15, midFrame], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+    const propertySceneOpacity = !hasVideo
+        ? interpolate(frame, [midFrame - 15, midFrame], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+        : videoLed
+          ? 0
+          : interpolate(frame, [videoSceneEnd - 15, videoSceneEnd, propertySceneEnd - 15, propertySceneEnd], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
 
-    const creativeSceneOpacity = hasVideo
-        ? interpolate(frame, [propertySceneEnd - 15, propertySceneEnd], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-        : interpolate(frame, [midFrame - 15, midFrame], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+    const creativeSceneOpacity = !hasVideo
+        ? interpolate(frame, [midFrame - 15, midFrame], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+        : videoLed
+          ? 0
+          : interpolate(frame, [propertySceneEnd - 15, propertySceneEnd], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
 
-    // Smooth Ken Burns camera motion
-    const kenBurnsScale = isCreativeScene
-        ? interpolate(frame, [hasVideo ? propertySceneEnd : midFrame, originalDurationInFrames], [1.02, 1.14], { extrapolateRight: 'clamp' })
-        : interpolate(frame, [hasVideo ? videoSceneEnd : 0, hasVideo ? propertySceneEnd : midFrame], [1.03, 1.15], { extrapolateRight: 'clamp' });
+    /*
+     * Smooth Ken Burns camera motion.
+     *
+     * Skipped entirely when the video owns the timeline, for two reasons: a real video should not
+     * be pushed around by a synthetic drift, and every boundary above then equals
+     * `originalDurationInFrames`, which makes an `interpolate` range collapse to a single value —
+     * Remotion throws `inputRange must be strictly monotonically increasing but got [1830,1830]`
+     * and the whole render dies. Caught by rendering real frames, not by typechecking.
+     */
+    const kenBurnsScale = videoLed
+        ? 1
+        : isCreativeScene
+          ? interpolate(frame, [hasVideo ? propertySceneEnd : midFrame, originalDurationInFrames], [1.02, 1.14], { extrapolateRight: 'clamp' })
+          : interpolate(frame, [hasVideo ? videoSceneEnd : 0, hasVideo ? propertySceneEnd : midFrame], [1.03, 1.15], { extrapolateRight: 'clamp' });
 
-    const kenBurnsY = isCreativeScene
-        ? interpolate(frame, [hasVideo ? propertySceneEnd : midFrame, originalDurationInFrames], [8, -12], { extrapolateRight: 'clamp' })
-        : interpolate(frame, [hasVideo ? videoSceneEnd : 0, hasVideo ? propertySceneEnd : midFrame], [0, -22], { extrapolateRight: 'clamp' });
+    const kenBurnsY = videoLed
+        ? 0
+        : isCreativeScene
+          ? interpolate(frame, [hasVideo ? propertySceneEnd : midFrame, originalDurationInFrames], [8, -12], { extrapolateRight: 'clamp' })
+          : interpolate(frame, [hasVideo ? videoSceneEnd : 0, hasVideo ? propertySceneEnd : midFrame], [0, -22], { extrapolateRight: 'clamp' });
 
     // Active visual effects calculations
     const activeZoom = effects.find(eff => eff.type === 'zoom' && frame >= eff.start * fps && frame < eff.end * fps);
@@ -229,8 +270,10 @@ export const CaptionsComposition: React.FC<CaptionsCompositionProps> = ({
                     </div>
                 )}
 
-                {/* Scene 2 & 3: Cinematic Property Hero & AI Creative Showcase */}
-                {(!hasVideo || frame >= videoSceneEnd - 15) && (
+                {/* Scene 2 & 3: Cinematic Property Hero & AI Creative Showcase.
+                    Never rendered when the video owns the timeline: there is no image scene to hand
+                    over to, and drawing this behind the video is what produced the black frames. */}
+                {(!hasVideo || (!videoLed && frame >= videoSceneEnd - 15)) && (
                     <div style={{ 
                         width: '100%', 
                         height: '100%', 
