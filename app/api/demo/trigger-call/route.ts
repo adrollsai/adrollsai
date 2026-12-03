@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { triggerVobizOutboundCall } from '@/utils/vobiz-helper';
+import { triggerSarvamOutboundCall } from '@/lib/voice/sarvam/dial';
+import { normaliseLanguage } from '@/lib/voice/sarvam/config';
 
 const supabaseAdmin = createSupabaseAdmin(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -24,7 +26,8 @@ export async function POST(req: Request) {
             projectPrice = 'Starting ₹1.85 Cr',
             location = 'Prime Corridor',
             language = 'hinglish',
-            voiceName = 'Charon'
+            voiceName = 'Charon',
+            engine = 'gemini'
         } = body;
 
         if (!prospectPhone || typeof prospectPhone !== 'string' || prospectPhone.trim().length < 8) {
@@ -179,6 +182,54 @@ RULES:
             return NextResponse.json({
                 error: 'Failed to initialize prospect record: ' + (leadErr?.message || 'Unknown')
             }, { status: 500 });
+        }
+
+        /**
+         * THE SECOND DEMO VOICE.
+         *
+         * Same lead, same campaign, same demo protections — only the voice engine differs, and the
+         * call goes out on the platform's own regional line rather than the Bioque virtual number.
+         * The screen describes this closer by which languages it handles, never by what runs it.
+         *
+         * `force: true` because a demo must work without switching the account's engine (that switch
+         * is per-tenant), and `allowAnyRecipient` because a demo is a human pressing call for one
+         * specific prospect, not automated outreach.
+         */
+        if (String(engine).toLowerCase() === 'sarvam') {
+            const regionalRes = await triggerSarvamOutboundCall(supabaseAdmin, {
+                leadId: lead.id,
+                profileId: DEMO_HOST_USER_ID,
+                campaignId: campaign?.id || null,
+                language: normaliseLanguage(language || 'hinglish'),
+                greeting: initialGreeting,
+                objective: customPrompt,
+                allowAnyRecipient: true,
+                force: true,
+            });
+
+            if (!regionalRes.success) {
+                console.error('[Demo AI Call] Regional closer trigger error:', regionalRes.error);
+                await supabaseAdmin
+                    .from('leads')
+                    .update({ voice_call_status: 'failed' })
+                    .eq('id', lead.id);
+
+                return NextResponse.json(
+                    { error: regionalRes.error || 'The agent could not place the demo call.', engine: 'sarvam' },
+                    { status: 502 }
+                );
+            }
+
+            return NextResponse.json({
+                success: true,
+                engine: 'sarvam',
+                leadId: lead.id,
+                attemptId: regionalRes.callSid,
+                callerNumber: null,
+                language,
+                greeting: initialGreeting,
+                message: `Outbound AI call dialled to ${cleanDigits}. The transcript arrives when the call ends.`
+            });
         }
 
         // 5. Dial outbound call via Vobiz telephony

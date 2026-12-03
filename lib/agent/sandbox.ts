@@ -79,6 +79,15 @@ const CACHE_DIR = path.join(process.cwd(), '.nobogent');
 const CACHE_FILE = path.join(CACHE_DIR, 'e2b_sandboxes.json');
 
 /**
+ * Accounts whose box has already been checked for the agent's work in this process.
+ *
+ * One probe per process per account, not per command: the check exists to catch a box that was
+ * replaced under us, and after the first check this process knows the answer for the box it holds.
+ */
+const workRestoreChecked: Set<string> = (globalThis as any).__noboWorkRestoreChecked || new Set<string>();
+(globalThis as any).__noboWorkRestoreChecked = workRestoreChecked;
+
+/**
  * Take a sandbox out of the billing loop while keeping its filesystem.
  *
  * A paused sandbox stops compute billing but retains its state, so the next
@@ -516,6 +525,40 @@ export async function executeInE2BSandbox(options: {
 
   try {
     const sandbox = await getOrCreateSandbox(userId, apiKey, timeoutMs);
+
+    /**
+     * A REPLACED BOX GETS ITS WORK BACK BEFORE ANY COMMAND RUNS.
+     *
+     * The engine restores the agent's files at a turn boundary, which fixes the case that broke a
+     * 28-minute brochure job (the box expired between slices). It does not fix a box that dies
+     * MID-turn: the next command lands on a fresh box, and the work that was in flight is simply
+     * gone. That is what this covers — one probe per process per account, then unpack the last
+     * snapshot if this box has not already had it.
+     *
+     * Deliberately only the WORK, not the checkout: provisioning the repo is a 60-90s operation
+     * that belongs to the turn, and an agent mid-turn can still run its own scripts without it.
+     * The restore is idempotent per box (it leaves a marker inside), so the engine's own call
+     * later in the turn is a no-op rather than a second unpack over newer files.
+     */
+    if (!workRestoreChecked.has(userId)) {
+      workRestoreChecked.add(userId);
+      try {
+        const probe = await sandbox.commands.run('test -f /home/user/.work-restored && echo HAVE || echo LACK', {
+          timeoutMs: 15_000,
+        });
+        if (String(probe.stdout || '').includes('LACK')) {
+          const { restoreIntoBox } = await import('./engine/work-snapshot');
+          await restoreIntoBox(userId, async (command, ms) => {
+            const r = await sandbox.commands.run(command, { timeoutMs: ms });
+            return String(r.stdout ?? '');
+          });
+        }
+      } catch (restoreErr: any) {
+        // Never let recovery break the command it was trying to protect.
+        console.warn(`[E2B Sandbox] work restore skipped: ${String(restoreErr?.message || restoreErr).slice(0, 120)}`);
+      }
+    }
+
     // Write any provided code or assets into the sandbox
     for (const file of files) {
       if (file.path.includes('/')) {

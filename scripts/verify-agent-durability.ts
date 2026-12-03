@@ -102,6 +102,34 @@ check('the restore happens before the turn starts',
 check('the owner is told when work was restored', session.includes('I restored the work you already had'), true);
 check('delivery-now reaches the prompt', session.includes('deliveryNow: wantsImmediateDelivery(prompt)'), true);
 
+// ─── 5. A path is not a delivery, and a replaced box heals itself ─────────
+console.log('\ndelivery and recovery');
+check('the prompt forbids handing over a workspace path',
+  plain.includes('A file in your workspace is not a delivery'), true);
+check('the prompt names the publish tool',
+  plain.includes('sandbox_publish_artifact'), true);
+check('the publish rule survives the deliveryNow block',
+  urgent.includes('A file in your workspace is not a delivery'), true);
+
+const sandboxLib = read('lib/agent/sandbox.ts');
+check('any box that lacks the work restores it before the command runs',
+  sandboxLib.includes('workRestoreChecked') && sandboxLib.includes('restoreIntoBox'), true);
+check('the recovery cannot break the command it protects',
+  sandboxLib.includes('work restore skipped'), true);
+
+console.log('\nsecond demo voice');
+const demoCall = read('app/api/demo/trigger-call/route.ts');
+const demoPage = read('app/demo/page.tsx');
+check('the demo route accepts an engine', demoCall.includes("engine = 'gemini'"), true);
+check('the demo route has the regional closer path',
+  demoCall.includes("=== 'sarvam'") && demoCall.includes('triggerSarvamOutboundCall'), true);
+check('the demo page sends the chosen voice',
+  demoPage.includes("callVoice === 'regional' ? 'sarvam' : 'gemini'"), true);
+check('the demo page offers two closers',
+  demoPage.includes("title: 'Kabir'") && demoPage.includes("title: 'Kabir · Regional'"), true);
+check('neither vendor is named in rendered text',
+  />\s*(Sarvam|Gemini)\s*</i.test(demoPage), false);
+
 console.log(`\n${checked - failed}/${checked} checks passed`);
 if (failed > 0) {
   console.error(`\n${failed} FAILED — a recycled sandbox or an ignored instruction still loses the job.\n`);

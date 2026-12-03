@@ -539,6 +539,15 @@ export default function DemoPage() {
     const [callTimer, setCallTimer] = useState(0);
     const [callSummary, setCallSummary] = useState<string | null>(null);
     const [callerNumber, setCallerNumber] = useState('+917965480539');
+    /**
+     * Which voice answers the demo.
+     *
+     * Two closers, described by what they DO for the prospect, never by what runs underneath:
+     * 'standard' is the established closer on the Bioque virtual line, 'regional' is the
+     * regional-language closer on the platform's own line. The engine id is only ever sent to our
+     * own API.
+     */
+    const [callVoice, setCallVoice] = useState<'standard' | 'regional'>('standard');
 
     // Audio chime helper
     const playChime = (type: 'beep' | 'success' | 'call') => {
@@ -912,7 +921,9 @@ export default function DemoPage() {
                     projectPrice,
                     location,
                     language: callLanguage,
-                    voiceName
+                    voiceName,
+                    // Only our own API sees the engine id; the screen calls it a voice.
+                    engine: callVoice === 'regional' ? 'sarvam' : 'gemini'
                 })
             });
 
@@ -2706,6 +2717,31 @@ export default function DemoPage() {
                                     <div className="p-3.5 rounded-2xl bg-white border border-slate-200 text-xs flex items-center justify-between">
                                         <span className="text-slate-600 font-medium">Destination Number:</span>
                                         <span className="font-mono font-bold text-blue-700">+91 {prospectPhone || '9888626786'}</span>
+                                    </div>
+
+                                    {/* Two closers, chosen by what the prospect hears — never by vendor. */}
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {([
+                                            { id: 'standard' as const, title: 'Kabir', sub: 'Hindi · Hinglish · English' },
+                                            { id: 'regional' as const, title: 'Kabir · Regional', sub: 'Tamil · Telugu · Marathi…' },
+                                        ]).map((v) => (
+                                            <button
+                                                key={v.id}
+                                                type="button"
+                                                onClick={() => setCallVoice(v.id)}
+                                                className={`text-left px-3 py-2 rounded-2xl border transition-all cursor-pointer ${
+                                                    callVoice === v.id
+                                                        ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-300'
+                                                        : 'bg-white border-slate-200 hover:border-slate-300'
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className={`h-1.5 w-1.5 rounded-full ${callVoice === v.id ? 'bg-blue-600' : 'bg-slate-300'}`} />
+                                                    <span className="text-[11px] font-extrabold text-slate-900">{v.title}</span>
+                                                </div>
+                                                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">{v.sub}</div>
+                                            </button>
+                                        ))}
                                     </div>
 
                                     {/* Action Button for Step 4 */}
