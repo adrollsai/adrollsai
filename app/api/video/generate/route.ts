@@ -330,7 +330,22 @@ export async function POST(request: Request) {
                 const { data: userData, error: tokenErr } = await supabaseAdmin.auth.getUser(token);
                 if (!tokenErr && userData?.user) {
                     user = userData.user;
-                    didBearerAuth = true;
+                    /**
+                     * A TOKEN ALONE IS THE AGENT. A TOKEN WITH THE BROWSER'S COOKIE IS THE OWNER.
+                     *
+                     * The Creation tab's fetch helper attaches the session's own access token (it
+                     * serves the native client too, which has no cookie jar), so the owner pressing
+                     * "Approve Voiceover & Generate" was arriving here looking exactly like a script
+                     * and being told to go approve their own click. If the same request also carries
+                     * the browser's Supabase session cookie for this user, a human is present and no
+                     * approval is asked for — approvals exist for the agent, not for the person using
+                     * the product.
+                     */
+                    const { hasBrowserSessionCookie } = await import('@/lib/agent/engine/approval-guard');
+                    didBearerAuth = !hasBrowserSessionCookie(request.headers.get('cookie'), user.id);
+                    if (!didBearerAuth) {
+                        console.log('[Video Generate] Bearer + browser session cookie → treated as a human in the UI; no approval needed.');
+                    }
                 }
             }
         }
@@ -702,8 +717,38 @@ export async function POST(request: Request) {
         }
         
         const descriptionsText = preciseImageMapping.join('\n') || 'No detailed image descriptions provided.';
-        const selectedDuration = body.duration || 30;
-        const requiredClips = Math.max(1, Math.round(selectedDuration / 15));
+        /**
+         * THE PICTURE GROWS TO FIT THE WORDS.
+         *
+         * This was `Math.round(selectedDuration / 15)`, i.e. the clip count came from what the owner
+         * typed and nothing looked at the voiceover at all. When the script produced more speech than
+         * the requested length — a 45s request came back with 57s of narration — the extra words ran
+         * past the end of the video, because there were only three 15-second clips to cover them.
+         *
+         * Now the voiceover is measured and the clip count is planned from it
+         * (lib/media/video-duration-plan.ts): 57s of speech buys four clips = 60s of video, and the
+         * stitcher gives the spare beat to the last shot. Deliberately NOT solved by speeding the
+         * voice up — that was the first attempt and the operator rejected it, correctly.
+         */
+        const { planVideoLength } = await import('@/lib/media/video-duration-plan');
+        let voiceoverSeconds: number | null = null;
+        const incomingAudioUrl = typeof body.audioUrl === 'string' && /^https?:\/\//i.test(body.audioUrl) ? body.audioUrl : null;
+        if (incomingAudioUrl) {
+            try {
+                const { probeAudioUrlSeconds } = await import('@/lib/media/fit-audio');
+                voiceoverSeconds = await probeAudioUrlSeconds(incomingAudioUrl);
+            } catch (probeErr: any) {
+                console.warn('[Video Generate] Could not measure the voiceover; using the requested length:', probeErr?.message);
+            }
+        }
+
+        const lengthPlan = planVideoLength({
+            requestedSeconds: Number(body.duration) || 30,
+            audioSeconds: voiceoverSeconds,
+        });
+        const selectedDuration = lengthPlan.videoSeconds;
+        const requiredClips = lengthPlan.clips;
+        console.log(`[Video Generate] Length plan: ${lengthPlan.reason}`);
 
         if (body.prompts && Array.isArray(body.prompts) && body.prompts.length > 0) {
             console.log(`[Video Generate] Using user-provided custom prompts (length: ${body.prompts.length})`);
@@ -1002,8 +1047,16 @@ Output ONLY the raw final prompt text. Do NOT wrap it in markdown code blocks or
         }
 
         // --- CREDITS CHECK & DEDUCTION ---
-        const totalDurationForCredits = videoModel === 'grok' ? (body.duration || 15) : (prompts.length * 15);
-        const requiredClipCount = Math.max(1, Math.ceil(totalDurationForCredits / 15));
+        /**
+         * Bill for the clips that will actually be generated.
+         *
+         * This read `body.duration` — the length the owner typed — so once the video is extended to
+         * cover a longer voiceover (see the length plan above), a 4-clip render would have been
+         * reserved and charged as 3 clips. `prompts.length` is the number of tasks launched and the
+         * provider bills in 15-second blocks, so it is the only honest figure here.
+         */
+        const requiredClipCount = Math.max(1, prompts.length || Math.ceil((Number(body.duration) || 15) / 15));
+        const totalDurationForCredits = requiredClipCount * 15;
         totalCreditsRequired = requiredClipCount * 50; // 50 credits per 15 sec video (e.g., 45s = 150 credits)
         const { hasEnoughCredits, deductCredits, addCredits } = await import('@/utils/credits');
         const hasCredits = await hasEnoughCredits(supabaseAdmin, targetUserId, totalCreditsRequired);

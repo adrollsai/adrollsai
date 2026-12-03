@@ -128,28 +128,27 @@ export default function CreationPage() {
   const router = useRouter()
   const supabase = createClient()
 
-  // Helper to ensure authenticated requests with Bearer token & automatic refresh
+  /**
+   * Headers for a request from the BROWSER.
+   *
+   * This used to attach `Authorization: Bearer <session token>` to every call. That token is the
+   * native client's credential — the phone has no cookie jar — but on the web it is not needed and
+   * it actively broke the product: the spend/creation gate classifies a bearer caller as the
+   * agent, so the owner pressing "Approve Voiceover & Generate" was told *"This action
+   * (create_asset) has not been approved"* — asked to approve their own click, with no way to do it.
+   *
+   * `utils/supabase/server.ts` documents the contract this restores: *"With no Bearer header —
+   * every browser request — this behaves exactly as before."* The web session is a cookie session
+   * (`createBrowserClient`), the browser sends it automatically on a same-origin fetch, and the
+   * server authenticates from it. So the browser simply does not send a token — and an approval is
+   * only ever demanded of the agent, which has no cookie and cannot pretend to.
+   *
+   * The 401 auto-retry in `authFetch` below still falls back to the token, so a deployment whose
+   * cookie session has gone stale degrades to the old behaviour instead of locking the owner out.
+   */
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.access_token) {
-        return {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        }
-      }
-      const { data: refreshData } = await supabase.auth.refreshSession()
-      if (refreshData?.session?.access_token) {
-        return {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${refreshData.session.access_token}`
-        }
-      }
-    } catch (err) {
-      console.warn('[Creation] Session retrieval error:', err)
-    }
     return { 'Content-Type': 'application/json' }
-  }, [supabase])
+  }, [])
 
   const authFetch = useCallback(async (url: string, options: RequestInit = {}): Promise<Response> => {
     const headers = await getAuthHeaders()
@@ -1256,12 +1255,24 @@ export default function CreationPage() {
                 dialogueText,
                 speakerName: grokVoice,
                 accent: grokAccent,
-                language: videoLanguage
+                language: videoLanguage,
+                // The length the owner actually asked for. Without it the voiceover was simply as
+                // long as the script turned out to be — a 45s request came back at 56s.
+                targetSeconds: selectedDuration
             })
         });
 
         const data = await res.json();
         if (data.error || !data.audioUrl) throw new Error(data.error || 'Voiceover generation failed.');
+
+        if (data.durationSeconds && data.videoAction === 'extended') {
+            toast.info(
+                `The script needs ${Math.round(data.durationSeconds)}s of narration, so your video will be extended to cover it — no words will be cut and the voice is not sped up.`,
+                { duration: 9000 }
+            );
+        } else if (data.durationSeconds && data.fittedToTarget === false && data.warning) {
+            toast.warning(data.warning, { duration: 9000 });
+        }
 
         toast.success("Voiceover generated successfully! 🎙️");
 

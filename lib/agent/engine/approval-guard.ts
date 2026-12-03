@@ -50,6 +50,75 @@ export interface ActionAuth {
   via: 'cookie' | 'bearer';
   /** Only known on the cookie path; used for audit strings, never for authorisation. */
   email?: string | null;
+  /**
+   * True when the request carried BOTH a Bearer token and the browser's own Supabase session
+   * cookie for the same user. Recorded so a refusal can say what it saw.
+   */
+  browserSessionPresent?: boolean;
+}
+
+/**
+ * Does this request carry the browser's own Supabase session cookie, for this user?
+ *
+ * WHY THIS EXISTS — THE BUG IT FIXES (reported 2 Dec 2026)
+ * --------------------------------------------------------
+ * The dashboard's Creation tab used `authFetch`, which attaches
+ * `Authorization: Bearer <session access token>` to every call. So a human clicking
+ * "Approve Voiceover & Generate" arrived as `via: 'bearer'` and the video generator refused them
+ * with *"This action (create_asset) has not been approved"* — the owner being asked to approve
+ * their own button press, with no way to do it. Every gated surface the UI reaches through that
+ * helper had the same defect.
+ *
+ * The reason the bearer is present at all is that the same helper serves the native client, which
+ * has no cookie jar. The reason it is fatal here is the rule added on 2 Dec: "the presence of a
+ * token decides first… Only a request carrying no token at all can be a session." That rule is
+ * right about a token on its own, and wrong about a token that arrives WITH the cookie jar.
+ *
+ * `utils/supabase/server.ts` states the invariant this restores: *"With no Bearer header — every
+ * browser request — this behaves exactly as before. That is the important property: the web app
+ * cannot be affected by this change."* The web app then went and sent one.
+ *
+ * HOW THE TWO ARE TOLD APART
+ * A browser sends `sb-<projectRef>-auth-token` alongside the token, because the client is
+ * `createBrowserClient` (utils/supabase/client.ts) and @supabase/ssr keeps the session in cookies.
+ * The agent sandbox holds a minted token and no cookie jar (`mintScopedToken` uses the magic-link
+ * flow precisely so its token is indistinguishable from a real login — so the token can never be
+ * the discriminator). The cookie is therefore the only honest signal available, and it is checked
+ * here against the token's own user id rather than merely for its presence: a cookie that does not
+ * decode to the same user as the token, or that cannot be decoded at all, is NOT treated as a
+ * browser session.
+ *
+ * RESIDUAL RISK, STATED PLAINLY: this is a raised bar, not a cryptographic proof. Code that
+ * already holds the user's token could hand-craft a matching `sb-…-auth-token` cookie blob. The
+ * durable fix is a separate identity for the agent (its own user row / token audience) so a token
+ * is self-describing; that is a schema change, not a header check, and it is not in this diff.
+ */
+export function hasBrowserSessionCookie(cookieHeader: string | null | undefined, userId: string): boolean {
+  const raw = String(cookieHeader || '');
+  if (!raw || !userId) return false;
+
+  // @supabase/ssr stores the session under `sb-<ref>-auth-token`, chunked as `…-auth-token.0`, `.1`.
+  const matches = raw.match(/(?:^|;\s*)sb-[A-Za-z0-9_-]+-auth-token(?:\.\d+)?=([^;]*)/g);
+  if (!matches || matches.length === 0) return false;
+
+  for (const pair of matches) {
+    const value = decodeURIComponent(pair.slice(pair.indexOf('=') + 1)).trim();
+    if (!value) continue;
+
+    // Format is `base64-<base64url(JSON session)>`. Anything else is not a session we understand,
+    // and an unparseable cookie must fail closed rather than be assumed to be a browser.
+    if (!value.startsWith('base64-')) continue;
+    try {
+      const json = Buffer.from(value.slice('base64-'.length), 'base64url').toString('utf8');
+      // A chunked cookie holds a fragment, not whole JSON — only a complete blob can be trusted.
+      const parsed = JSON.parse(json);
+      const sessionUser = parsed?.user?.id || parsed?.user_id || null;
+      if (sessionUser && String(sessionUser) === String(userId)) return true;
+    } catch {
+      /* a partial chunk or a rotated format: not evidence of a browser session */
+    }
+  }
+  return false;
 }
 
 /** How long a grant stays usable. An approval is a decision about now, not a standing licence. */
@@ -91,7 +160,24 @@ export async function resolveActionCaller(
     try {
       const { data, error } = await supabaseAdmin.auth.getUser(bearer);
       if (error || !data?.user?.id) return null;
-      return { userId: data.user.id, via: 'bearer', email: data.user.email ?? null };
+      const userId = data.user.id;
+
+      /**
+       * APPROVALS ARE FOR THE AGENT. A HUMAN AT A BROWSER IS NEVER ASKED.
+       *
+       * The bearer above may be the browser's own session token, because the dashboard's fetch
+       * helper attaches one for the native client's sake. If the same request also carries the
+       * browser's Supabase session cookie for this user, a human is present and `via` is 'cookie'
+       * — which `requireApprovalFor` waves straight through. Without that cookie the caller is a
+       * script, and only a script needs an approval row.
+       */
+      const browserSessionPresent = hasBrowserSessionCookie(request.headers.get('cookie'), userId);
+      return {
+        userId,
+        via: browserSessionPresent ? 'cookie' : 'bearer',
+        email: data.user.email ?? null,
+        browserSessionPresent,
+      };
     } catch {
       return null;
     }
@@ -104,7 +190,7 @@ export async function resolveActionCaller(
     const {
       data: { user },
     } = await cookieSupabase.auth.getUser();
-    if (user) return { userId: user.id, via: 'cookie', email: user.email ?? null };
+    if (user) return { userId: user.id, via: 'cookie', email: user.email ?? null, browserSessionPresent: true };
   } catch {
     /* no cookie context — anonymous */
   }
@@ -173,6 +259,8 @@ export async function requireApprovalFor(
   caller: ActionAuth,
   actionType: ActionType
 ): Promise<ApprovalCheck> {
+  // A human in the UI is the approval. Only the agent — a token with no browser behind it — has
+  // to ask.
   if (caller.via === 'cookie') return { ok: true };
   return findLiveApproval(supabaseAdmin, caller.userId, actionType);
 }

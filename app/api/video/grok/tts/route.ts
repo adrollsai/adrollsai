@@ -75,7 +75,16 @@ export async function POST(request: Request) {
             accent = "indian",
             language = "hinglish",
             scene,
-            sampleContext
+            sampleContext,
+            /**
+             * How long the video the owner asked for is. Reported back with the measured voiceover
+             * length so the video route can generate enough clips to hold the narration — a 45s
+             * request whose script needs 57s of speech becomes a 60s video, not faster speech.
+             * See lib/media/video-duration-plan.ts.
+             */
+            targetSeconds = null,
+            /** Opt-in only. The default is to lengthen the video, not to hurry the voice. */
+            compressToTarget = false
         } = body;
 
         if (!dialogueText || typeof dialogueText !== 'string' || dialogueText.trim().length === 0) {
@@ -113,16 +122,59 @@ export async function POST(request: Request) {
 
         if (direct.ok) {
             try {
-                const audioUrl = await persistVoiceover(direct.wav, `gemini_direct_${direct.model}`);
+                /**
+                 * MEASURE IT, AND LENGTHEN THE VIDEO RATHER THAN SPEEDING UP THE SPEECH.
+                 *
+                 * The script writer aims for 92% of the video length, but a prompt is a request.
+                 * This reports the length the voiceover actually came out at so the video route can
+                 * generate enough 15-second clips to hold it (`lib/media/video-duration-plan.ts`).
+                 *
+                 * Compressing with `atempo` is still available, but it is now OPT-IN
+                 * (`compressToTarget: true`) instead of the default: the operator's call was that the
+                 * picture should grow to fit the words, not the words be hurried to fit the picture.
+                 */
+                const { probeAudioSeconds, fitAudioToTarget } = await import('@/lib/media/fit-audio');
+                let audioBuffer = direct.wav;
+                let durationSeconds = await probeAudioSeconds(direct.wav, 'wav');
+                let tempoFactor = 1;
+                let fittedToTarget = false;
+                let warning: string | undefined;
+
+                if (compressToTarget === true) {
+                    const fit = await fitAudioToTarget({ buffer: direct.wav, ext: 'wav', targetSeconds });
+                    audioBuffer = fit.buffer;
+                    durationSeconds = fit.durationSeconds;
+                    tempoFactor = fit.tempoFactor;
+                    fittedToTarget = fit.fittedToTarget;
+                    warning = fit.reason;
+                }
+
+                if (durationSeconds && targetSeconds && durationSeconds > targetSeconds + 0.4) {
+                    console.log(
+                        `[Grok TTS API] Voiceover is ${durationSeconds.toFixed(1)}s for a ${targetSeconds}s request — ` +
+                        `the video will be extended to cover it (no speed-up).`
+                    );
+                }
+
+                const audioUrl = await persistVoiceover(audioBuffer, `gemini_direct_${direct.model}`);
                 console.log(
-                    `[Grok TTS API] Direct ${direct.model} voiceover ready in ${Date.now() - directStarted}ms (${direct.wav.length} bytes) — ${audioUrl}`
+                    `[Grok TTS API] Direct ${direct.model} voiceover ready in ${Date.now() - directStarted}ms (${audioBuffer.length} bytes, ${durationSeconds?.toFixed(1) ?? '?'}s) — ${audioUrl}`
                 );
                 return NextResponse.json({
                     success: true,
                     status: 'completed',
                     engine: 'gemini-direct',
                     model: direct.model,
-                    audioUrl
+                    audioUrl,
+                    durationSeconds,
+                    targetSeconds: Number.isFinite(Number(targetSeconds)) && Number(targetSeconds) > 0 ? Number(targetSeconds) : null,
+                    tempoFactor,
+                    fittedToTarget,
+                    // The UI says this instead of warning about the script being too long.
+                    videoAction: durationSeconds && targetSeconds && durationSeconds > targetSeconds + 0.4
+                        ? 'extended'
+                        : 'as-requested',
+                    ...(warning ? { warning } : {})
                 });
             } catch (persistError: any) {
                 // The audio exists but could not be stored. Falling through to Kie would generate (and
@@ -166,6 +218,13 @@ export async function POST(request: Request) {
         let attempts = 0;
         let audioUrl: string | null = null;
         let pollError: string | null = null;
+        /** What the fallback path measured (and possibly re-timed) — reported back to the caller. */
+        let fittedAudio: {
+            durationSeconds: number;
+            tempoFactor: number;
+            fittedToTarget: boolean;
+            warning?: string;
+        } | null = null;
 
         while (attempts < 15) {
             await new Promise(resolve => setTimeout(resolve, 3000));
@@ -180,8 +239,32 @@ export async function POST(request: Request) {
                     const audioRes = await fetch(rawAudioUrl);
                     if (audioRes.ok) {
                         const rawAudioBuffer = Buffer.from(await audioRes.arrayBuffer());
+                        // Same rule as the direct path: measure, and only re-time when the caller
+                        // explicitly asked for it. The video is what grows, not the speech.
+                        const { probeAudioSeconds, fitAudioToTarget } = await import('@/lib/media/fit-audio');
+                        // `Buffer` (not the inferred `Buffer<ArrayBuffer>`) so the re-timed buffer,
+                        // which arrives as `Buffer<ArrayBufferLike>`, is assignable.
+                        let bufferToStore: Buffer = rawAudioBuffer;
+                        let measured = await probeAudioSeconds(rawAudioBuffer, 'bin');
+                        let tempo = 1;
+                        let fits = false;
+                        let warn: string | undefined;
+                        if (compressToTarget === true) {
+                            const fit = await fitAudioToTarget({ buffer: rawAudioBuffer, ext: 'bin', targetSeconds });
+                            bufferToStore = fit.buffer;
+                            measured = fit.durationSeconds;
+                            tempo = fit.tempoFactor;
+                            fits = fit.fittedToTarget;
+                            warn = fit.reason;
+                        }
+                        fittedAudio = {
+                            durationSeconds: measured ?? 0,
+                            tempoFactor: tempo,
+                            fittedToTarget: fits,
+                            ...(warn ? { warning: warn } : {})
+                        };
                         const { ensureMp3AudioBuffer } = await import('@/utils/audio-converter');
-                        const audioBuffer = await ensureMp3AudioBuffer(rawAudioBuffer);
+                        const audioBuffer = await ensureMp3AudioBuffer(bufferToStore);
                         const { r2, R2_BUCKET, R2_PUBLIC_URL } = await import('@/utils/r2');
                         const { PutObjectCommand } = await import('@aws-sdk/client-s3');
                         const r2Key = `voiceover/${Date.now()}_${taskId}.mp3`;
@@ -230,7 +313,8 @@ export async function POST(request: Request) {
             success: true,
             status: 'completed',
             taskId,
-            audioUrl
+            audioUrl,
+            ...(fittedAudio || {})
         });
 
     } catch (err: any) {
