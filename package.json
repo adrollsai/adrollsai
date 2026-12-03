@@ -291,7 +291,8 @@
     "proof:demo-portal": "esbuild scripts/seed-demo-portal.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-seed-portal.mjs --log-level=warning && node --env-file=.env.local .tmp-seed-portal.mjs",
     "proof:demo-images": "esbuild scripts/fill-demo-images.ts --bundle --platform=node --format=esm --packages=external --outfile=.tmp-demo-images.mjs --log-level=warning && node --env-file=.env.local .tmp-demo-images.mjs",
     "verify:fast-lane": "esbuild scripts/verify-fast-lane.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-fastlane.mjs --log-level=warning && node .tmp-verify-fastlane.mjs",
-    "verify:autonomy-recipes": "esbuild scripts/verify-autonomy-recipes.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-autonomy.mjs --log-level=warning && node .tmp-verify-autonomy.mjs"
+    "verify:autonomy-recipes": "esbuild scripts/verify-autonomy-recipes.ts --bundle --platform=node --format=esm --packages=external --alias:@=./ --outfile=.tmp-verify-autonomy.mjs --log-level=warning && node .tmp-verify-autonomy.mjs",
+    "verify:agent-durability": "esbuild scripts/verify-agent-durability.ts --bundle --platform=node --format=cjs --outfile=.tmp-durability.cjs --log-level=warning --external:@/utils/r2 --external:@aws-sdk/client-s3 --external:@aws-sdk/s3-request-presigner && node .tmp-durability.cjs"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.81",

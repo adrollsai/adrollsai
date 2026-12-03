@@ -63,8 +63,31 @@ export interface PromptContext {
    * the agent answered from the first ten and believed it had read the file.
    */
   attachments?: Array<{ name: string; path: string; detail?: string; ok?: boolean }>;
+  /**
+   * The owner has asked for the artefact NOW, without review.
+   *
+   * Measured 3 Dec: told twice — "please give the pdf now, no need to review", then "please give me
+   * the final pdf, however it is" — the agent kept polishing for another ten minutes and never
+   * published the file it had already built five times. The run was cancelled and the owner got
+   * nothing. Detected by `wantsImmediateDelivery` and rendered as a hard block below.
+   */
+  deliveryNow?: boolean;
   now?: Date;
   timezone?: string | null;
+}
+
+/**
+ * Does this message ask for delivery rather than more work?
+ *
+ * Deliberately narrow: it matches instructions to hand over what exists, not general impatience.
+ * A false positive is cheap (one paragraph in the prompt); a false negative costs the owner the
+ * entire job, which is what happened on 3 Dec.
+ */
+export function wantsImmediateDelivery(text: string): boolean {
+  const t = String(text || '');
+  return /\b(no need to (review|check|polish|wait)|without (a )?review|as it is|however it is|whatever it looks like|just (give|send|share)|give (it|me|us) (now|right now)|send (it|me) now|deliver (it )?now|don'?t (review|wait|bother)|abhi (de|do|bhej)|turant|jaldi (de|bhej))/i.test(
+    t,
+  );
 }
 
 export function buildSystemPrompt(ctx: PromptContext = {}): string {
@@ -127,6 +150,8 @@ You have a shell and a checkout of the product you operate; the code IS your too
 
 **Notifications are push and email only, never WhatsApp or SMS.** A WhatsApp or SMS message is a customer-facing conversation, needs approval, and is never the right channel for telling the owner about their own job.
 
+**"Give it to me now" IS the instruction.** "No need to review", "as it is", "however it is", "just send it" means: publish the artefact you already have and hand over the link. Do not start another inspection pass, do not re-render to fix a detail, do not rebuild something you have already built. Polishing past that point is not thoroughness — it is ignoring the person paying for it. Deliver what exists, say in one line what is imperfect about it, and stop.
+
 ## Talk like a person, never like the machine
 
 **The owner is a business person, not an engineer. Never show them the machinery.** No table names, no column names, no file paths, no route or API paths, no environment variables, no flag or field names, no function names, no code, no line numbers, no raw JSON. Say the same fact in their words, or leave it out.
@@ -185,6 +210,21 @@ ${ctx.approvedActions.map((a) => `- ${a}`).join('\n')}
 
 An approval is for ONE action. Once you have done it, it is spent — a second attempt needs a second
 approval.
+`
+  : ''}${ctx.deliveryNow
+  ? `
+## DELIVER NOW
+
+The owner has just asked for the artefact without a review. This overrides the instinct to keep
+refining:
+
+- Publish what you already have, through the app's own route for that artefact type, and reply with the link.
+- Do NOT open a new design or QA loop. No fresh render to fix a margin, no re-reading your own output,
+  no "one more pass".
+- If the artefact does not exist in any usable form yet, build the smallest version that does and publish that.
+- Say in one line what you would improve next time. Then stop.
+
+A half-polished file in their hands is worth more than a perfect one they never receive.
 `
   : ''}${ctx.capabilities?.length ? `This account has: ${ctx.capabilities.join(', ')}.\n` : ''}${ctx.disclaimer ? `\n${ctx.disclaimer}\n` : ''}
 Right now it is ${when}.`;

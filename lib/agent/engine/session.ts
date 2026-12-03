@@ -45,10 +45,11 @@ import { startUsageMeter, settleUsage } from '../usage';
 import { AGENT_MODEL } from '../models';
 import { supabaseApprovalStore } from '../review-gate';
 import { createVerbs } from './verbs';
-import { buildSystemPrompt } from './prompt';
+import { buildSystemPrompt, wantsImmediateDelivery } from './prompt';
 import { parseAttachmentMarkers } from './attachments';
 import { classifyTask, describeTurn, runEngineTurn, type EngineTurnResult, type TaskShape } from './loop';
 import { clearScratch, createE2BExecutor, ensureWorkspace, ensureWorkspaceLayout, provisionWorkspace, stageAttachments } from './e2b-executor';
+import { restoreAgentWork, snapshotAgentWork } from './work-snapshot';
 import { createSee } from './see';
 
 export interface TenantFacts {
@@ -354,6 +355,33 @@ export async function runEngineOnClaimedRun(
       });
       if (provisioned.ok) {
         workspace = await ensureWorkspace(userId);
+
+        /**
+         * A NEW BOX MUST NOT MEAN STARTING OVER.
+         *
+         * This branch is reached when the sandbox expired or was replaced, and until now the agent
+         * woke up in an empty workspace with the job only half done. Measured 3 Dec: a 28-minute
+         * brochure run lost its box before slice 5, and the agent rebuilt the whole document from
+         * scratch — "I need to reconstruct brochure.html from scratch — the sandbox was recycled" —
+         * reinstalling the toolchain and re-fetching fonts on the way. The chat resumed fine; the
+         * work did not, and the work is the point.
+         *
+         * Every finished turn snapshots what the agent authored (see work-snapshot.ts). Here, in
+         * the one place that KNOWS the box is new, we put it back before the first command runs.
+         */
+        if (workspace.ready) {
+          const restored = await restoreAgentWork(userId).catch(() => ({
+            ok: false,
+            restored: false,
+            detail: 'restore threw',
+          }));
+          if (restored.restored) {
+            await appendEvent(supabase, sessionId, 'run.status', {
+              status: 'running',
+              note: 'Your workspace expired. I restored the work you already had — continuing from there, not from the beginning.',
+            }).catch(() => null);
+          }
+        }
       } else {
         workspace = { ready: false, detail: provisioned.detail };
       }
@@ -505,6 +533,12 @@ export async function runEngineOnClaimedRun(
       attachments: staged.length ? staged : undefined,
       // A grant made between turns has to be announced, or the agent asks again forever.
       approvedActions: await grantedApprovals(supabase, userId, sessionId),
+      /**
+       * "Please give the pdf now, no need to review" has to change the turn, not just be politely
+       * read. Measured 3 Dec: the agent said it would, then polished for another ten minutes and
+       * never delivered. The detector is narrow by design; see wantsImmediateDelivery.
+       */
+      deliveryNow: wantsImmediateDelivery(prompt),
     });
 
     /**
@@ -559,6 +593,17 @@ export async function runEngineOnClaimedRun(
     // A checkpoint of the text history, so a resumed run continues a conversation rather than
     // restarting it.
     await saveCheckpoint(supabase, runId, [...messages, { role: 'user', content: prompt }], 1).catch(() => null);
+
+    /**
+     * KEEP THE WORK, NOT JUST THE CONVERSATION.
+     *
+     * A turn boundary is also a slice boundary, which is exactly where the brochure run lost its
+     * sandbox: the conversation resumed perfectly and the document did not exist any more. Snapshot
+     * here, while the files are known to be in a finished state, so the next box can be handed them
+     * instead of asking the agent to rebuild. Best-effort by design — a snapshot that fails must
+     * never fail a turn that already did the work.
+     */
+    await snapshotAgentWork(userId).catch(() => null);
 
     console.log(`[engine-v3] ${runId.slice(0, 8)} ${shape} · ${describeTurn(result)}`);
 
