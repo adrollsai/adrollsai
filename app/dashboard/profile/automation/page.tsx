@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
+import { OUTPUT_LANGUAGES } from '@/lib/automation/language-prefs'
 
 /**
  * Automation control panel.
@@ -32,7 +33,44 @@ interface Settings {
   call_window_end: number
   call_max_attempts: number
   bill_automation: boolean
+  /** Per-channel output language. null = not chosen, so the channel keeps its built-in default. */
+  creative_language: string | null
+  video_language: string | null
+  calling_language: string | null
 }
+
+/**
+ * The three languages, and what each one governs.
+ *
+ * Separate on purpose: the phone call, the daily poster and the reel reach different moments, and a
+ * business can legitimately want Kannada calls with English posters. `unset` is the first option so
+ * an operator can put a channel back to its default rather than being forced to pick.
+ */
+const LANGUAGE_ROWS: Array<{
+  key: 'creative_language' | 'video_language' | 'calling_language'
+  label: string
+  hint: string
+  unsetLabel: string
+}> = [
+  {
+    key: 'creative_language',
+    label: 'Daily creative language',
+    hint: 'The language written on the poster sent to your WhatsApp each morning.',
+    unsetLabel: 'Default (English)',
+  },
+  {
+    key: 'video_language',
+    label: 'Video language',
+    hint: 'The voiceover and on-screen text of the routine video.',
+    unsetLabel: 'Default (Hinglish)',
+  },
+  {
+    key: 'calling_language',
+    label: 'AI calling language',
+    hint: 'The language your AI caller opens in. It still switches if the lead answers in another language.',
+    unsetLabel: 'Default (Hinglish)',
+  },
+]
 
 interface Status {
   whatsappConnected: boolean
@@ -125,6 +163,9 @@ export default function AutomationSettingsPage() {
         call_window_end: settings.call_window_end,
         call_max_attempts: settings.call_max_attempts,
         bill_automation: settings.bill_automation,
+        creative_language: settings.creative_language,
+        video_language: settings.video_language,
+        calling_language: settings.calling_language,
       }
       const res = await fetch(`/api/automation/settings${impParam}`, {
         method: 'PATCH',
@@ -266,6 +307,38 @@ export default function AutomationSettingsPage() {
               {DOW.map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select>
           </label>
+
+          {/* Per-channel language. Each channel gets its own, because they are different products. */}
+          <div className="pt-4 mt-2 border-t border-slate-800 space-y-4">
+            <div>
+              <p className="font-semibold text-white">Language per channel</p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Choose separately for each channel. Leave a channel on its default to keep the
+                current behaviour.
+              </p>
+            </div>
+            {LANGUAGE_ROWS.map((row) => (
+              <label key={row.key} className="flex items-start justify-between gap-4 text-sm">
+                <span className="text-slate-300">
+                  {row.label}
+                  <span className="block text-xs text-slate-500 mt-0.5">{row.hint}</span>
+                </span>
+                <select
+                  value={settings[row.key] || ''}
+                  onChange={(e) => update(row.key, e.target.value === '' ? null : e.target.value)}
+                  className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-white shrink-0"
+                >
+                  <option value="">{row.unsetLabel}</option>
+                  {OUTPUT_LANGUAGES.map((lang) => (
+                    <option key={lang.id} value={lang.id}>
+                      {lang.label}
+                      {lang.native !== 'English' && lang.native !== lang.label ? ` — ${lang.native}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
 
           <div className="flex items-center justify-between gap-4 text-sm">
             <span className="text-slate-300">Call between</span>

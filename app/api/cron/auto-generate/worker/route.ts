@@ -119,12 +119,12 @@ export async function POST(request: Request) {
       const effectiveAspectRatio = 'auto';
 
     /**
-     * WHICH DESIGN THE DAILY CREATIVE IS BUILT FROM — the account's own, or none.
+     * WHICH DESIGN THE DAILY CREATIVE IS BUILT FROM â€” the account's own, or none.
      *
      * The operator's rule: "never use the super admin designs for real estate for any account". This used
      * to call getRandomReferenceTemplate() over the whole built-in catalogue when nothing was ticked, so
      * every morning a business with no reference could receive a design borrowed from the 35 built-in
-     * Dubai property ads — measured on a real account, one whose badge reads "PRIVATE POOL OASIS".
+     * Dubai property ads â€” measured on a real account, one whose badge reads "PRIVATE POOL OASIS".
      */
     const referenceChoice = await chooseReferenceCreative(supabaseAdmin, prop.user_id, {
       seed: prop.id || prop.user_id,
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
     const chosenTemplate = referenceChoice.url ? getReferenceTemplate(referenceChoice.url) : null;
     console.log(
       `[Auto-Generate Worker] Reference: ${describeReferenceChoice(referenceChoice)}` +
-        (chosenTemplate ? ` — "${chosenTemplate.name}"` : '')
+        (chosenTemplate ? ` â€” "${chosenTemplate.name}"` : '')
     );
 
     if (referenceChoice.url) {
@@ -141,14 +141,29 @@ export async function POST(request: Request) {
 
     const productCustomPrompt = (autoGenSettings.custom_prompt || '').trim();
 
+    /**
+     * WHICH LANGUAGE THIS POSTER IS WRITTEN IN.
+     *
+     * The daily creative was always English, whatever the business actually spoke. The operator can
+     * now choose per channel (Profile â†’ Automation â†’ Language per channel); `creative_language` is
+     * that choice, and a NULL keeps the old English behaviour. See lib/automation/language-prefs.ts.
+     */
+    const { data: languagePolicy } = await supabaseAdmin
+      .from('tenant_automations')
+      .select('creative_language')
+      .eq('user_id', prop.user_id)
+      .maybeSingle();
+    const { creativeLanguageInstruction } = await import('@/lib/automation/language-prefs');
+    const creativeLanguageLine = creativeLanguageInstruction(languagePolicy);
+
     // C. Generate custom, high-converting image prompt using Gemini
     const systemVisualRules = buildImageSystemPrompt(industry || 'general', false);
 
     /**
      * THE ACCOUNT'S BRAND RULES GO INTO EVERY DAILY CREATIVE.
      *
-     * This prompt was built from the product, the industry and a borrowed blueprint — and never from what
-     * the owner had written down about their own brand. So the enforced palette in Profile → Brand Kit
+     * This prompt was built from the product, the industry and a borrowed blueprint â€” and never from what
+     * the owner had written down about their own brand. So the enforced palette in Profile â†’ Brand Kit
      * (for one live account: scarlet #E13C3C, charcoal #1F1F1F, wisteria #92ABE1, accents as thin stripes)
      * was absent from the one creative they receive every morning.
      */
@@ -156,7 +171,7 @@ export async function POST(request: Request) {
     const brandLines = [
       brand.brandColor ? `- Primary brand colour: ${brand.brandColor}. Dominant accent; neutrals for everything else.` : '',
       brand.rules ? `- Standing brand rules (obey exactly): ${brand.rules}` : '',
-      `- This business operates in ${industry || 'its own'} — use only that industry's subjects and vocabulary. Never property, plot, listing, "site visit" or possession language unless it sells property.`,
+      `- This business operates in ${industry || 'its own'} â€” use only that industry's subjects and vocabulary. Never property, plot, listing, "site visit" or possession language unless it sells property.`,
     ].filter(Boolean);
 
     const llmPromptForImage = `You are a world-class Ad Creative Director with 20 years of experience creating high-converting Meta ads.
@@ -167,24 +182,25 @@ PRODUCT DESCRIPTION: "${prop.description || ''}"
 BUSINESS NAME: "${businessName || ''}"
 CONTACT DETAILS: "${contactNumber || ''}"
 INDUSTRY/VERTICAL: "${industry || 'general'}"
-REFERENCE DESIGN BLUEPRINT: ${chosenTemplate ? `"${chosenTemplate.name}" - ${chosenTemplate.description} (Category: ${chosenTemplate.category})` : 'none on file — design this from the brand and the product alone. Do NOT borrow a layout from another industry.'}
+REFERENCE DESIGN BLUEPRINT: ${chosenTemplate ? `"${chosenTemplate.name}" - ${chosenTemplate.description} (Category: ${chosenTemplate.category})` : 'none on file â€” design this from the brand and the product alone. Do NOT borrow a layout from another industry.'}
 PRODUCT SPECIFIC CREATIVE INSTRUCTIONS: "${productCustomPrompt || 'None'}"
 GLOBAL USER INSTRUCTIONS: "${profile.custom_prompt || ''}"
-OUTPUT FRAMING: a vertical ${targetCanvas} portrait frame (4 units wide by 5 units tall). Compose every element to that exact frame â€” the provider chooses pixel dimensions automatically, so the composition itself must establish the ratio.
+OUTPUT FRAMING: a vertical ${targetCanvas} portrait frame (4 units wide by 5 units tall). Compose every element to that exact frame Ã¢â‚¬â€ the provider chooses pixel dimensions automatically, so the composition itself must establish the ratio.
 
 ### VISUAL DESIGN SYSTEM RULES (MANDATORY)
 The image prompt you generate must instruct the image model to follow these guidelines:
 ${systemVisualRules}
 
-### BRAND RULES (NON-NEGOTIABLE — these outrank every other styling instruction)
+### BRAND RULES (NON-NEGOTIABLE â€” these outrank every other styling instruction)
 ${brandLines.join('\n')}
 
 ### ADDITIONAL SPECIFIC DIRECTIONS
 ${chosenTemplate ? `- Adopt the visual composition, typography framing, and aesthetic mood of reference blueprint "${chosenTemplate.name}".` : '- No reference design is on file: compose the layout from this business\'s own subject matter and brand, and invent nothing from another industry.'}
-- The product or service itself must be the primary focus and hero of the image. Show what this business actually sells — a property interior only if it sells property, otherwise the course, product, treatment, service or venue it is advertising.
+- The product or service itself must be the primary focus and hero of the image. Show what this business actually sells â€” a property interior only if it sells property, otherwise the course, product, treatment, service or venue it is advertising.
 - Show happy, attractive, photorealistic humans (e.g. a family, a professional, or a couple) interacting naturally with the product in the scene (e.g., enjoying the living room, standing in front of the villa, working at the desk). The people should have true-to-life skin detailing, real pores, natural expressions, and look completely authentic.
 - The ethnicity of the humans must match the business origin (e.g., South Asian/Indian ethnicity if the business context or product is based in India, Caucasian/Western otherwise).
 - Create a complete, premium ad design layout: Include a clean, professional logo/monogram watermark of the brand in one corner. Overlay the product name and a short hook/benefit headline in an elegant, minimal geometric font. Print the business name "${businessName}" and contact info "${contactNumber}" in a tiny, clean info line at the bottom margin.
+${creativeLanguageLine ? `- LANGUAGE: ${creativeLanguageLine}` : '- LANGUAGE: write the on-image copy in English.'}
 ${productCustomPrompt ? `- Incorporate this specific product direction: "${productCustomPrompt}"` : ''}
 
 Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that describes this complete visual scene, composition, lighting, and design layout. Do NOT write any markdown, intro, or explanation. Output ONLY the raw prompt text itself.`;
@@ -212,7 +228,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
     /**
      * THE OWNER'S CREATIVE RULES APPLY ON THIS PATH TOO.
      *
-     * This cron built its own prompt â€” contact number included â€” and generated straight away, so a rule
+     * This cron built its own prompt Ã¢â‚¬â€ contact number included Ã¢â‚¬â€ and generated straight away, so a rule
      * like "never put the phone number on any creative" held on the agent's creative path and not on the
      * path that posts every morning. A rule that covers one of two paths is not a rule.
      */
@@ -266,7 +282,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
       // Facts + language + factual guard come from lib/automation/video-script.ts,
       // the SAME source the video commercial uses. Previously this prompt fed the
       // model only title/description/mission and asked for English funnel copy,
-      // while the video asked for Hinglish â€” two voices for one brand.
+      // while the video asked for Hinglish Ã¢â‚¬â€ two voices for one brand.
       const { buildScriptFacts, brandStyleGuard } = await import('@/lib/automation/video-script')
       const scriptFacts = buildScriptFacts(profile, prop)
 
@@ -372,7 +388,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
            * COMPRESS **AND** FRAME.
            *
            * The daily creative asks for 4:5 and the provider is told `auto` with the frame in words (see
-           * lib/agent/media-ratios), so the model could — and did — return landscape. This step already had
+           * lib/agent/media-ratios), so the model could â€” and did â€” return landscape. This step already had
            * the bytes in hand, so it now cropped to the frame it asked for instead of only shrinking it.
            */
           console.log("[Auto-Generate Worker] Framing + compressing image with sharp...");
@@ -423,7 +439,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
       // F2. Meter the generated creative.
       // Charged only AFTER the asset row exists, so a failed generation is never
       // billed. Uses charge_automation() rather than deductCredits(): the latter
-      // refuses to charge unless subscription_status is active/trialing/pro/â€¦,
+      // refuses to charge unless subscription_status is active/trialing/pro/Ã¢â‚¬Â¦,
       // which would deliver the work without ever recording it.
       if (insertedAsset?.id) {
         try {
@@ -438,7 +454,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
             const { data: charge, error: chargeErr } = await supabaseAdmin.rpc('charge_automation', {
               p_user_id: prop.user_id,
               p_amount: CREDIT_COSTS.AI_IMAGE_GENERATION,
-              p_description: `Daily creative â€” ${prop.title}`,
+              p_description: `Daily creative Ã¢â‚¬â€ ${prop.title}`,
               p_category: 'ai_generation',
             })
             if (chargeErr) console.warn('[Auto-Generate Worker] charge failed:', chargeErr.message)
@@ -464,7 +480,7 @@ Write a cohesive, single-paragraph image prompt (between 80 to 120 words) that d
       // G. Trigger Push Notification to user
       await sendPushNotification(
         prop.user_id,
-        'Daily Image Ready! ðŸŒ…',
+        'Daily Image Ready! Ã°Å¸Å’â€¦',
         `Your new automated marketing creative for ${prop.title} is ready to view.`,
         `/dashboard/assets`
       );

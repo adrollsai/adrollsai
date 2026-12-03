@@ -42,8 +42,18 @@ const NUMBER_FIELDS: Array<{ key: string; min: number; max: number }> = [
   { key: 'call_max_age_days', min: 1, max: 1095 },
 ]
 
+/**
+ * Per-channel output language.
+ *
+ * Calling, creatives and videos are separate products and get separate languages. `null` means "not
+ * chosen", so the channel falls back to its built-in default exactly as it did before this setting
+ * existed. Validated against the shared list rather than accepted as free text, because these values
+ * are handed straight to image, script and voice models.
+ */
+const LANGUAGE_FIELDS = ['creative_language', 'video_language', 'calling_language'] as const
+
 const SELECT_COLS =
-  'user_id, master_enabled, daily_creative, video_reel, weekly_whatsapp, ai_calling, website_autobuild, timezone, creative_hour_local, video_cadence_days, weekly_send_dow, call_window_start, call_window_end, call_cadence, call_max_attempts, call_tail_days, call_max_age_days, call_fresh_stages, bill_automation, updated_at'
+  'user_id, master_enabled, daily_creative, video_reel, weekly_whatsapp, ai_calling, website_autobuild, timezone, creative_hour_local, video_cadence_days, weekly_send_dow, call_window_start, call_window_end, call_cadence, call_max_attempts, call_tail_days, call_max_age_days, call_fresh_stages, bill_automation, creative_language, video_language, calling_language, updated_at'
 
 async function resolveUser() {
   const supabase = await createClient()
@@ -146,6 +156,21 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'call_fresh_stages must be an array of strings' }, { status: 400 })
     }
     patch.call_fresh_stages = body.call_fresh_stages.slice(0, 12)
+  }
+
+  const { isOutputLanguage } = await import('@/lib/automation/language-prefs')
+  for (const key of LANGUAGE_FIELDS) {
+    if (body[key] === undefined) continue
+    const raw = body[key]
+    // null or '' clears the choice, so the channel goes back to its built-in default.
+    if (raw === null || raw === '') {
+      patch[key] = null
+      continue
+    }
+    if (!isOutputLanguage(raw)) {
+      return NextResponse.json({ error: `${key} must be one of the supported languages` }, { status: 400 })
+    }
+    patch[key] = String(raw).trim().toLowerCase()
   }
 
   if (!Object.keys(patch).length) {
