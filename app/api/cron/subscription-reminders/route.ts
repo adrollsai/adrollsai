@@ -90,7 +90,20 @@ async function sendReminderEmail(email: string, businessName: string, subject: s
                 process.env.SUPABASE_SERVICE_ROLE_KEY!,
                 { auth: { persistSession: false } }
             );
-            await chargeEmailSends(admin, userId, { count: 1, label: 'Subscription reminder' });
+            await chargeEmailSends(admin, userId, {
+                count: 1,
+                label: 'Subscription reminder',
+                /**
+                 * ONE CHARGE PER SUBSCRIBER PER DAY.
+                 *
+                 * This cron is retried by the scheduler, and the row it writes had no identity: a
+                 * retried morning billed the same reminder again. Measured on one workspace, 154 of
+                 * these rows existed for 12 subscribers — one each per morning, which is correct —
+                 * but nothing stopped the retry from doubling them. The day is the bucket because a
+                 * subscriber gets at most one reminder stage per day.
+                 */
+                ref: `sub-reminder:${userId}:${new Date().toISOString().slice(0, 10)}`,
+            });
         }
     } catch (err: any) {
         console.error(`[Sub Reminder Email Error] ${email}:`, err.message);

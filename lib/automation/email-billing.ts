@@ -71,7 +71,7 @@ export interface EmailChargeResult {
 export async function chargeEmailSends(
   supabase: SupabaseClient,
   userId: string,
-  opts: { count?: number; label: string }
+  opts: { count?: number; label: string; ref?: string }
 ): Promise<EmailChargeResult> {
   const count = Number(opts.count ?? 1) || 0;
   const credits = emailCredits(count);
@@ -89,7 +89,11 @@ export async function chargeEmailSends(
       // ("N email(s) at ₹X each, billed at 2×"), and adding a new type would ripple through every
       // report that groups by it.
       'ai_generation',
-      `${opts.label} — ${count} email(s) at ₹${EMAIL_SEND_COST_INR} each, billed at ${CREDIT_MARGIN}×`.slice(0, 500)
+      `${opts.label} — ${count} email(s) at ₹${EMAIL_SEND_COST_INR} each, billed at ${CREDIT_MARGIN}×`.slice(0, 500),
+      // A cron that is retried must not bill the same morning twice. Callers that can name the
+      // send (a subscriber, a period) pass a ref; the ledger's unique index then makes the
+      // second delivery a no-op instead of a second charge.
+      opts.ref ? { ref: opts.ref } : {}
     );
     return { credits: ok ? credits : 0, costInr, charged: Boolean(ok) };
   } catch (e: any) {

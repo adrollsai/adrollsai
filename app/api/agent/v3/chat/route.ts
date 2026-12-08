@@ -23,7 +23,7 @@ import { NextResponse } from 'next/server';
 import { createUIMessageStream, createUIMessageStreamResponse } from 'ai';
 import { createClient } from '@/utils/supabase/server';
 import { appendEvent, createSession, isAvailable } from '@/lib/agent/harness/store';
-import { runEngineSessionTurn } from '@/lib/agent/engine/session';
+import { runEngineSessionTurn, turnDedupeKey } from '@/lib/agent/engine/session';
 import { describeTurn } from '@/lib/agent/engine/loop';
 
 /** Next reads segment config by static analysis; these must stay literals. */
@@ -154,6 +154,12 @@ export async function POST(req: Request) {
           sessionId,
           prompt,
           userJwt,
+          /**
+           * A re-submit of the same message within ten minutes is the same request, not a new
+           * one: it resolves to the run that is already working on it instead of starting a
+           * second agentic loop and billing for both. See `turnDedupeKey`.
+           */
+          idempotencyKey: turnDedupeKey(sessionId, prompt),
           tenant: {
             businessName: profile?.business_name ?? null,
             timezone: profile?.timezone ?? null,

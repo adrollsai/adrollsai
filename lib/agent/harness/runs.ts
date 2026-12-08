@@ -333,6 +333,26 @@ export async function createClaimedRun(
   return createClaimedRunSlowPath(supabase, input, leaseSeconds);
 }
 
+/**
+ * The run a given idempotency key already resolved to, if any.
+ *
+ * Used to tell "this exact request is still running" (do not start a second one) apart from
+ * "this key was used by a run that finished" (the owner is re-asking, which is legitimate).
+ */
+export async function findRunByIdempotencyKey(
+  supabase: SupabaseClient,
+  sessionId: string,
+  idempotencyKey: string
+): Promise<{ id: string; status: string } | null> {
+  const { data } = await db(supabase)
+    .from('harness_runs')
+    .select('id, status')
+    .eq('session_id', sessionId)
+    .eq('idempotency_key', idempotencyKey)
+    .maybeSingle();
+  return data ? { id: String((data as any).id), status: String((data as any).status || '') } : null;
+}
+
 /** The pre-migration path: prove ownership, insert, take the lease. */
 async function createClaimedRunSlowPath(
   supabase: SupabaseClient,

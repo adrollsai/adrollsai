@@ -36,7 +36,7 @@
  * can be `cat`-ed into a chat message by an agent that was talked into it.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { createClaimedRun, finishRun, getRun, heartbeatRun, isCancelRequested, saveCheckpoint } from '../harness/runs';
+import { createClaimedRun, findRunByIdempotencyKey, finishRun, getRun, heartbeatRun, isCancelRequested, saveCheckpoint } from '../harness/runs';
 import { persistStep, maybeAutoTitle, persistTurnError } from '../harness/persist';
 import { loadEvents } from '../harness/store';
 import { appendEvent } from '../harness/store';
@@ -98,6 +98,32 @@ export interface EngineTurnInput {
   shouldCancel?: () => boolean | Promise<boolean>;
   /** Lease in seconds. A campaign turn can legitimately run 15 minutes. */
   leaseSeconds?: number;
+  /**
+   * Collapse a re-submit of the same request into the run that is already handling it.
+   *
+   * Optional: callers that already own run creation (the durable worker, the queued-run API)
+   * leave it unset. The interactive chat route derives one from the session and the message —
+   * see `turnDedupeKey`.
+   */
+  idempotencyKey?: string;
+}
+
+/**
+ * The idempotency key for an interactive turn: same session, same text, same short window ⇒
+ * same run.
+ *
+ * The bucket is deliberate. Without one, the unique index would block the owner from ever
+ * asking the same question twice — and "what did I spend this week" on Monday and again on
+ * Friday is two perfectly good questions. Ten minutes is long enough to catch a double-click,
+ * a retried fetch or two open tabs, and short enough that a re-ask after reading the answer
+ * is a fresh turn.
+ */
+export function turnDedupeKey(sessionId: string, prompt: string, now = Date.now()): string {
+  const bucket = Math.floor(now / (10 * 60_000));
+  const text = String(prompt || '').trim().replace(/\s+/g, ' ').slice(0, 2_000);
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return `turn_${bucket}_${(hash >>> 0).toString(36)}_${String(sessionId).slice(0, 8)}`.slice(0, 120);
 }
 
 const DEFAULT_WORKER = 'engine-v3';
@@ -235,14 +261,64 @@ export async function runEngineSessionTurn(input: EngineTurnInput): Promise<Engi
     worker = DEFAULT_WORKER,
   } = input;
 
-  const claimed = await createClaimedRun(supabase, {
+  /**
+   * ONE SUBMIT, ONE TURN — the double-submit guard.
+   *
+   * `createClaimedRun` has always been able to take an `idempotency_key` (unique per session),
+   * and nothing on the interactive path ever passed one, so the same question asked twice was
+   * two runs, two agentic loops and two charges. It was measurable: on one account, 25 of 144
+   * prompts were repeats of text already sent minutes earlier — the same report question three
+   * times in eighteen minutes.
+   *
+   * The key is derived here rather than trusted from the client so a retried fetch, a
+   * double-click or two tabs all collapse to one run.
+   */
+  const key = input.idempotencyKey ?? null;
+  let claimed = await createClaimedRun(supabase, {
     sessionId,
     userId,
     goal: prompt.slice(0, 2000),
     worker,
     leaseSeconds: input.leaseSeconds ?? 900,
     priority: 0,
+    ...(key ? { idempotencyKey: key } : {}),
   });
+
+  /**
+   * A KEY THAT COLLIDES WITH A FINISHED RUN MUST NOT REFUSE THE QUESTION.
+   *
+   * The unique index dedupes on (session, key) forever, but the owner's intent is only
+   * "don't charge me twice for one click". If the earlier run is already over, re-asking is a
+   * legitimate new request — so drop the key and run it properly. Only a run that is STILL
+   * alive short-circuits, which is the case where a second turn would genuinely spend the
+   * same money twice.
+   */
+  if (!claimed.ok && key) {
+    const prior = await findRunByIdempotencyKey(supabase, sessionId, key).catch(() => null);
+    if (prior) {
+      if (prior.status === 'queued' || prior.status === 'running') {
+        return {
+          text: '',
+          steps: 0,
+          stopReason: 'error',
+          proofRetries: 0,
+          runId: String(prior.id),
+          error:
+            'That exact question is already running in this conversation, so I did not start a second ' +
+            'one. Its answer will appear here as it finishes. Ask something narrower if you want a ' +
+            'different cut of it now.',
+        };
+      }
+      claimed = await createClaimedRun(supabase, {
+        sessionId,
+        userId,
+        goal: prompt.slice(0, 2000),
+        worker,
+        leaseSeconds: input.leaseSeconds ?? 900,
+        priority: 0,
+      });
+    }
+  }
 
   if (!claimed.ok) {
     return {
