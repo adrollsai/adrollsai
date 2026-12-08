@@ -69,6 +69,41 @@ function phoneKey(raw: string | null | undefined): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
+/**
+ * A DOOR THAT OPENS ONCE — the receipt that stops a retried delivery being a second call.
+ *
+ * Sarvam retries callbacks. Measured on one account: the same attempt arrived three times,
+ * about twelve seconds apart, and each delivery wrote a `call_logs` row AND a credit row —
+ * 73 duplicate rows in 384 (19%), with 37.6% of billable call seconds phantom.
+ *
+ * The lead's `custom_fields.sarvam_webhook_attempt_id` stamp was supposed to prevent this,
+ * but it is a read-then-write on a TEXT+JSON column: two deliveries both read the lead
+ * before either had written the stamp, so both saw "not applied". A PRIMARY KEY cannot
+ * race with itself, so the receipt lives in `processed_webhook_messages`, which already
+ * exists for exactly this purpose (Meta webhooks use it too).
+ *
+ * Returns true when this is the FIRST delivery. At-most-once is the right bias for
+ * billing; the caller releases the receipt if the handler throws, so a crash does not
+ * swallow a real call.
+ */
+async function claimWebhookEvent(admin: any, key: string): Promise<'first' | 'duplicate' | 'unavailable'> {
+  const messageId = key.slice(0, 200);
+  const { error } = await admin.from('processed_webhook_messages').insert({ message_id: messageId });
+  if (!error) return 'first';
+  if (String((error as any).code || '') === '23505') return 'duplicate';
+  // Table missing or unreadable: do not block a real call over the dedupe table.
+  console.warn('[SARVAM WEBHOOK] could not write a dedupe receipt:', (error as any).message);
+  return 'unavailable';
+}
+
+async function releaseWebhookEvent(admin: any, key: string): Promise<void> {
+  await admin
+    .from('processed_webhook_messages')
+    .delete()
+    .eq('message_id', key.slice(0, 200))
+    .then(() => null, () => null);
+}
+
 export async function POST(req: Request) {
   const admin = serviceAdmin();
 
@@ -122,7 +157,28 @@ export async function POST(req: Request) {
   const isTestCall =
     Boolean(payloadMeta?.test_call) || Boolean((outcome.finalVariables as any)?.is_test_call);
 
-  return handlerBody({ admin, outcome, inbound, isTestCall, payloadMeta, payload, signature });
+  /**
+   * ONE DELIVERY, ONE CALL. Claimed before any write, released if the handler throws.
+   */
+  const receiptKey = `sarvam:call:${outcome.attemptId}`;
+  const claim = await claimWebhookEvent(admin, receiptKey);
+  if (claim === 'duplicate') {
+    console.log('[SARVAM WEBHOOK] duplicate delivery ignored', { attemptId: outcome.attemptId });
+    return NextResponse.json({
+      ok: true,
+      stored: false,
+      reason: 'Duplicate delivery — already applied.',
+      attemptId: outcome.attemptId,
+    });
+  }
+
+  try {
+    return await handlerBody({ admin, outcome, inbound, isTestCall, payloadMeta, payload, signature });
+  } catch (err) {
+    // The work did not land, so let Sarvam's retry try again rather than swallow the call.
+    if (claim === 'first') await releaseWebhookEvent(admin, receiptKey);
+    throw err;
+  }
 }
 
 /**
@@ -377,6 +433,12 @@ async function handlerBody(input: {
 
   // --- 5. billing -----------------------------------------------------------------
   // Same tariff as the Gemini path. Test and demo calls are never charged.
+  //
+  // CHARGED ONCE PER ATTEMPT, keyed by `sarvam-call:<attempt_id>`. The receipt above
+  // already blocks a duplicate delivery, and this ref is the second lock: it lives in the
+  // database (unique index on credit_transactions.ref), so it also covers a delivery that
+  // races the first one, a replayed payload from a proxy, and any future caller that
+  // forgets the receipt. `deductCredits` treats "already applied" as success.
   let charged = 0;
   if (!isDemoish && userId) {
     const charge = mapped.connected ? callChargeCredits(durationSeconds || 0) : failedCallHundredths() / 100;
@@ -390,6 +452,7 @@ async function handlerBody(input: {
           mapped.connected
             ? `AI ${outcome.direction} call (Sarvam) — ${durationSeconds || 0}s with ${calledNumber}`
             : `AI call attempt (Sarvam) — not connected (${outcome.status})`,
+          { ref: `sarvam-call:${outcome.attemptId}` }
         );
         if (ok) charged = charge;
       } catch (err: any) {

@@ -41,7 +41,7 @@ import { persistStep, maybeAutoTitle, persistTurnError } from '../harness/persis
 import { loadEvents } from '../harness/store';
 import { appendEvent } from '../harness/store';
 import { getAgentModel } from '../deepseek';
-import { startUsageMeter, settleUsage } from '../usage';
+import { startUsageMeter, settleUsage, overTurnCeiling, TURN_CREDIT_CAP } from '../usage';
 import { AGENT_MODEL } from '../models';
 import { supabaseApprovalStore } from '../review-gate';
 import { createVerbs } from './verbs';
@@ -49,6 +49,7 @@ import { buildSystemPrompt } from './prompt';
 import { parseAttachmentMarkers } from './attachments';
 import { classifyTask, describeTurn, runEngineTurn, type EngineTurnResult, type TaskShape } from './loop';
 import { clearScratch, createE2BExecutor, ensureWorkspace, provisionWorkspace, stageAttachments } from './e2b-executor';
+import { getSandboxCapabilities } from '../sandbox';
 import { createSee } from './see';
 
 export interface TenantFacts {
@@ -455,7 +456,7 @@ export async function runEngineOnClaimedRun(
     const willContinue = input.ownsRunFinish !== false && continuationsAtStart < continuationCeiling;
 
     /**
-     * A FRESH RUN STARTS ON A CLEAN DESK.
+     * A FRESH RUN STARTS ON A CLEAN DESK — but only when the desk is actually being used.
      *
      * `scratch/` survives between turns, and a measured poster run burned ten of its twenty-five steps
      * inspecting its own leftovers from a previous task: an old `brand.ts`, an old `svg/` folder, and an
@@ -463,8 +464,21 @@ export async function runEngineOnClaimedRun(
      * progress.
      *
      * Only on the FIRST slice — a continuation may need the script the previous slice wrote.
+     *
+     * WHY IT IS NOW CONDITIONAL. `clearScratch` runs a shell command, and a shell command needs a live
+     * sandbox: `getOrCreateSandbox` then boots an E2B VM and provisions it (ffmpeg, node, a browser,
+     * a multi-minute first run), and compute starts billing. That was happening for EVERY new run,
+     * including the ones that only read the database — "how many leads came in yesterday", "what did I
+     * spend this week". Those turns never touch a file, so the sandbox was pure cost and latency.
+     *
+     * A turn only needs the desk when it is carrying the owner's files (which have to be staged into
+     * it) or when a sandbox for this account is already alive and therefore worth tidying. Otherwise
+     * the tools that do need one (`code_runner`, media, renders) provision it themselves at the moment
+     * they are called, which is the lazy behaviour we want.
      */
-    if (continuationsAtStart === 0) {
+    const carriesFiles = parseAttachmentMarkers(prompt).length > 0;
+    const deskAlreadyLive = Boolean(getSandboxCapabilities(userId));
+    if (continuationsAtStart === 0 && (carriesFiles || deskAlreadyLive)) {
       await clearScratch(userId);
     }
 
@@ -504,6 +518,11 @@ export async function runEngineOnClaimedRun(
     const meter = startUsageMeter();
 
     let stepsDone = 0;
+    /**
+     * Set when this turn has spent past its ceiling. `shouldCancel` then stops the loop at
+     * the next step boundary, so the work already done is kept and nothing more is bought.
+     */
+    let overCeiling = false;
     const result = await runEngineTurn({
       model,
       system,
@@ -525,6 +544,22 @@ export async function runEngineOnClaimedRun(
         } catch {
           /* metering must never break a step */
         }
+        // The credit ceiling is checked HERE, between steps: the money for this step is
+        // already spent and already metered, and stopping now is what prevents a looping
+        // turn from turning one question into thirty credits.
+        if (!overCeiling && overTurnCeiling(meter)) {
+          overCeiling = true;
+          console.warn(
+            `[engine-v3] turn ceiling reached (${TURN_CREDIT_CAP} credits) at step ${stepsDone} — stopping`
+          );
+          await appendEvent(supabase, sessionId, 'assistant.text', {
+            id: `ceiling-${Date.now().toString(36)}`,
+            text:
+              `I've stopped here: this task has used its ${TURN_CREDIT_CAP}-credit limit. ` +
+              `What I found is above. To go further, ask for a narrower piece of it — ` +
+              `for example one day, one campaign, or one person instead of everything at once.`,
+          }).catch(() => null);
+        }
         // The log write is the ONLY durable record of the step. Never allowed to break the turn.
         await persistStep(supabase, sessionId, step, scope, { narrationAsReasoning: true });
         // A long task outlives its lease if nothing renews it, and then a second worker can steal a
@@ -534,8 +569,13 @@ export async function runEngineOnClaimedRun(
         if (last.length) console.log(`[engine-v3] step ${stepsDone} tools=[${last.join(', ')}]`);
       },
       // A caller with a better signal wins (a streaming route knows when the client has gone away);
-      // otherwise poll the run row, which covers a Stop click from any surface.
-      shouldCancel: input.shouldCancel ?? (() => isCancelRequested(supabase, runId).catch(() => false)),
+      // otherwise poll the run row, which covers a Stop click from any surface — and the ceiling,
+      // which is ours to enforce.
+      shouldCancel: async () => {
+        if (overCeiling) return true;
+        if (input.shouldCancel) return await input.shouldCancel();
+        return isCancelRequested(supabase, runId).catch(() => false);
+      },
       onProofRetry: (nudge) => console.warn(`[engine-v3] proof gate sent the turn back: ${nudge.slice(0, 120)}`),
     });
 
@@ -551,11 +591,26 @@ export async function runEngineOnClaimedRun(
      * Best-effort and last: a billing failure must never lose a turn that already did the work. The
      * log line carries the token counts and the rupee cost, so "how much did that task cost?" has an
      * answer in the logs even when the charge itself fails.
+     *
+     * NOTHING IS CHARGED FOR A TURN THAT FAILED. The tokens were genuinely spent, but from the
+     * owner's side an error is not a delivered task, and 9% of this account's real runs ended
+     * `failed`/`dead`/`cancelled` — including three where OUR model provider was out of credit
+     * ("Platform AI provider out of credit (not the customer's balance)"). Charging for that is
+     * charging the customer for our outage. A `cancelled` turn stays billable: the owner got what
+     * they asked to stop, and we paid for it.
      */
-    const settled = await settleUsage(userId, meter, `agent-v3 ${shape}`).catch((err: any) => {
-      console.warn(`[engine-v3] usage settle failed: ${err?.message || err}`);
-      return null;
-    });
+    let settled: { charged: number; costInr: number } | null = null;
+    if (result.stopReason === 'error') {
+      console.warn(
+        `[engine-v3] ${runId.slice(0, 8)} turn errored — not billed ` +
+          `(metered ₹${(meter?.totalInr() ?? 0).toFixed(4)} of provider cost we absorb)`
+      );
+    } else {
+      settled = await settleUsage(userId, meter, `agent-v3 ${shape}`).catch((err: any) => {
+        console.warn(`[engine-v3] usage settle failed: ${err?.message || err}`);
+        return null;
+      });
+    }
     if (settled && settled.costInr > 0) {
       console.log(
         `[engine-v3] ${runId.slice(0, 8)} billed ₹${settled.costInr.toFixed(3)} = ${settled.charged} credits`

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { deductCreditsByCost, deductCredits } from '@/utils/credits'
 import { callChargeCredits, failedCallHundredths } from '@/lib/automation/call-billing'
+import { requireUser } from '@/utils/route-auth'
 
 // Bypassing RLS with Admin Key
 const supabaseAdmin = createClient(
@@ -12,8 +13,33 @@ const supabaseAdmin = createClient(
   }
 )
 
+/**
+ * WHO MAY BILL A CALL.
+ *
+ * This route takes `userId` straight from the request body and debits that account, so
+ * without a check any caller on the internet could bill any tenant — and repeat it, since
+ * it had no receipt either. Two callers are legitimate:
+ *
+ *   * a signed-in user (the voice bridge finishing the call it just placed), or
+ *   * an internal job, proven by the cron secret, for a call the platform itself dialled.
+ *
+ * `x-cron-secret` is the header the other cron/worker routes already use.
+ */
+async function authorised(req: Request): Promise<boolean> {
+  const user = await requireUser(req).catch(() => null)
+  if (user) return true
+  const cronSecret = String(process.env.CRON_SECRET || '').trim()
+  const supplied = String(req.headers.get('x-cron-secret') || '').trim()
+  return Boolean(cronSecret) && supplied === cronSecret
+}
+
 export async function POST(req: Request) {
   try {
+    if (!(await authorised(req))) {
+      console.warn('[BILL-CALL] rejected an unauthenticated billing request')
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     const body = await req.json()
     const { leadId, userId, callSid, voiceProvider } = body
 
@@ -143,7 +169,13 @@ export async function POST(req: Request) {
       userId,
       creditsToDeduct,
       'calling',
-      `Outbound AI call to ${leadName} (${leadPhone}) - ${chargeBasis}`
+      `Outbound AI call to ${leadName} (${leadPhone}) - ${chargeBasis}`,
+      // CHARGED ONCE PER CALL SID. This route is called by whichever path finished the call,
+      // and it used to have no receipt at all: naming the same `callSid` twice billed twice,
+      // and the route did not even ask who was calling. The ref is the receipt (unique index
+      // on credit_transactions.ref), so a retry, a duplicate finish event, or a replayed
+      // request is a no-op instead of a second charge.
+      { ref: `bill-call:${callSid}` }
     )
 
     return NextResponse.json({ success, durationMinutes, durationSeconds, creditsToDeduct, chargeBasis })

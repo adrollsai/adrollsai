@@ -27,8 +27,73 @@ export interface UsageLine {
   detail: string;
 }
 
+/**
+ * WHERE THE PROVIDER PUTS THE CACHE-HIT COUNT.
+ *
+ * This is the single most expensive detail in the whole meter. DeepSeek bills cached
+ * input at ~$0.006/1M and fresh input at ~$0.30/1M — a 50x difference — and an agent
+ * turn sends a stable ~10k-token prefix (system prompt, house skills, the schema map)
+ * on every one of its ~20 steps. Billed as "fresh" that prefix costs 50x what it needs
+ * to; billed correctly it is almost free, which is the difference between a task costing
+ * ₹3 and ₹0.30.
+ *
+ * Every provider we use spells it differently, and the AI SDK's own normalisation has
+ * moved between versions, so this reads every shape we have seen rather than trusting
+ * one. Anything unrecognised falls back to "all input is fresh", which OVERCHARGES — so
+ * the failure mode is loud in the ledger (a cache hit rate of 0%) rather than silently
+ * under-billing us.
+ */
+function firstFiniteNumber(candidates: unknown[]): number {
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+export interface TokenSplit {
+  /** Input tokens served from the provider's prompt cache. */
+  cacheRead: number;
+  /** Input tokens billed at the full (uncached) rate. */
+  fresh: number;
+  /** Output tokens. */
+  output: number;
+}
+
+export function readTokenSplit(usage: any): TokenSplit {
+  if (!usage) return { cacheRead: 0, fresh: 0, output: 0 };
+
+  const cacheRead = firstFiniteNumber([
+    usage?.inputTokenDetails?.cacheReadTokens,
+    usage?.inputTokenDetails?.cachedTokens,
+    usage?.inputTokensDetails?.cachedTokens,
+    usage?.cachedInputTokens,
+    usage?.promptTokensDetails?.cachedTokens,
+    usage?.prompt_tokens_details?.cached_tokens,
+    usage?.cache_read_input_tokens,
+    usage?.prompt_cache_hit_tokens,
+  ]);
+
+  const explicitFresh = firstFiniteNumber([
+    usage?.inputTokenDetails?.noCacheTokens,
+    usage?.prompt_cache_miss_tokens,
+  ]);
+
+  const output = firstFiniteNumber([usage?.outputTokens, usage?.completionTokens]);
+  const totalInput = firstFiniteNumber([usage?.inputTokens, usage?.promptTokens]);
+
+  // `inputTokens` includes the cached part; when a provider reports only the fresh
+  // count, derive the total from the two halves.
+  const fresh = explicitFresh > 0 ? explicitFresh : Math.max(0, totalInput - cacheRead);
+
+  return { cacheRead, fresh, output };
+}
+
 export class UsageMeter {
   readonly lines: UsageLine[] = [];
+
+  /** Running totals, so a settle can report the turn's real cache-hit rate. */
+  private tokens: TokenSplit = { cacheRead: 0, fresh: 0, output: 0 };
 
   add(line: UsageLine) {
     if (!Number.isFinite(line.costInr) || line.costInr <= 0) return;
@@ -44,23 +109,21 @@ export class UsageMeter {
   addModelUsage(modelId: string, usage: any) {
     if (!usage) return;
     const price = priceForTextModel(modelId);
+    const { cacheRead, fresh, output } = readTokenSplit(usage);
 
-    const cacheRead = Number(usage?.inputTokenDetails?.cacheReadTokens ?? usage?.cachedInputTokens ?? 0);
-    const noCache = Number(
-      usage?.inputTokenDetails?.noCacheTokens ??
-        (Number(usage?.inputTokens ?? usage?.promptTokens ?? 0) - cacheRead || 0)
-    );
-    const output = Number(usage?.outputTokens ?? usage?.completionTokens ?? 0);
+    this.tokens.cacheRead += cacheRead;
+    this.tokens.fresh += fresh;
+    this.tokens.output += output;
 
     const cost =
-      (Math.max(0, cacheRead) / 1000) * price.cacheHitPer1k +
-      (Math.max(0, noCache) / 1000) * price.cacheMissPer1k +
-      (Math.max(0, output) / 1000) * price.outputPer1k;
+      (cacheRead / 1000) * price.cacheHitPer1k +
+      (fresh / 1000) * price.cacheMissPer1k +
+      (output / 1000) * price.outputPer1k;
 
     this.add({
       label: 'model tokens',
       costInr: cost,
-      detail: `${modelId}: in ${cacheRead} cached + ${noCache} fresh, out ${output}`,
+      detail: `${modelId}: in ${cacheRead} cached + ${fresh} fresh, out ${output}`,
     });
   }
 
@@ -85,6 +148,21 @@ export class UsageMeter {
 
   totalInr(): number {
     return this.lines.reduce((sum, l) => sum + l.costInr, 0);
+  }
+
+  tokenSplit(): TokenSplit {
+    return { ...this.tokens };
+  }
+
+  /**
+   * Share of input tokens served from cache, 0–1. A turn that reports 0% while sending
+   * more than a couple of thousand input tokens is the signal that either the provider
+   * stopped caching or the usage shape changed — the two ways this meter can silently
+   * start overcharging by ~50x on input.
+   */
+  cacheHitRate(): number {
+    const total = this.tokens.cacheRead + this.tokens.fresh;
+    return total > 0 ? this.tokens.cacheRead / total : 0;
   }
 
   isEmpty(): boolean {
@@ -164,6 +242,15 @@ export async function settleUsage(
   if (costInr <= 0) return null;
 
   const credits = Math.round(costInr * 2 * 100) / 100;
+  const tokens = meter.tokenSplit();
+  const hitRate = Math.round(meter.cacheHitRate() * 100);
+  // Always reported: a 0% cache-hit rate on a large prompt is the one number that tells
+  // you the meter is overcharging input by ~50x, and it is invisible in the total.
+  console.log(
+    `[Agent usage] ${label} tokens: ${tokens.cacheRead} cached / ${tokens.fresh} fresh / ` +
+      `${tokens.output} out — cache hit ${hitRate}% of input`
+  );
+
   const admin = adminClient();
   if (!admin) {
     console.warn(`[Agent usage] ${label}: no service-role client, cannot charge ₹${costInr.toFixed(4)}`);
@@ -187,6 +274,28 @@ export async function settleUsage(
     console.warn(`[Agent usage] settle failed for ${label}: ${err?.message || err}`);
     return { charged: 0, costInr };
   }
+}
+
+/**
+ * A CEILING FOR ONE TURN, in credits. 0 (the default) means no ceiling.
+ *
+ * Read tasks — "how many leads came in yesterday", "what did I spend this week" — are the
+ * bulk of what an owner asks, they touch no media and no sandbox, and a well-behaved turn
+ * settles around 1–6 credits. A turn that reaches a ceiling is usually looping or
+ * re-reading the same thing, and letting it run to its step budget is how a single
+ * question turned into 31 credits. Set AGENT_TURN_CREDIT_CAP to switch it on; the meter
+ * is checked between steps, so the work already done is still billed.
+ */
+export const TURN_CREDIT_CAP = Math.max(
+  0,
+  Number((process.env.AGENT_TURN_CREDIT_CAP || '').replace(/^["']|["']$/g, '').trim() || 0)
+);
+
+/** Has this turn spent more than its ceiling? */
+export function overTurnCeiling(meter: UsageMeter | null): boolean {
+  if (!meter || TURN_CREDIT_CAP <= 0) return false;
+  // cost is in rupees; credits carry the 2x margin
+  return meter.totalInr() * 2 >= TURN_CREDIT_CAP;
 }
 
 /**

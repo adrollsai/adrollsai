@@ -592,23 +592,21 @@ export async function POST(request: Request) {
     // Billing: charge 1 credit only for a report that actually sent and carried
     // a fact worth reading — and at most once per tenant per local day, because
     // this worker is retried by Upstash.
+    //
+    // THE CHECK USED TO BE A SELECT ON THE DESCRIPTION, which is check-then-act:
+    // two retries arriving together both read "no existing row" and both charged.
+    // The ref makes the ledger row itself the receipt, so the second one is a no-op
+    // even when they race.
     // ---------------------------------------------------------------
     if (emailResult.success) {
       const chargeDescription = eodChargeDescription(report.periodKey)
       try {
-        const { data: existing } = await supabaseAdmin
-          .from('credit_transactions')
-          .select('id')
-          .eq('user_id', billingOwnerId)
-          .eq('description', chargeDescription)
-          .limit(1)
-
-        if (existing && existing.length) {
-          console.log(`[EOD Report Worker] Already charged for ${report.periodKey}; not charging again.`)
-        } else if (report.sentiment === 'quiet') {
+        if (report.sentiment === 'quiet') {
           console.log(`[EOD Report Worker] Zero-activity day for ${profileId}; not charging for an empty report.`)
         } else {
-          await deductCredits(supabaseAdmin, profileId, 1, 'ai_generation', chargeDescription)
+          await deductCredits(supabaseAdmin, profileId, 1, 'ai_generation', chargeDescription, {
+            ref: `eod-report:${billingOwnerId}:${report.periodKey}`,
+          })
         }
       } catch (creditErr) {
         console.error(`[EOD Report Worker] Failed to deduct credits for EOD report:`, creditErr)

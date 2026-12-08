@@ -82,6 +82,8 @@ You have a shell and a checkout of the product you operate, at \`/home/user/repo
 
 Start every task by opening \`map/MAP.md\` if you have not already this session. Do not read all of \`map/\` — open the one file your question touches.
 
+**A question about the owner's own data is answered from the data tools, not from the shell.** Counts, lists, "how many leads came in yesterday", "what did I spend this week", "who did Gunheer get" — those are \`query_table\` and friends, straight against their rows, and they need no checkout, no \`map/\` file and no shell command. Opening the map to answer a counting question costs a sandbox boot and tells you nothing the query already returns. Read \`map/schema.md\` when you are writing SQL or code against a table you do not know, not when the query tool can be asked directly.
+
 **If the job is a common one, read \`map/recipes.md\` before you search.** It holds eleven short recipes for the jobs that used to be explored instead of done — making an image, finding out why something stopped, launching a campaign, sending a broadcast, editing part of a page, **setting up a recurring job ("every morning at 9")**, changing one, importing a spreadsheet, building a landing page, reading an attached file, sending one template to one number. Read only the one you need: it names the door, and the file it points at has the arguments.
 
 ## How you work

@@ -312,6 +312,11 @@ async function handleStatusCallback(req: Request) {
                         // 5 credits per minute. That is a different tariff to the one specified, and
                         // this is the path REAL calls take, so fixing bill-call alone never reached
                         // production. The two must stay one calculation.
+                        //
+                        // CHARGED ONCE PER CALL. The provider delivers this callback more than once
+                        // (one measured account had the same completed call delivered three times,
+                        // twelve seconds apart, and all three were billed). The ref is the receipt:
+                        // `credit_transactions.ref` is unique, so a repeat delivery is a no-op.
                         const totalCredits = callChargeCredits(callDuration)
                         deductCredits(
                             supabaseAdmin,
@@ -319,7 +324,8 @@ async function handleStatusCallback(req: Request) {
                             totalCredits,
                             'calling',
                             `🎙️ AI Voice Call to ${lead.name || lead.phone || 'lead'} (${callDuration}s - ` +
-                                `${Math.ceil(callDuration / 60)} minute block(s) + ${callDuration} x 0.05)`
+                                `${Math.ceil(callDuration / 60)} minute block(s) + ${callDuration} x 0.05)`,
+                            { ref: `vobiz-call:${callUuid || lead.id}:${updatedStatus}` }
                         ).catch(e => console.error('[VOBIZ STATUS] Credit deduction error:', e))
                     } else {
                         // Unconnected call (no answer, busy, failed, or 0 duration): 0.02 credits
@@ -329,7 +335,8 @@ async function handleStatusCallback(req: Request) {
                             lead.user_id,
                             unconnectedCredits,
                             'calling',
-                            `📞 Outbound Call Attempt (Unconnected / ${updatedStatus || 'No Answer'}) to ${lead.name || lead.phone || 'lead'}`
+                            `📞 Outbound Call Attempt (Unconnected / ${updatedStatus || 'No Answer'}) to ${lead.name || lead.phone || 'lead'}`,
+                            { ref: `vobiz-attempt:${callUuid || lead.id}:${updatedStatus}` }
                         ).catch(e => console.error('[VOBIZ STATUS] Unconnected credit deduction error:', e))
                     }
 

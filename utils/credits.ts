@@ -186,12 +186,96 @@ export async function hasEnoughCredits(
  */
 export type CreditPot = 'ai' | 'calling'
 
+/**
+ * Options for a charge.
+ *
+ * `ref` is the IDEMPOTENCY KEY, and passing one is what stops the same external event
+ * being charged twice. It was added after measuring the alternative in production: one
+ * Sarvam call webhook delivered three times, twelve seconds apart, wrote three
+ * `call_logs` rows and three credit rows — 73 duplicate charge rows in 384 (19%) on a
+ * single account, with 37.6% of billable call seconds phantom.
+ *
+ * Every caller that charges for something with an external identity (a call sid, an
+ * attempt id, a run id, a job id, a message id) must pass it. The key is claimed by
+ * inserting the ledger row, and the unique index on `credit_transactions.ref` makes
+ * exactly one caller win, so a retry is free rather than a second charge.
+ *
+ * A duplicate is NOT an error: the money was already taken by the first delivery, so
+ * `deductCredits` returns true and logs it. Callers keep their existing control flow.
+ */
+export interface DeductOptions {
+  /** Idempotency key, e.g. `sarvam-call:<attempt_id>`. Unique when present. */
+  ref?: string
+}
+
+/** Trimmed, length-capped ref, or undefined when the caller did not supply one. */
+function normaliseRef(ref: string | null | undefined): string | undefined {
+  const trimmed = String(ref || '').trim()
+  if (!trimmed) return undefined
+  // The column is text; 200 chars is plenty for `category:external-id`.
+  return trimmed.slice(0, 200)
+}
+
+interface SpendOnceOutcome {
+  /** The RPC answered and the outcome below is authoritative. */
+  handled: boolean
+  /** True when this call moved money OR the charge was already applied. */
+  ok: boolean
+  duplicate?: boolean
+  balance?: number | null
+}
+
+/**
+ * Ask the database to charge once for this ref.
+ *
+ * `spend_credits_once` (supabase/migrations/20261214000000) claims the ref, decrements
+ * the pot and writes the ledger row in ONE transaction, so a retry cannot slip between
+ * the existence check and the write.
+ */
+async function spendOnce(
+  supabaseAdmin: any,
+  userId: string,
+  amount: number,
+  category: string,
+  description: string,
+  ref: string,
+  pot: CreditPot,
+  allowOverdraft: boolean
+): Promise<SpendOnceOutcome> {
+  const { data, error } = await supabaseAdmin.rpc('spend_credits_once', {
+    p_user_id: userId,
+    p_amount: amount,
+    p_category: category,
+    p_description: description,
+    p_ref: ref,
+    p_pot: pot,
+    p_allow_overdraft: allowOverdraft
+  })
+
+  if (error) {
+    if (isMissingFunction(error)) return { handled: false, ok: false }
+    console.warn('[CREDITS HELPER] spend_credits_once failed:', error.message)
+    return { handled: false, ok: false }
+  }
+
+  const row = (data || {}) as any
+  if (row.applied === true) {
+    return { handled: true, ok: true, balance: row.balance ?? null }
+  }
+  if (row.duplicate === true) {
+    // Already charged by an earlier delivery of the same event. Not an error.
+    return { handled: true, ok: true, duplicate: true, balance: row.balance ?? null }
+  }
+  return { handled: true, ok: false, balance: row.balance ?? null }
+}
+
 export async function deductCredits(
   supabaseAdmin: any,
   userId: string,
   amount: number,
   category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
-  description: string
+  description: string,
+  options: DeductOptions = {}
 ): Promise<boolean> {
   if (amount <= 0) return false
 
@@ -213,6 +297,77 @@ export async function deductCredits(
 
     // A phone call may only spend locked calling credits. Everything else may only spend AI credits.
     const pot: CreditPot = category === 'calling' ? 'calling' : 'ai'
+    const ref = normaliseRef(options.ref)
+
+    // ── Charge once, when the caller gave us a key ────────────────────────────
+    if (ref) {
+      const once = await spendOnce(
+        supabaseAdmin,
+        primaryUserId,
+        amount,
+        category,
+        description,
+        ref,
+        pot,
+        // An exempt account is metered, not blocked: overdraft is allowed so the
+        // ledger records what it consumed. It is never *silently* free.
+        isUnlimited
+      )
+
+      if (once.handled) {
+        if (once.duplicate) {
+          console.log(
+            `[CREDITS HELPER] Duplicate charge ignored for ${category} (${ref}) — already applied. ` +
+              `${pot} balance: ${once.balance}`
+          )
+          return true
+        }
+        if (once.ok) {
+          console.log(
+            `[CREDITS HELPER] Deducted ${amount} credits from user ${primaryUserId} for ${category} ` +
+              `(${pot} pot, ref ${ref}). New ${pot} balance: ${once.balance}`
+          )
+          return true
+        }
+        if (!isUnlimited) {
+          console.warn(
+            `[CREDITS HELPER] Overdraft prevented. User ${primaryUserId} cannot cover ${amount} credits from ` +
+              `the ${pot} pot (ref ${ref}). (AI: ${profile.credits ?? 0}, calling: ${profile.calling_credits ?? 0})`
+          )
+          return false
+        }
+        // Unlimited and the pot guard refused: fall through to the legacy path, which
+        // records the usage without moving the balance.
+      }
+      // Otherwise the RPC is not deployed yet. Fall through to the claim-then-decrement
+      // path below, which still honours the ref through the unique index.
+    }
+
+    // ── No ref, or no spend_credits_once yet in this database ─────────────────
+    // Claim the ref FIRST when there is one, so a duplicate is a no-op instead of a
+    // decrement that has to be compensated (and compensated in the right pot).
+    let claimedRowId: string | null = null
+    if (ref) {
+      const { data: claimRow, error: claimErr } = await supabaseAdmin
+        .from('credit_transactions')
+        .insert({ user_id: primaryUserId, amount: -amount, category, description, ref })
+        .select('id')
+        .maybeSingle()
+
+      if (claimErr) {
+        if (String((claimErr as any).code || '') === '23505') {
+          console.log(
+            `[CREDITS HELPER] Duplicate charge ignored for ${category} (${ref}) — already applied.`
+          )
+          return true
+        }
+        // Not a duplicate — probably the ref column is missing. Charge anyway, loudly:
+        // a missing idempotency key must not stop real work being billed.
+        console.error('[CREDITS HELPER] Could not claim the ref; charging without idempotency:', claimErr)
+      } else {
+        claimedRowId = (claimRow as any)?.id ?? null
+      }
+    }
 
     // 1. Atomic guarded decrement against the RIGHT pot. NULL = that pot could not cover it.
     let newCredits = await atomicSpend(supabaseAdmin, primaryUserId, amount, pot)
@@ -223,6 +378,14 @@ export async function deductCredits(
           `[CREDITS HELPER] Overdraft prevented. User ${primaryUserId} cannot cover ${amount} credits from the ` +
             `${pot} pot. (AI: ${profile.credits ?? 0}, calling: ${profile.calling_credits ?? 0})`
         )
+        // Release the claim: no charge happened, so there must be no ledger row either.
+        if (claimedRowId) {
+          await supabaseAdmin
+            .from('credit_transactions')
+            .delete()
+            .eq('id', claimedRowId)
+            .then(() => null, () => null)
+        }
         return false
       }
       // Unlimited accounts are allowed to go past zero: record the usage without
@@ -230,16 +393,17 @@ export async function deductCredits(
       newCredits = Number((pot === 'calling' ? profile.calling_credits : profile.credits) || 0)
     }
 
-    // 2. Ledger row. A missing ledger row is worth shouting about but must not
-    //    undo a charge that already happened.
-    const { error: insertErr } = await supabaseAdmin.from('credit_transactions').insert({
-      user_id: primaryUserId,
-      amount: -amount,
-      category,
-      description
-    })
-    if (insertErr) {
-      console.error('[CREDITS HELPER] Failed to insert credit transaction:', insertErr)
+    // 2. Ledger row for the paths that did not already claim one.
+    if (!claimedRowId) {
+      const { error: insertErr } = await supabaseAdmin.from('credit_transactions').insert({
+        user_id: primaryUserId,
+        amount: -amount,
+        category,
+        description
+      })
+      if (insertErr) {
+        console.error('[CREDITS HELPER] Failed to insert credit transaction:', insertErr)
+      }
     }
 
     console.log(
@@ -330,18 +494,51 @@ export async function availableCallingCredits(supabaseAdmin: any, userId: string
  *
  * Increment, not read-then-write: two payments landing together used to read the
  * same starting balance and one of them was lost.
+ *
+ * Pass `options.ref` for a grant that must happen at most once (a payment id, a
+ * refund of a specific charge). It routes through `grant_credits_once`, whose unique
+ * index on `credit_transactions.ref` makes a retried grant a no-op instead of a
+ * second top-up.
  */
 export async function addCredits(
   supabaseAdmin: any,
   userId: string,
   amount: number,
   category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
-  description: string
+  description: string,
+  options: DeductOptions = {}
 ): Promise<boolean> {
   if (amount <= 0) return false
 
   try {
     const primaryUserId = await getPrimaryUserId(supabaseAdmin, userId)
+    const ref = normaliseRef(options.ref)
+
+    if (ref) {
+      const { data, error } = await supabaseAdmin.rpc('grant_credits_once', {
+        p_user_id: primaryUserId,
+        p_amount: amount,
+        p_category: category,
+        p_description: description,
+        p_ref: ref
+      })
+      if (!error) {
+        if (data === null || data === undefined) {
+          console.log(`[CREDITS HELPER] Grant for ${category} (${ref}) already applied — ignored.`)
+        } else {
+          console.log(
+            `[CREDITS HELPER] Added ${amount} credits to user ${primaryUserId} for ${category} (ref ${ref}). ` +
+              `New balance: ${data}`
+          )
+        }
+        return true
+      }
+      if (!isMissingFunction(error)) {
+        console.error('[CREDITS HELPER] grant_credits_once failed:', error.message)
+        return false
+      }
+      // No RPC: fall through and claim the ref with a plain insert below.
+    }
 
     const { data, error } = await supabaseAdmin.rpc('add_credits_atomic', {
       p_user_id: primaryUserId,
@@ -380,9 +577,14 @@ export async function addCredits(
       user_id: primaryUserId,
       amount: amount,
       category,
-      description
+      description,
+      ...(ref ? { ref } : {})
     })
     if (insertErr) {
+      if (ref && String((insertErr as any).code || '') === '23505') {
+        console.log(`[CREDITS HELPER] Grant for ${category} (${ref}) already applied — ignored.`)
+        return true
+      }
       console.error('[CREDITS HELPER] Failed to insert credit transaction:', insertErr)
     }
 
@@ -440,19 +642,23 @@ export function calculateLLMCost(
 
 /**
  * Deducts credits based on actual rupee cost with a 2x markup (1 Rupee cost to us = 2 Credits deducted).
+ *
+ * Pass `options.ref` for anything with an external identity (a call, a run, a job) so a
+ * retried delivery charges once — see `DeductOptions`.
  */
 export async function deductCreditsByCost(
   supabaseAdmin: any,
   userId: string,
   rupeeCost: number,
   category: 'calling' | 'whatsapp' | 'ai_generation' | 'campaign_launch' | 'topup' | 'subscription',
-  description: string
+  description: string,
+  options: DeductOptions = {}
 ): Promise<boolean> {
   if (rupeeCost <= 0) return false;
   // Convert actual rupee cost to credits with a 2x markup (1 rupee cost = 2 credits)
   const creditsToDeduct = rupeeCost * 2;
   // Round to 2 decimal places to keep ledger neat
   const roundedCredits = Math.round(creditsToDeduct * 100) / 100;
-  return deductCredits(supabaseAdmin, userId, roundedCredits, category, description);
+  return deductCredits(supabaseAdmin, userId, roundedCredits, category, description, options);
 }
 
